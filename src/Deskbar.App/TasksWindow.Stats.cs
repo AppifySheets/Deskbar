@@ -13,8 +13,8 @@ namespace Deskbar.App;
 // the Matrix; TaskStats (Core) makes the numbers and this only draws them. Top to bottom:
 //
 //   Open 34   Added, 7 days 120   Finished, 7 days 98   Median to finish 5.2 h   Spent, 7 days $4,709
-//   OPEN AT THE END OF THE DAY          a line over the last 14 days, today at the right
-//   ADDED AND FINISHED PER DAY  ■ Added ■ Finished      two bars a day
+//   OPEN AT THE END OF THE DAY          a line over the last 14 days, today at the right, each day's count over its dot
+//   ADDED AND FINISHED PER DAY  ■ Added ■ Finished      two bars a day, each bar's count over it
 //   12 13 14 ... 25                                      the day of the month under each column
 //   TUE 25 NOV                                           the picked day, today until a column is clicked
 //   FINISHED 6   [chip] title                            each line a link: the panel leaves Stats and shows the task
@@ -34,6 +34,12 @@ namespace Deskbar.App;
 // Colours follow the dataviz palette's dark steps, checked with its validator against this panel's #1E1F24: blue for
 // added (also the open line, a single series of its own chart), aqua-green for finished. Orange is left alone, since
 // orange means "waiting on you" everywhere in Deskbar.
+//
+// EVERY DAY'S NUMBERS (task fd9be5e8, Petre: "show added and fixed every day too", under a screenshot of the open line
+// with only today's 190 on it): each dot carries its day's open count and each bar its count, so a day reads without
+// hovering its tooltip. The numbers are direct labels, so the scale's top value is left off while they show. When the
+// panel is too narrow for them to sit side by side without touching (DayNumbersFit), the chart falls back to the old
+// look: the scale's top value, and on the open line today's count alone.
 public partial class TasksWindow
 {
     static readonly Brush AddedInk = Frozen(0xFF, 0x33, 0x8C, 0xED);
@@ -45,8 +51,16 @@ public partial class TasksWindow
 
     internal const string StatsDollarsTag = "stats-dollars";
 
-    const double LineChartHeight = 84;
-    const double BarChartHeight = 96;
+    // Taller by the room the numbers above the marks take (LabelRoom), so the plots keep the height they had.
+    const double LineChartHeight = 96;
+    const double BarChartHeight = 108;
+
+    // The band at the top of a chart kept free for the numbers over its tallest mark: the scale's top value sits at this
+    // height, and a 9 DIP number (about 12 DIP tall) fits over a dot or a bar standing there.
+    const double LabelRoom = 17;
+
+    // The tag on every day's number in the charts, so the tests can find them.
+    internal const string StatsNumberTag = "stats-day-number";
 
     // Whether the Stats view is on show (DrawRows), and the day picked in it: none means the last day, today. Kept across
     // redraws so a status pulse does not jump back to today, and dropped when it falls out of the days shown.
@@ -243,16 +257,49 @@ public partial class TasksWindow
         return new[] { 1, 2, 2.5, 5, 10 }.Select(step => step * power).First(top => top >= max);
     }
 
-    // The hairline at the top of the scale with its value at the left, and the baseline: recessive, as dataviz asks.
-    static void PaintScale(Canvas canvas, double top, double width, double height)
+    // Where a value stands on a chart `height` tall whose scale ends at `top`: the baseline at the bottom, `top` at
+    // LabelRoom, so the band above stays free for the numbers.
+    static double PlotY(double value, double top, double height) => height - 1 - (height - 1 - LabelRoom) * value / top;
+
+    // The hairline at the top of the scale and the baseline, recessive as dataviz asks, and the scale's top value at the
+    // left only when `showTop`: while every day carries its own number, that value says nothing more and would crowd the
+    // first day's number.
+    static void PaintScale(Canvas canvas, double top, double width, double height, bool showTop)
     {
-        canvas.Children.Add(new Line { X1 = 0, X2 = width, Y1 = 0.5, Y2 = 0.5, Stroke = GridInk, StrokeThickness = 1 });
+        var topY = PlotY(top, top, height);
+        canvas.Children.Add(new Line { X1 = 0, X2 = width, Y1 = topY + 0.5, Y2 = topY + 0.5, Stroke = GridInk, StrokeThickness = 1 });
         canvas.Children.Add(new Line { X1 = 0, X2 = width, Y1 = height - 0.5, Y2 = height - 0.5, Stroke = GridInk, StrokeThickness = 1 });
+        if (!showTop) return;
         var label = new TextBlock { Text = top.ToString("0.#", CultureInfo.InvariantCulture), FontSize = 9, Foreground = HeaderInk, Background = PanelSurface, Padding = new Thickness(0, 0, 3, 0) };
+        label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         Canvas.SetLeft(label, 0);
-        Canvas.SetTop(label, 1);
+        Canvas.SetTop(label, Math.Max(0, topY - label.DesiredSize.Height));
         canvas.Children.Add(label);
     }
+
+    // A day's number on a chart: 9 DIP in the dim text ink (dataviz: labels in text ink, never the series colour),
+    // measured so it can be centred and kept inside the canvas.
+    static TextBlock DayNumber(int value)
+    {
+        var number = new TextBlock { Tag = StatsNumberTag, Text = value.ToString(CultureInfo.InvariantCulture), FontSize = 9, Foreground = DimInk };
+        number.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return number;
+    }
+
+    // Puts a measured number with its left edge at `left` and its bottom edge at `bottom`, inside the canvas's width.
+    static void Place(Canvas canvas, TextBlock number, double left, double bottom, double width)
+    {
+        Canvas.SetLeft(number, Math.Clamp(left, 0, Math.Max(0, width - number.DesiredSize.Width)));
+        Canvas.SetTop(number, Math.Max(0, bottom - number.DesiredSize.Height));
+        canvas.Children.Add(number);
+    }
+
+    /// <summary>
+    /// Whether each day's numbers fit side by side: `perDay` numbers (one on the open line, two on the bars) of at most
+    /// `widest` DIP each, with 4 DIP to spare beside each so two never touch, in a day's column `step` DIP wide. The
+    /// tests use it too.
+    /// </summary>
+    internal static bool DayNumbersFit(double step, double widest, int perDay) => perDay * (widest + 4) <= step;
 
     // The open count at each day's end: a 2 DIP line over a faint area, a dot with a surface ring on every day.
     static void PaintOpenLine(Canvas canvas, TaskStatsView stats)
@@ -262,8 +309,10 @@ public partial class TasksWindow
         if (width <= 0 || height <= 0) return;
         var top = NiceTop(stats.Days.Max(d => d.OpenAtEnd));
         var step = width / stats.Days.Count;
-        var points = stats.Days.Select((d, i) => new Point(step * (i + 0.5), height - 1 - (height - 8) * d.OpenAtEnd / top)).ToArray();
-        PaintScale(canvas, top, width, height);
+        var points = stats.Days.Select((d, i) => new Point(step * (i + 0.5), PlotY(d.OpenAtEnd, top, height))).ToArray();
+        var numbers = stats.Days.Select(d => DayNumber(d.OpenAtEnd)).ToArray();
+        var everyDay = DayNumbersFit(step, numbers.Max(n => n.DesiredSize.Width), 1);
+        PaintScale(canvas, top, width, height, showTop: !everyDay);
         var area = new PointCollection(points.Prepend(new Point(points[0].X, height - 1)).Append(new Point(points[^1].X, height - 1)));
         canvas.Children.Add(new Polygon { Points = area, Fill = OpenFill });
         canvas.Children.Add(new Polyline { Points = new PointCollection(points), Stroke = AddedInk, StrokeThickness = 2, StrokeLineJoin = PenLineJoin.Round });
@@ -274,12 +323,18 @@ public partial class TasksWindow
             Canvas.SetTop(dot, p.Y - 4);
             canvas.Children.Add(dot);
         });
-        // The last day's value, labelled at its dot: the one number a reader of a burndown looks for.
-        var last = new TextBlock { Text = $"{stats.Days[^1].OpenAtEnd}", FontSize = 10, Foreground = Ink };
+        // Each day's count over its dot (task fd9be5e8), or only the last day's when they do not fit. The last day's is the
+        // one number a reader of a burndown looks for, so it stays in the text ink and a size up, as it always was.
+        // On a steep day the line to a neighbour runs through a number's box, so each number blanks the line behind it,
+        // as the scale's top value does (review of task fd9be5e8's change).
+        numbers.ToList().ForEach(n => n.Background = PanelSurface);
+        var last = numbers[^1];
+        last.FontSize = 10;
+        last.Foreground = Ink;
         last.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        Canvas.SetLeft(last, Math.Min(width - last.DesiredSize.Width, points[^1].X - last.DesiredSize.Width / 2));
-        Canvas.SetTop(last, Math.Max(0, points[^1].Y - 6 - last.DesiredSize.Height));
-        canvas.Children.Add(last);
+        points.Zip(numbers).Select((x, i) => (x.First, x.Second, i))
+            .Where(x => everyDay || x.i == points.Length - 1).ToList()
+            .ForEach(x => Place(canvas, x.Second, x.First.X - x.Second.DesiredSize.Width / 2, x.First.Y - 5, width));
     }
 
     // Two bars a day, added then finished, rounded at their data end and standing on the baseline, a 2 DIP gap between.
@@ -291,18 +346,32 @@ public partial class TasksWindow
         var top = NiceTop(stats.Days.Max(d => Math.Max(d.Added.Count, d.Finished.Count)));
         var step = width / stats.Days.Count;
         var bar = Math.Clamp(step * 0.3, 3, 10);
-        PaintScale(canvas, top, width, height);
+        // The widest count any bar carries decides whether every bar's number fits (task fd9be5e8).
+        var widest = DayNumber(stats.Days.Max(d => Math.Max(d.Added.Count, d.Finished.Count))).DesiredSize.Width;
+        var everyDay = DayNumbersFit(step, widest, 2);
+        PaintScale(canvas, top, width, height, showTop: !everyDay);
         stats.Days.Select((d, i) => (d, i)).ToList().ForEach(x =>
         {
             var centre = step * (x.i + 0.5);
-            new[] { (Count: x.d.Added.Count, Ink: AddedInk, Left: centre - 1 - bar), (Count: x.d.Finished.Count, Ink: FinishedInk, Left: centre + 1) }
-                .Where(b => b.Count > 0).ToList().ForEach(b =>
+            new[] { (Count: x.d.Added.Count, Ink: AddedInk, Left: centre - 1 - bar, First: true), (Count: x.d.Finished.Count, Ink: FinishedInk, Left: centre + 1, First: false) }
+                .ToList().ForEach(b =>
                 {
-                    var tall = Math.Max(2, (height - 8) * b.Count / top);
-                    var rect = new Border { Width = bar, Height = tall, Background = b.Ink, CornerRadius = new CornerRadius(Math.Min(2, bar / 2), Math.Min(2, bar / 2), 0, 0) };
-                    Canvas.SetLeft(rect, b.Left);
-                    Canvas.SetTop(rect, height - 1 - tall);
-                    canvas.Children.Add(rect);
+                    // A count of 0 draws no bar, but still says 0 over the baseline when the numbers show.
+                    var tall = b.Count > 0 ? Math.Max(2, height - 1 - PlotY(b.Count, top, height)) : 0;
+                    if (b.Count > 0)
+                    {
+                        var rect = new Border { Width = bar, Height = tall, Background = b.Ink, CornerRadius = new CornerRadius(Math.Min(2, bar / 2), Math.Min(2, bar / 2), 0, 0) };
+                        Canvas.SetLeft(rect, b.Left);
+                        Canvas.SetTop(rect, height - 1 - tall);
+                        canvas.Children.Add(rect);
+                    }
+                    if (!everyDay) return;
+                    // Centred over its bar, but a number wider than the bar is pushed outward from the day's centre, so
+                    // the added and finished numbers never overlap each other.
+                    var number = DayNumber(b.Count);
+                    var w = number.DesiredSize.Width;
+                    var left = b.First ? Math.Min(b.Left + bar / 2 - w / 2, centre - 1 - w) : Math.Max(b.Left + bar / 2 - w / 2, centre + 1);
+                    Place(canvas, number, left, height - 2 - tall, width);
                 });
         });
     }

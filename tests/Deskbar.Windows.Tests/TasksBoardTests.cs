@@ -7488,6 +7488,16 @@ public partial class TasksBoardTests
         Assert.Equal([bread], t.Window.Keys);
     });
 
+    // EVERY DAY'S NUMBERS (task fd9be5e8): a day's numbers show only when they fit its column with 4 DIP to spare beside each, one
+    // on the open line and two (added, finished) on the bars; narrower, the chart falls back to the scale's top value.
+    [Theory]
+    [InlineData(20, 16, 1, true)]
+    [InlineData(19, 16, 1, false)]
+    [InlineData(40, 16, 2, true)]
+    [InlineData(39, 16, 2, false)]
+    public void A_days_numbers_show_only_where_they_fit(double step, double widest, int perDay, bool fits) =>
+        Assert.Equal(fits, TasksWindow.DayNumbersFit(step, widest, perDay));
+
     // The link: a closed task's line in Stats leaves Stats for the Closed filter, with the task picked and its thread open.
     [Fact]
     public void A_closed_tasks_link_in_Stats_shows_it_under_Closed() => StaThread.Run(() =>
