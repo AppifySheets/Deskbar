@@ -128,7 +128,9 @@ public partial class TasksBoardTests
         Func<TaskItem, IReadOnlyList<Deskbar.Core.Remote.MoveTarget>>? restartTargets = null,
         Func<TaskItem, string, Result<string>>? restartOn = null,
         // The MCP servers' checkbox card (Deskbar task 8495fd3e): the servers a task's card offers, and its pick. None: no card.
-        Func<Guid, IReadOnlyList<string>>? mcpServers = null, Func<Guid, IReadOnlyList<string>, Result>? mcpPick = null)
+        Func<Guid, IReadOnlyList<string>>? mcpServers = null, Func<Guid, IReadOnlyList<string>, Result>? mcpPick = null,
+        // The coalesced redraw's queue (Deskbar task 2241c4ac, TasksBoard.Coalesce.cs). None: background pulses draw at once.
+        Action<Action>? redrawLater = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -168,7 +170,8 @@ public partial class TasksBoardTests
             stopsClaude: stopsClaude, stopClaude: stopClaude, startWhenRoom: startWhenRoom,
             sessionModeOf: sessionModeOf, switchMode: switchMode, startSortOut: startSortOut, machineOf: machineOf, servers: servers,
             pairedServers: pairedServers, claudeStartsOn: claudeStartsOn,
-            restartTargets: restartTargets, restartOn: restartOn, mcpServers: mcpServers, mcpPick: mcpPick)
+            restartTargets: restartTargets, restartOn: restartOn, mcpServers: mcpServers, mcpPick: mcpPick,
+            redrawLater: redrawLater)
         {
             // The manager line's click (task 61e4d143); none by default, so no manager line is drawn.
             OpenManager = openManager,
@@ -3822,6 +3825,46 @@ public partial class TasksBoardTests
 
         Assert.True(Assert.IsAssignableFrom<ContextMenu>(t.Window.OpenedMenu).IsOpen);
         t.Window.OpenedMenu!.IsOpen = false;
+    });
+
+    // Deskbar task 2241c4ac (TasksBoard.Coalesce.cs): a burst of background pulses, here three commits and a sessions'
+    // pulse, queues ONE redraw and draws nothing until it runs; the redraw then draws the board as the last pulse left it.
+    [Fact]
+    public void A_burst_of_background_pulses_draws_once() => StaThread.Run(() =>
+    {
+        var queued = new List<Action>();
+        var sessions = new System.Reactive.Subjects.Subject<System.Reactive.Unit>();
+        using var t = Build(redrawLater: queued.Add, sessionsChanged: sessions);
+        t.Controller.Show();
+        var presents = t.Window.Presents;
+
+        t.Tasks.AddNote("a", t.Gepha);
+        t.Tasks.AddNote("b", t.Gepha);
+        sessions.OnNext(System.Reactive.Unit.Default);
+        t.Tasks.AddNote("c", t.Gepha);
+
+        Assert.Single(queued);
+        Assert.Equal(presents, t.Window.Presents);
+        queued.Single()();
+        Assert.Equal(presents + 1, t.Window.Presents);
+        Assert.Contains("Open 3", t.Window.FilterLabels);
+    });
+
+    // The same (TasksBoard.Coalesce.cs): a redraw the board starts itself draws at once and takes a queued one with it, so
+    // the queued one, when it runs, draws nothing more.
+    [Fact]
+    public void A_redraw_of_its_own_takes_the_queued_one_with_it() => StaThread.Run(() =>
+    {
+        var queued = new List<Action>();
+        using var t = Build(redrawLater: queued.Add);
+        t.Controller.Show();
+
+        t.Tasks.AddNote("a", t.Gepha);
+        t.Controller.Refresh();
+        var presents = t.Window.Presents;
+        queued.Single()();
+
+        Assert.Equal(presents, t.Window.Presents);
     });
 
     // Whole-PR review, minor 4: a state pulse the window does not show (here the Claude skill setting) builds no view;

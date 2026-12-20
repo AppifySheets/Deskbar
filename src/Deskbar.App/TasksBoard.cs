@@ -520,9 +520,11 @@ public sealed partial class TasksBoard : IDisposable
         Func<Maybe<Guid>, bool>? claudeStartsOn = null, Func<TaskItem, bool>? throughAgents = null,
         Func<TaskItem, string?>? waitsInBackground = null,
         Func<Guid, IReadOnlyList<string>>? mcpServers = null, Func<Guid, IReadOnlyList<string>, Result>? mcpPick = null,
-        Func<IDisposable>? drawPass = null)
+        Func<IDisposable>? drawPass = null, Action<Action>? redrawLater = null)
     {
         this.drawPass = drawPass ?? (() => Disposable.Empty);
+        // The coalesced redraw's queue (TasksBoard.Coalesce.cs); none in the tests, which then draw at once.
+        this.redrawLater = redrawLater;
         this.mcpServers = mcpServers ?? (_ => []);
         this.mcpPick = mcpPick ?? ((_, _) => Result.Failure("Deskbar cannot answer this question from here."));
         this.throughAgents = throughAgents ?? (_ => false);
@@ -850,12 +852,19 @@ public sealed partial class TasksBoard : IDisposable
         // (RefreshIfShownStateChanged), as the StartWith(...).Skip(1) it replaces did.
         shownState = ShownStateKey();
         subscriptions = new CompositeDisposable(
-            tasks.Changed.Subscribe(_ => Refresh()),
+            // Coalesced (TasksBoard.Coalesce.cs): a burst of commits draws once. Inline while one of Petre's own moves runs,
+            // since the held list keeps that draw's arrangement (Moving, TasksBoard.LineHold.cs).
+            tasks.Changed.Subscribe(_ =>
+            {
+                if (moving) Refresh();
+                else RefreshSoon();
+            }),
             // A goal added, renamed, done or deleted (from the pipe, later the planner) changes the goal filter's label
             // and choices and, with G1, whether goals show at all.
-            goals?.Changed.Subscribe(_ => Refresh()) ?? Disposable.Empty,
+            goals?.Changed.Subscribe(_ => RefreshSoon()) ?? Disposable.Empty,
             // A new list of Claude's sessions may change what an open thread says of them (working, idle, ended).
-            sessionsChanged?.Subscribe(_ => Refresh()) ?? Disposable.Empty,
+            // Coalesced with the reconcile commit that usually follows it (TasksBoard.Coalesce.cs).
+            sessionsChanged?.Subscribe(_ => RefreshSoon()) ?? Disposable.Empty,
             // Only a change the window shows (whole-PR review, minor 4): the workspaces (names, colours, groups, order),
             // which workspace is in front (where a new note goes) and the List / Matrix switch. Every other state pulse,
             // a window moving or a stats tick, used to rebuild the whole view for nothing; tasks have their own pulse.
@@ -889,7 +898,12 @@ public sealed partial class TasksBoard : IDisposable
             // window's own minute tick only rewrites the times on the lines. Without this, on a quiet machine nothing
             // rebuilt the view after midnight, and yesterday's tasks stayed under "Today". A minute's check of the
             // local date is enough: the redraw is skipped by the window when nothing drawn changed.
-            Observable.Interval(TimeSpan.FromMinutes(1)).Subscribe(_ => OnUiThread(RefreshOnNewDay)),
+            // The same tick writes the coalescing's trace line (TasksBoard.Coalesce.cs, TraceCoalesced).
+            Observable.Interval(TimeSpan.FromMinutes(1)).Subscribe(_ => OnUiThread(() =>
+            {
+                RefreshOnNewDay();
+                TraceCoalesced();
+            })),
             // PARKING'S TICK (task 878ffef8, TasksBoard.Parking.cs): a task window untouched for ten minutes whose task
             // does not need Petre goes to its group's Parked workspace. A minute is fine enough for a ten-minute wait.
             Observable.Interval(TimeSpan.FromMinutes(1)).Subscribe(_ => OnUiThread(() => ParkWindows(mayPark: true))));
@@ -931,7 +945,8 @@ public sealed partial class TasksBoard : IDisposable
         var key = ShownStateKey();
         if (key == shownState) return;
         shownState = key;
-        Refresh();
+        // A state pulse is a background one (a desktop switch, a pipe command): coalesced (TasksBoard.Coalesce.cs).
+        RefreshSoon();
     }
 
     // Runs the action on the window's thread: at once when already there (every pulse but a desktop switch, and every
@@ -1240,6 +1255,9 @@ public sealed partial class TasksBoard : IDisposable
     /// <summary>Redraws an open window from the board as it is now; the window skips it when nothing it shows changed.</summary>
     internal void Refresh()
     {
+        // This draws the board as it is now, so a coalesced redraw still queued has nothing left to draw
+        // (TasksBoard.Coalesce.cs).
+        redrawPending = false;
         // Drawn records the arrangement handed over, which a held list keeps next (task 106bc422, TasksBoard.LineHold.cs).
         if (window.IsOpen) window.Present(lastView = Drawn(View()));
         RefreshManagerDock();
@@ -2019,7 +2037,10 @@ public sealed partial class TasksBoard : IDisposable
     /// </summary>
     public void Reveal()
     {
-        if (IsOpen) window.RevealSelected();
+        if (!IsOpen) return;
+        // The App calls this right after a change whose redraw may still be queued (TasksBoard.Coalesce.cs).
+        FlushPendingRedraw();
+        window.RevealSelected();
     }
 
     /// <summary>
