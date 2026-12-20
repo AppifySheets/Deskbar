@@ -61,7 +61,7 @@ public static class ClaudeTrustFile
     {
         try
         {
-            return File.Exists(path) && ClaudeTrust.IsAccepted(File.ReadAllText(path), folder);
+            return ClaudeFiles.Read(path) is { } text && ClaudeTrust.IsAccepted(text, folder);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -76,30 +76,16 @@ public static class ClaudeTrustFile
     {
         try
         {
-            var before = File.ReadAllText(path);
+            // Read with every share flag and replaced with POSIX semantics (ClaudeFiles has the measurements).
+            if (ClaudeFiles.Read(path) is not { } before) return Result.Failure($"{path} is gone.");
             if (ClaudeTrust.IsAccepted(before, folder)) return Result.Success();
-            return ClaudeTrust.Accepted(before, folder).Tap(after => Replace(path, after)).Bind(_ => Result.Success());
+            return ClaudeTrust.Accepted(before, folder).Tap(after => ClaudeFiles.Replace(path, after)).Bind(_ => Result.Success());
         }
         // ArgumentException and InvalidOperationException: a duplicate key deep in the file, which JsonNode only notices
         // when that part is first read. A failure like any other, never an exception out of a menu click.
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
         {
             return Result.Failure(e.Message);
-        }
-    }
-
-    // The new text beside the file, then moved over it in one step, so a reader sees the old file or the new one.
-    static void Replace(string path, string text)
-    {
-        var beside = $"{path}.deskbar-{Guid.NewGuid():N}.tmp";
-        try
-        {
-            File.WriteAllText(beside, text);
-            File.Move(beside, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(beside)) File.Delete(beside);
         }
     }
 }

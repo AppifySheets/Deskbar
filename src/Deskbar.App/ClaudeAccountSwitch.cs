@@ -273,7 +273,10 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
         for (var attempt = 0; attempt < 3 && last.IsFailure; attempt++)
         {
             if (attempt > 0) Thread.Sleep(150);
-            last = ClaudeAccounts.WithProfile(ReadOrNull(ConfigPath), account).Tap(text => Replace(ConfigPath, text)).Bind(_ => Result.Success());
+            // The read, the change and the write in one Try (as ApproveMoves): until 876c2b47 a refused write threw straight
+            // out of this loop, so it was never tried again.
+            last = Result.Try(() => ClaudeAccounts.WithProfile(ReadOrNull(ConfigPath), account).Tap(text => Replace(ConfigPath, text)), e => e.Message)
+                .Bind(done => done).Bind(_ => Result.Success());
         }
         return last.IsSuccess ? last : Result.Failure($"Signed in, but the profile in .claude.json was not updated: {last.Error}");
     }
@@ -398,21 +401,10 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
     string FileOf(ClaudeAccount account) =>
         Path.Combine(store, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(account.Key)))[..16].ToLowerInvariant() + ".bin");
 
-    static string? ReadOrNull(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
+    // Claude Code's files are read with every share flag and replaced with POSIX semantics, retried while another program
+    // holds them (Deskbar task 876c2b47: the switch failed with "Access to the path is denied" when a session or Deskbar's
+    // own poll had a file open at that instant). Deskbar.Hosting.ClaudeFiles has the measurements.
+    static string? ReadOrNull(string path) => Deskbar.Hosting.ClaudeFiles.Read(path);
 
-    // The new text beside the file, then moved over it in one step (ClaudeTrustFile.Replace's reason).
-    static void Replace(string path, string text)
-    {
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var beside = $"{path}.deskbar-{Guid.NewGuid():N}.tmp";
-        try
-        {
-            File.WriteAllText(beside, text);
-            File.Move(beside, path, overwrite: true);
-        }
-        finally
-        {
-            if (File.Exists(beside)) File.Delete(beside);
-        }
-    }
+    static void Replace(string path, string text) => Deskbar.Hosting.ClaudeFiles.Replace(path, text);
 }

@@ -104,7 +104,8 @@ static class ClaudeHooks
         string? original = null;
         if (File.Exists(settingsPath))
         {
-            original = File.ReadAllText(settingsPath);
+            // Empty when the file went between the check and the read: it then does not parse and is left alone.
+            original = Deskbar.Hosting.ClaudeFiles.Read(settingsPath) ?? "";
             try
             {
                 // A repeated key anywhere in the file is an error here, not "the last one wins": rewriting the file
@@ -137,9 +138,9 @@ static class ClaudeHooks
             var backup = settingsPath + ".deskbar-backup";
             if (!File.Exists(backup)) File.WriteAllText(backup, original);
         }
-        var temporary = settingsPath + ".deskbar-new";
-        File.WriteAllText(temporary, root.ToJsonString(Indented));
-        File.Move(temporary, settingsPath, overwrite: true);
+        // Replaced the way Claude Code's other files are (Deskbar.Hosting.ClaudeFiles, task 876c2b47): a plain move over
+        // settings.json is refused while any running session has it open.
+        Deskbar.Hosting.ClaudeFiles.Replace(settingsPath, root.ToJsonString(Indented));
         ClickTrace.Write($"claude hooks {(on ? $"set ({(tasks ? "with" : "without")} the task events) in" : "removed from")} {settingsPath}");
         return complete;
     }

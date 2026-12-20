@@ -81,7 +81,7 @@ public partial class App
         try
         {
             var path = Deskbar.Hosting.ClaudeTrustFile.DefaultPath;
-            return File.Exists(path) ? File.ReadAllText(path) : null;
+            return Deskbar.Hosting.ClaudeFiles.Read(path);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
