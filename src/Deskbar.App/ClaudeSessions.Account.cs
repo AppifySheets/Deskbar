@@ -177,7 +177,8 @@ public sealed partial class ClaudeSessions
         }
     }
 
-    static string? ReadOrNull(string path) => File.Exists(path) ? File.ReadAllText(path) : null;
+    // Every share flag, so this poll never blocks a replace of either file (Deskbar.Hosting.ClaudeFiles, task 876c2b47).
+    static string? ReadOrNull(string path) => Deskbar.Hosting.ClaudeFiles.Read(path);
 
     static (DateTime, long) StampOf(string path)
     {
