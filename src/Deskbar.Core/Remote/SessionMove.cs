@@ -400,10 +400,11 @@ public static class SessionMove
             : Maybe<string>.None;
     }
 
-    // A folder and each one above it, nearest first.
+    // A backslashed folder and each one above it, nearest first. Cut at backslashes by hand, not Path.GetDirectoryName:
+    // Core's tests also run on Linux, where a backslash is no separator and the walk would stop at the folder itself.
     static IEnumerable<string> Ancestors(string folder)
     {
-        for (var at = folder; !string.IsNullOrEmpty(at); at = Path.GetDirectoryName(at))
+        for (var at = folder; at.Length > 0; at = at.LastIndexOf('\\') is var cut and > 0 ? at[..cut] : "")
             yield return at;
     }
 
