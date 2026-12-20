@@ -164,7 +164,13 @@ public sealed class HostedCallRunner : IDisposable
             // The answer goes back to the server the call came from, the one whose session waits for it.
             // Measured before it goes (HostedCallFallback.Fitted, "AN ANSWER TOO BIG FOR THE LINK"): an answer over the
             // link's frame would make the server cut the whole link, and the session would only hear its PC is away.
-            var full = new ProxyReply(call.Id, reply.Value.ExitCode, reply.Value.Output);
+            // A Stop hook answered with a nudge names its wake (ControlReply.Wake), so the server's ledger records it beside
+            // the session's transcript (report Deskbar-reports #166). A repeat of the call carries it again; the server
+            // records it only for the answer that resolves its call (HostedCalls.Resolve), never twice.
+            var full = new ProxyReply(call.Id, reply.Value.ExitCode, reply.Value.Output)
+            {
+                Wake = reply.Value.Wake is { } wake ? WakeLedger.Name(wake) : null,
+            };
             var fitted = HostedCallFallback.Fitted(full, call.Args);
             if (!ReferenceEquals(fitted, full)) trace($"hosted calls: the answer to {call.Id:N} ({string.Join(' ', call.Args.Take(2))}) is too big for the link; a short failure goes instead");
             var sent = await link.ToServer(server, fitted).ConfigureAwait(false);

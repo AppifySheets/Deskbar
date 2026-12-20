@@ -258,7 +258,15 @@ public sealed record ProxyCall(Guid Id, Guid TaskId, string SessionId, ValueList
 }
 
 // Client to server: what running a ProxyCall answered, exit code and output as the pipe would have returned them.
-public sealed record ProxyReply(Guid Id, int ExitCode, string Output) : LinkMessage;
+public sealed record ProxyReply(Guid Id, int ExitCode, string Output) : LinkMessage
+{
+    // The wake the answer starts in the session, by its ledger name (WakeLedger.Name, "parked"), when the call was a Stop
+    // hook the client answered with a nudge (ControlReply.Wake); null otherwise. Report Deskbar-reports #166: the client
+    // records that wake in its own ledger, but the session's transcript is on the server, so the server records it too,
+    // stamped as the answer arrives (RemoteHosting), before the session can read it. An init property and a name, not the
+    // enum: a reply from a client that predates it reads as none, and a name this server does not know is skipped.
+    public string? Wake { get; init; }
+}
 
 // ---- the PC asleep (remote sessions step 4, plan PR B) ----
 
