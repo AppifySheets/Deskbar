@@ -59,6 +59,15 @@ public static class WorktreeOwnership
             : path;
 
     /// <summary>
+    /// The repo's main checkout a worktree path belongs to (the part before <c>\.claude\worktrees\</c>, backslashes, no
+    /// trailing slash); none when the path is not in a worktree.
+    /// </summary>
+    public static Maybe<string> MainCheckoutOf(string path) =>
+        Slashes(path) is var slashed && NameStart(slashed) is >= 0
+            ? slashed[..slashed.IndexOf(Marker, StringComparison.OrdinalIgnoreCase)].TrimEnd('\\')
+            : Maybe<string>.None;
+
+    /// <summary>
     /// The owners of a worktree git lists at <paramref name="gitPath"/>, from the dictionary <see cref="Owners"/> makes.
     /// Owner keys come from <see cref="WorktreeRoot"/>, which stops at the first folder under `worktrees\`, while git may
     /// list a nested name (`worktrees\a\b`): review finding 7. An owner counts when its key IS the path, when the path is
