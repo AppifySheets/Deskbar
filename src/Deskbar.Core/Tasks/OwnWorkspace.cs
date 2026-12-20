@@ -14,8 +14,9 @@ namespace Deskbar.Core.Tasks;
 //
 // A TASK'S OWN WINDOWS, which the count and the move both mean: its page (the task window), the VS Code window on each of
 // its live sessions' folders, and the windows its sessions moved with `deskbar move` (WorkspaceManager.NoteTaskWindow).
-// A browser window Petre opened by hand is not the task's and stays with the workspace it is on. Parking (layer 1, task
-// 878ffef8) is not built yet; when it is, a parked window must not count toward OfferAt (the brief of this task).
+// A browser window Petre opened by hand is not the task's and stays with the workspace it is on. A window waiting on a
+// Parked workspace (layer 1, parking, task 878ffef8) does not count toward OfferAt (the brief of this task; Deskbar task
+// 56053a5c built it, Counted below): parking took it off the crowded workspace already, so it crowds nothing.
 public static class OwnWorkspace
 {
     /// <summary>
@@ -39,6 +40,16 @@ public static class OwnWorkspace
     /// </summary>
     public static Maybe<Guid> Live(TaskItem task, Func<Guid, bool> workspaceExists) =>
         task.OwnWorkspace.Where(workspaceExists);
+
+    /// <summary>
+    /// How many of a task's own <paramref name="windows"/> count toward <see cref="OfferAt"/>: each window once, and none
+    /// that <paramref name="parked"/> says waits on a Parked workspace (Deskbar task 56053a5c). The offer is against a
+    /// crowded workspace, and a parked window is on its group's Parked workspace, not on the one it would crowd. The
+    /// caller (TasksBoard.OwnWorkspaceOffers) decides what parked means for a window: the bar's last look at where every
+    /// window lives.
+    /// </summary>
+    public static int Counted(IEnumerable<nint> windows, Func<nint, bool> parked) =>
+        windows.Distinct().Count(window => !parked(window));
 
     /// <summary>
     /// Where a session's `deskbar move` into <paramref name="target"/> goes instead (RemoteControl.Move): the task's own

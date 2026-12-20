@@ -4242,7 +4242,8 @@ public partial class App : Application
                 // The line menu's "Own workspace" and the offer chip (Deskbar task 683b662c, TasksBoard.OwnWorkspace.cs),
                 // and which lines offer it, read once per draw.
                 MakeOwnWorkspace = id => tasksBoard?.MakeOwnWorkspace(id),
-                OwnWorkspaceOffers = () => tasksBoard?.OwnWorkspaceOffers() ?? new Dictionary<Guid, int>(),
+                // A window the bar saw on a Parked workspace is not counted (Deskbar task 56053a5c).
+                OwnWorkspaceOffers = parked => tasksBoard?.OwnWorkspaceOffers(parked) ?? new Dictionary<Guid, int>(),
                 // A subtask line menu's "Open parent" (task 54b39c4c): the parent shown in the tasks panel, past any
                 // filter that would hide it (TasksBoard.OpenParent). Read through the field, as above.
                 OpenParentTask = id => tasksBoard?.OpenParent(id),
