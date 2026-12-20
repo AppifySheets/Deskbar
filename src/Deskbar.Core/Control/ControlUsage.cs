@@ -495,7 +495,7 @@ public static class ControlUsage
                 "snooze a project with every open task under it, as its line's Snooze menu: until <when> (1h, 3h,\n"
                 + "      tomorrow, monday, or a time); --weekends on puts it to sleep every Saturday 00:00 to Monday 09:00;\n"
                 + "      --wake wakes it now (for the rest of the weekend, when the switch put it to sleep). Its tasks stay\n"
-                + "      hidden until it wakes, even when a session asks something"),
+                + "      hidden until it wakes, even when a session asks something. Quote a <when> with a space in it"),
         ]),
         new("Goals", [
             new("goal", "list [--week [<date>] | --month [<date>] | --all]",
