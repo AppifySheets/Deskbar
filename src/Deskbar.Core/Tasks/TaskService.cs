@@ -609,7 +609,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // Deskbar task 6808d744: the author, the assignees and everyone who wrote on a thread with someone at its other end
         // are the task's people (TaskItem.People), this login taken off. Every look reads the whole thread, so the first
         // look after a start fills in older tasks too.
-        if (TaskItem.IsWithOthers(issue.Side)) ApplyIfChanged(Board.AddPeople(taskId, TaskPeople.OfLook(facts, me), me));
+        if (TaskItem.IsWithOthers(issue)) ApplyIfChanged(Board.AddPeople(taskId, TaskPeople.OfLook(facts, me), me));
         // Deskbar task ea466083, review: the thread itself also says whether this side has written there. A comment under
         // this login ending with this side's marker counts as announced, which covers a task already in flight when this
         // shipped and a post the PostToolUse hook missed (output thrown away, a subtask's session), so the session is
@@ -622,7 +622,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         step.Claims.ToList().ForEach(c => Note(taskId, TaskIssues.ClaimNote(link, c)));
         // Deskbar-reports #143: a task waiting on others (TaskStatus.WaitingOnOthers) also hears a push to a pull request
         // with someone at its other end, which no other task hears (IssueStep.Moves).
-        var waits = Board.Tasks.First(t => t.Id == taskId).Status == TaskStatus.WaitingOnOthers && TaskItem.IsWithOthers(issue.Side);
+        var waits = Board.Tasks.First(t => t.Id == taskId).Status == TaskStatus.WaitingOnOthers && TaskItem.IsWithOthers(issue);
         if (!step.Tells && !(waits && step.Pushed)) return;
         if (step.Reopened) Note(taskId, TaskIssues.ReopenedNote(link));
         step.NewComments.ToList().ForEach(c => Note(taskId, TaskIssues.Note(link, c)));

@@ -351,7 +351,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 // to the top of the Inbox, where InboxTabs draws it in the "With others" section. Only on that thread's
                 // arrival: a stored pin, so the user's Unpin holds and a later thread does not pin it again unless it is
                 // the first such thread. A closed task takes the thread but no pin (PinOnTop refuses a closed one too).
-                PinnedOnTop = task.PinnedOnTop || task.IsOpen && TaskItem.IsWithOthers(side) && !task.WithOthers,
+                // A problem report's thread pins nothing (TaskItem.IsReportThread, Deskbar task 8592d581): nobody waits on it.
+                PinnedOnTop = task.PinnedOnTop || task.IsOpen && TaskItem.IsWithOthers(link, side) && !task.WithOthers,
             }));
 
     /// <summary>
@@ -1523,10 +1524,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
 
     /// <summary>
     /// The task's open threads that have someone else at their other end (TaskItem.IsWithOthers' sides: Picked, Filed,
-    /// Asked), oldest first: what a task waiting on others waits on.
+    /// Asked), oldest first: what a task waiting on others waits on. A problem report's thread is none (Deskbar task 8592d581).
     /// </summary>
     public static IReadOnlyList<TaskIssue> OpenThreadsWithOthers(TaskItem task) =>
-        task.Issues.Where(i => !i.Closed && TaskItem.IsWithOthers(i.Side)).ToArray();
+        task.Issues.Where(i => !i.Closed && TaskItem.IsWithOthers(i)).ToArray();
 
     /// <summary>
     /// A session's `task waiting` (Deskbar-reports #137): its own side of the task is finished and the other end of a thread
