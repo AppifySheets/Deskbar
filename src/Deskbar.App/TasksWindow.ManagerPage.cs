@@ -85,7 +85,8 @@ public partial class TasksWindow
     }
 
     // The docked window's redraw signature: only what its page draws (the view's tasks are not on it).
-    string ManagerOnlySignature() => "manager-only" + ManagerPageSignature();
+    // With the page's Run here runs (Deskbar task e9aff00f), so a merge loop starting or closing redraws the docked page.
+    string ManagerOnlySignature() => "manager-only" + ManagerPageSignature() + PageRunsSignature;
 
     internal const string ManagerPageTag = "manager-page";
     internal const string ManagerPlaceholder = "Message the manager…";

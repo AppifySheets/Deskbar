@@ -349,6 +349,9 @@ public sealed partial class TasksBoard : IDisposable
     // THE ASSISTANT SHOWN ON THE MANAGER PAGE (step 2 of the project assistant design; App.Assistants.cs): its day record,
     // for the page's messages and the redraw key. None while no assistant has been opened.
     internal Func<ManagerRecord?>? ShownManager { get; init; }
+
+    // Deskbar task e9aff00f: the shown assistant's merge loop cards that no record holds yet (ManagerActions.PendingPosts).
+    internal Func<IReadOnlyList<ManagerMessage>>? ShownPending { get; init; }
     // A board with no assistant host wired (a test rig) shows the single manager's record, as before step 2.
     ManagerRecord? ShownRecord => ShownManager is { } shown ? shown() : manager.State.Manager;
 
@@ -668,8 +671,11 @@ public sealed partial class TasksBoard : IDisposable
             OpenManagerTerminal = () => ReportManager(OpenManagerTerminal?.Invoke() ?? Result.Failure("The manager is not available."))
                 .Tap(HideManager),
             // Today's only (Deskbar task 76925d6c, ManagerSession.TodaysMessages): the day before's record must not fill a new day's page.
+            // Deskbar task e9aff00f: with the shown assistant's cards no record holds yet (ManagerActions.PendingPosts).
             ManagerMessages = () => ManagerSession.TodaysMessages(Maybe.From(ShownRecord),
-                DateOnly.FromDateTime(this.now().LocalDateTime), TimeZoneInfo.Local),
+                    DateOnly.FromDateTime(this.now().LocalDateTime), TimeZoneInfo.Local) is var stored
+                ? [.. stored, .. (ShownPending?.Invoke() ?? []).Where(p => stored.All(m => m.Id != p.Id))]
+                : [],
             // The two menus a close can open in its place. A menu that a task window's close opened comes back here, and
             // closes that window too once the task is closed (AfterWindowMenu, see CLOSE IN A TASK WINDOW).
             StopClaudeAndClose = id => AfterWindowMenu(id, Close(id, stopClaude: true)),

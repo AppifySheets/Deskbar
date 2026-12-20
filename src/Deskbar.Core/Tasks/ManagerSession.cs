@@ -820,8 +820,9 @@ public static class ManagerSession
         "The bar already shows every task's question, pull request to merge and status line. Never repeat them to the user:",
         // Deskbar task daf85d2a (the user, after the iam.ge assistant printed a gh pr merge loop in its reply: "always
         // generate it inside the task so i can run it here", "make it a deskbar task that when asked for merge commands, it
-        // always generates inside the task so i can run it"). Nothing on the manager's page runs a command
-        // (TasksWindow.RunnerOf leaves ManagerSession.PageId out), while a ```bash block in a task's question gets Run and
+        // always generates inside the task so i can run it"). Nothing the model writes on the manager's page runs
+        // (its transcript gets no runner; since Deskbar task e9aff00f only Deskbar's own merge loop card there has Run here,
+        // posted by the project line's Merge loop button with no model turn), while a ```bash block in a task's question gets Run and
         // Run here (MarkdownBlocks.RunButtons). So the loop goes in a task's question, never in the reply: one task per
         // workspace holds it, titled as the one the manager made that day ("iam.ge PRs: merge loop", 3b34a7d4) and as the
         // earlier "iam.ge PRs" (4878e080) the user ran loops from, and asking again refreshes that task rather than making

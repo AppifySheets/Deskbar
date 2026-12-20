@@ -97,11 +97,13 @@ public sealed class ManagerActions : IDisposable
 
     void Store(ManagerRecord record)
     {
-        // Deskbar's cards posted before this assistant had any record (Post) go on the first one stored.
+        // Deskbar's cards (Post) that no record of today's holds yet go on every record stored until one of today's does:
+        // a new day's start or reuse stores a fresh record without the day before's messages (review finding), and the
+        // card must survive that. Each once, by its id.
         if (unstoredPosts.Count > 0)
         {
-            record = unstoredPosts.Aggregate(record, ManagerSession.WithMessage);
-            unstoredPosts.Clear();
+            record = unstoredPosts.Where(p => record.Messages?.Any(m => m.Id == p.Id) != true).Aggregate(record, ManagerSession.WithMessage);
+            if (record.Day == today()) unstoredPosts.Clear();
         }
         if (project is { } id) manager.SetAssistant(id, record);
         else manager.SetManagerSession(record);
@@ -399,8 +401,14 @@ public sealed class ManagerActions : IDisposable
         return Result.Success();
     }
 
-    // Deskbar's cards with no record to sit on yet (Post), stored with the first record (Store).
+    // Deskbar's cards with no record of today's to sit on yet (Post), folded into the records stored until one is (Store).
     readonly List<ManagerMessage> unstoredPosts = [];
+
+    /// <summary>
+    /// Deskbar's cards no record holds yet (an assistant still starting, Post): the page draws them with the record's
+    /// messages (TasksBoard.ManagerMessages), so the card shows at once, not a minute later.
+    /// </summary>
+    public IReadOnlyList<ManagerMessage> PendingPosts => unstoredPosts.ToArray();
 
     /// <summary>
     /// Deskbar task e9aff00f: a card Deskbar writes on the page (the merge loop, MergeLoop.Message), drawn as Deskbar's
@@ -411,8 +419,9 @@ public sealed class ManagerActions : IDisposable
     public Result Post(string text)
     {
         var message = new ManagerMessage(Guid.NewGuid(), scheduler.Now, text.Trim(), FromDeskbar: true);
-        if (Record is { } record) Store(ManagerSession.WithMessage(record, message));
-        else unstoredPosts.Add(message);
+        // Not on today's record (none yet, or the day before's, which a new day's start replaces): kept until one is.
+        if (Record is not { } record || record.Day != today()) unstoredPosts.Add(message);
+        if (Record is { } current) Store(ManagerSession.WithMessage(current, message));
         return Result.Success();
     }
 

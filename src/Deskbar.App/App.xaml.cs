@@ -4934,6 +4934,7 @@ public partial class App : Application
                 ManagerChat = ManagerChatSource,
                 // The project assistants (App.Assistants.cs): the shown one's record for the page, and the project line's actions.
                 ShownManager = () => ShownAssistantRecord,
+                ShownPending = () => ShownAssistant?.PendingPosts ?? [],
                 ShownName = () => shownAssistant.HasValue && manager.State.Projects.FirstOrDefault(p => p.Id == shownAssistant.Value) is { } shownProject
                     ? $"{shownProject.Name} assistant" : null,
                 OpenAssistant = OpenAssistant,

@@ -153,7 +153,7 @@ public partial class TasksWindow
 
     // What an ended run did with its output, for its hover.
     static string EndedText(PageRun run) =>
-        run.Run.Private ? "Only its exit code went back to the session." : "Its output went back to the session as your reply.";
+        run.Run.Private ? "Only its exit code went back to the session." : run.Task == ManagerSession.PageId ? "Its output went to the assistant." : "Its output went back to the session as your reply.";
 
     // The command's first line, with "…" when there is more.
     static string FirstLine(string command)
