@@ -236,6 +236,8 @@ public partial class TasksWindow
           + $"{string.Join(',', FoldedFor(view).Folded.Order())}|"
           // The projects' lines (InboxProjects): a rename, or a waiting task moving to another tab, changes a line's words.
           + $"{string.Join(',', view.Projects.Select(ProjectSignature))}|"
+          // The sleeping projects' quiet lines and the weekend ticks (Deskbar task c6dc34b6).
+          + $"{SleepingSignature(view)}|"
           // Which project each workspace is in (task 6ebd2701, Petre: "added BackendAPITasks, but inbox doesn't move it to
           // the correct org immediately without a restart"). A workspace joining or leaving a project can leave every line
           // in the same order with the same Group (the workspace's block already sat right after the project's last one),
@@ -359,6 +361,9 @@ public partial class TasksWindow
         rails.EndAll(Rows.Children.Count);
         RecordInboxRails(rails.Spans);
         RecordStickyRuns(drawnCaptions, groupCaptions, Rows.Children.Count, view);
+        // The projects asleep now, one quiet line each (Deskbar task c6dc34b6, TasksWindow.Projects.cs). The Inbox's other
+        // tabs keep them too: the org is away whichever tab is on show.
+        DrawSleepingProjects(view);
         // The sessions this PC runs for another PC, after the owner's own lines (TasksWindow.Hosted.cs, task ee0bf0c4).
         DrawHosted(view, inbox);
         Headers = captions;

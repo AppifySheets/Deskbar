@@ -366,7 +366,12 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // tolerantly like the other flags. Still version 2: an older build drops it on its next save, which only lets that
         // task be marked done again, and never costs a task.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
-        bool? Evergreen = null);
+        bool? Evergreen = null,
+        // TaskItem.SleepsWithProject (Deskbar task c6dc34b6, snoozing a project): the project whose snooze this task sleeps
+        // in, or null. Written only when set. Still version 2: an older build drops it on its next save, which only lets a
+        // question wake that one task early, as a task snoozed on its own does, and never costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        Guid? SleepsWithProject = null);
 
     // TaskItem.Brief as stored.
     sealed record BriefDto(string? Text, DateTimeOffset At);
@@ -616,7 +621,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.StartOn.GetValueOrDefault(),
             t.StartedBy.HasValue ? t.StartedBy.Value : null,
             t.People.Count > 0 ? t.People.Select(p => p.Stored).ToArray() : null,
-            t.Evergreen ? true : null);
+            t.Evergreen ? true : null,
+            t.SleepsWithProject.HasValue ? t.SleepsWithProject.Value : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -767,6 +773,9 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             Priority = d.Priority == true,
             // Deskbar task 8e5b3ab2: absent, or anything but true, reads as a task that can be done.
             Evergreen = d.Evergreen == true,
+            // Deskbar task c6dc34b6: absent reads as a task that sleeps (if at all) on its own. Only meaningful while the
+            // task is snoozed, so a flag left on an awake task by a hand-edited file is dropped here.
+            SleepsWithProject = d.SleepsWithProject is { } project && d.SnoozedUntil is not null ? project : Maybe<Guid>.None,
             // Deskbar task 4283d685: absent, or anything but true, reads as a task that stays in view.
             CloseWhenFinished = d.CloseWhenFinished == true,
             // Deskbar task f1168835: absent, or unreadable, reads as a task no message of his reopened.

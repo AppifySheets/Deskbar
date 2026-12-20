@@ -18,6 +18,10 @@ namespace Deskbar.Core.Control;
 //                                 line; the button became the user's merge-commands skill on 2026-12-16 (which reads
 //                                 `task merge-commands --repo`, per repo), and this stays for the manager's merge-loop
 //                                 task (ManagerSession.Briefing), which starts from a project's list
+//   snooze <name> <when>          the Snooze menu on a project's line (Deskbar task c6dc34b6, Tasks/ProjectSnoozes.cs):
+//   snooze <name> --weekends on|off   the project and every open task under it sleep until <when> (1h, 3h, tomorrow,
+//   snooze <name> --wake              monday, or a time), or every weekend from Saturday 00:00 to Monday 09:00; --wake
+//                                     wakes it now (for the rest of this weekend, when the switch put it to sleep)
 public sealed partial class RemoteControl
 {
     ControlReply Project(string[] rest) => rest switch
@@ -32,6 +36,13 @@ public sealed partial class RemoteControl
         ["open", var name] => ProjectOpen(name, true),
         ["fold", var name] => ProjectOpen(name, false),
         ["merge-commands", var name] => ProjectMergeCommands(name),
+        ["snooze", var name, "--wake"] => ProjectSnooze(name, (s, now) => ProjectSnoozes.Woken(s, now, TimeZoneInfo.Local.GetUtcOffset)),
+        ["snooze", var name, "--weekends", "on"] => ProjectSnooze(name, (s, _) => s with { Weekends = true }),
+        ["snooze", var name, "--weekends", "off"] => ProjectSnooze(name, (s, _) => s with { Weekends = false }),
+        ["snooze", var name, var when] when !when.StartsWith("--", StringComparison.Ordinal) =>
+            ProjectSnoozes.Parse(when, DateTimeOffset.Now, TimeZoneInfo.Local.GetUtcOffset)
+                .Ensure(until => until > DateTimeOffset.Now, "A snooze has to end later than now")
+                .Match(until => ProjectSnooze(name, (s, _) => ProjectSnoozes.Snoozed(s, until)), ControlReply.Fail),
         _ => ControlReply.Fail($"Wrong arguments for project.\n{ProjectUsage()}"),
     };
 
@@ -51,6 +62,15 @@ public sealed partial class RemoteControl
                 : manager.State.InboxOpenProjects.Where(id => id != project.Id).ToArray()))
             .Match(() => Success(ProjectsAsJson()), ControlReply.Fail);
 
+    // A change to a project's snooze, applied to its tasks at once (ProjectSnoozing.Change), answered with the list.
+    ControlReply ProjectSnooze(string name, Func<ProjectSnooze, DateTimeOffset, ProjectSnooze> change)
+    {
+        if (tasks is not { } service) return ControlReply.Fail("Tasks are not available");
+        var now = DateTimeOffset.Now;
+        return ProjectSnoozing.Change(manager, service, name, s => change(s, now), now, TimeZoneInfo.Local.GetUtcOffset)
+            .Match(_ => Success(ProjectsAsJson()), ControlReply.Fail);
+    }
+
     // The project's tasks' merge asks (MergeCommands.Ready over them), read off the board.
     ControlReply ProjectMergeCommands(string name)
     {
@@ -69,6 +89,10 @@ public sealed partial class RemoteControl
         workspaces = p.Workspaces.Select(id => manager.State.Workspaces.TryFirst(w => w.Id == id).Map(w => w.Name))
             .Where(n => n.HasValue).Select(n => n.Value).ToArray(),
         open = manager.State.InboxOpenProjects.Contains(p.Id),
+        // Deskbar task c6dc34b6: until when it sleeps (null while awake) and whether it sleeps every weekend.
+        snoozedUntil = ProjectSnoozing.SleepsUntil(manager, p.Id, DateTimeOffset.Now, TimeZoneInfo.Local.GetUtcOffset)
+            .Map(u => (DateTimeOffset?)u).GetValueOrDefault(),
+        weekends = manager.State.ProjectSnoozes?.GetValueOrDefault(p.Id)?.Weekends ?? false,
     }).ToArray();
 
     object Suggestions() => TaskProjects.Suggest(manager.State.Projects, name => FindWorkspace(name).Map(w => w.Id)).Select(s => new

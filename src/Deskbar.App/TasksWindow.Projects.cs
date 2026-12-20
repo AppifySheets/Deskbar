@@ -53,7 +53,7 @@ public partial class TasksWindow
             var more = project.WaitingLines.Count(l => l.Tab == inboxTab && l.Group is not null && !listed.Contains(l.Id));
             if (pressed.HasNoValue && folded && more > 0) body.Children.Add(MoreWaiting(project, more));
         }
-        body.Children.Add(ProjectActions(project));
+        body.Children.Add(ProjectActions(view, project));
         return new Border
         {
             BorderBrush = InboxLook.Hairline, BorderThickness = new Thickness(0, afterAnother ? 1 : 0, 0, 0),
@@ -237,7 +237,8 @@ public partial class TasksWindow
     // in full ink. Close finished (Deskbar task d1e06aa0) shows how many tasks it would close beside its label; with none it
     // stays on the row, quiet and disabled, so the row does not jump around. While tasks it closed are in their undo window
     // an Undo button follows it: the project is usually folded, so its lines' own Undo is out of sight.
-    UIElement ProjectActions(InboxProjectSummary project)
+    // Last on the row, the project's Snooze menu (Deskbar task c6dc34b6, ProjectSnoozeButton).
+    UIElement ProjectActions(TasksView view, InboxProjectSummary project)
     {
         var row = new WrapPanel { Margin = new Thickness(14, 3, 0, 0) };
         project.Actions.ToList().ForEach(action =>
@@ -260,8 +261,77 @@ public partial class TasksWindow
                     $"Bring back the {TaskCount(project.Closing.Count)} Close finished just closed", enabled: true));
             }
         });
+        if (Actions?.SnoozeProject is not null) row.Children.Add(ProjectSnoozeButton(view, project.Project, project.Name));
         return row;
     }
+
+    // --- a project's snooze (Deskbar task c6dc34b6, Petre: "make orgs snoozable, along with all their tasks. i'd hide
+    // eurocredit, gepha on the weekends"; Core's ProjectSnoozes has the rules) -------------------------------------------
+
+    // The Snooze button on a project's actions row and on its quiet line: the moon and "Snooze" (or "Snoozed" while it
+    // sleeps), opening ProjectSnoozeMenu under it.
+    Button ProjectSnoozeButton(TasksView view, Guid project, string name)
+    {
+        var asleep = view.SleepingProjects.Any(p => p.Project == project);
+        var label = new StackPanel { Orientation = Orientation.Horizontal };
+        label.Children.Add(new Border { Child = InboxMarks.Icon(InboxMarks.IconOf(InboxMark.Snoozed), 11, InboxLook.Ink2), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 4, 0) });
+        label.Children.Add(Text(asleep ? "Snoozed" : "Snooze", 11.5, InboxLook.Ink));
+        Button? button = null;
+        button = ActionButton(label, $"{name}: snooze", () => OpenProjectSnoozeMenu(view, project, button),
+            asleep ? $"{name} is snoozed with all its tasks: wake it, or change when it wakes"
+                : $"Hide {name} and every open task in it for a while, or every weekend; a task that asks you something meanwhile stays hidden until {name} wakes",
+            enabled: true);
+        AutomationProperties.SetAutomationId(button, $"inbox-project-{project}-snooze");
+        return button;
+    }
+
+    // The menu: Wake now while it sleeps, then the task presets (TaskSnooze), then the every-weekend switch, ticked while on.
+    // Internal, answering the menu, for the tests.
+    internal ContextMenu OpenProjectSnoozeMenu(TasksView view, Guid project, UIElement? anchor)
+    {
+        var menu = anchor is null ? OwnMenus.AtPointer(this) : new ContextMenu { PlacementTarget = anchor, Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom };
+        var now = Now().ToLocalTime();
+        if (view.SleepingProjects.TryFirst(p => p.Project == project) is { HasValue: true, Value: var sleeping })
+        {
+            menu.Items.Add(Item("Wake now", () => Actions?.WakeProject?.Invoke(project)));
+            var when = Item(char.ToUpperInvariant(sleeping.Text[0]) + sleeping.Text[1..]);
+            when.IsEnabled = false;
+            menu.Items.Add(when);
+            menu.Items.Add(new Separator());
+        }
+        TaskSnooze.Choices.ToList().ForEach(choice =>
+            menu.Items.Add(Item(TaskSnooze.Label(choice, now, TimeZoneInfo.Local.GetUtcOffset), () => Actions?.SnoozeProject?.Invoke(project, choice))));
+        menu.Items.Add(new Separator());
+        var weekends = view.WeekendProjects.Contains(project);
+        var weekend = Item(ProjectSnoozes.WeekendsLabel, () => Actions?.SetProjectWeekends?.Invoke(project, !weekends));
+        weekend.IsChecked = weekends;
+        menu.Items.Add(weekend);
+        OpenMenu(menu);
+        return menu;
+    }
+
+    // THE SLEEPING PROJECTS' QUIET LINES, under the Inbox's lines: a sleeping project's tasks are all snoozed, so it has no
+    // block and no line of its own above; this one line says it is there, when it wakes, how many of its tasks wait on
+    // him meanwhile (Petre chose that they stay hidden until it wakes), and carries the same Snooze menu with Wake now.
+    void DrawSleepingProjects(TasksView view) =>
+        view.SleepingProjects.ToList().ForEach(sleeping =>
+        {
+            var line = new WrapPanel { Margin = new Thickness(18, 6, 10, 0), Tag = "task-group" };
+            line.Children.Add(new Border { Child = InboxMarks.Icon(InboxMarks.IconOf(InboxMark.Snoozed), 11, InboxLook.Ink3), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+            line.Children.Add(Text(sleeping.Name, 12.5, InboxLook.Ink2, FontWeights.SemiBold));
+            line.Children.Add(Text($"  {sleeping.Text}", 12, InboxLook.Ink3, FontWeights.Normal));
+            if (sleeping.Waiting > 0) line.Children.Add(Text($", {sleeping.Waiting} waiting on you", 12, InboxLook.Ink3, FontWeights.Normal));
+            var snooze = ProjectSnoozeButton(view, sleeping.Project, sleeping.Name);
+            snooze.Margin = new Thickness(10, 0, 0, 0);
+            line.Children.Add(snooze);
+            AutomationProperties.SetAutomationId(line, $"inbox-project-{sleeping.Project}-asleep");
+            Rows.Children.Add(line);
+        });
+
+    // What the quiet lines and the menus' ticks draw, for the Inbox's redraw signature.
+    static string SleepingSignature(TasksView view) =>
+        string.Join(',', view.SleepingProjects.Select(p => $"{p.Project}{p.Name}{p.Text}{p.Waiting}"))
+        + "|" + string.Join(',', view.WeekendProjects.Order());
 
     // One small outlined button of the actions row.
     Button ActionButton(UIElement label, string name, Action click, string tip, bool enabled)
