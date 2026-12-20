@@ -1712,9 +1712,17 @@ public sealed partial class RemoteControl
             // says where it came from and the task lists what it left behind.
             // Its reply says Deskbar starts it, and what to do with one the session then does itself (LaterReply).
             // --on <where> pins where its sessions start (FiledPin, Deskbar-reports #101), before pickup can start one.
+            // NO WORKSPACE AND NO TASK IS REFUSED (Deskbar task 017f912b). On 2026-12-19 a background subagent filed 25 report
+            // tasks with `task later --session <id>` from a Python script: it mistyped one digit of its caller's session id,
+            // and the script ran in %TEMP%. So no VS Code window, no own task and no repo answered SessionWorkspace, and every
+            // task landed on no workspace without a word, out of sight of the workspace it belonged to. A session that has an
+            // open task still files on that task's workspace, none included (a follow-up of a free task is free too); only a
+            // session Deskbar knows no open task of, with nothing else to go on, is refused, the way `task add` refuses, and
+            // the reply names both things to check.
             ["later", .. var words] when words.Length > 0 => FiledPin(words)
                 .Ensure(p => p.Others.Length == 1, "task later takes one title, and --on <where> at most")
                 .Bind(p => TaskText.ForSession(p.Others[0])
+                    .Ensure(_ => Here().HasValue || service.Board.TaskOf(session).HasValue, NoWorkspaceForLater(session, folder))
                     .Bind(text => service.AddNoteFrom(session, text.Title, Here(), description: text.Description))
                     .Bind(t => FiledPinned(service, t, p.On)))
                 .Match(t => LaterReply(service.Board.Tasks.First(x => x.Id == t.Id)), ControlReply.Fail),
@@ -1891,6 +1899,16 @@ public sealed partial class RemoteControl
                 .Or(() => folder is null ? Maybe<Guid>.None : RepoWorkspace.Latest(service.Board, folder, WorkspaceExists));
 
     bool WorkspaceExists(Guid id) => manager.State.Workspaces.Any(w => w.Id == id);
+
+    // The refusal of `task later` when nothing says where the task belongs (see the `later` form). It names both causes
+    // seen in Deskbar task 017f912b, a session id that is not the caller's own and a folder outside any repository, so
+    // the filing session can fix whichever it got wrong and run it again.
+    static string NoWorkspaceForLater(string session, string? folder) =>
+        $"Not filed: nothing says which workspace it belongs on. Session {session} has no open task in Deskbar (check that "
+        + "--session is your own session's id, character for character), and "
+        + (folder is null ? "the command did not say which folder it ran in" : $"{folder} is in no repository Deskbar knows")
+        + ". Run it again from your repository's folder with your own session id, or name the workspace: "
+        + $"task add - --workspace <name> --session {session}.";
 
     // `task answered`: only a WAITING task is touched (Answered would also resume a Done one, which is not a question).
     void Resolve(TaskService service, TaskItem task, string session)
