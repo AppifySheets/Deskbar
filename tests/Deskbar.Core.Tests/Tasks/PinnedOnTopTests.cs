@@ -195,6 +195,54 @@ public sealed class PinnedOnTopTests : IDisposable
         Assert.True(Task(fix).PinnedOnTop);
     }
 
+    // Deskbar task 67e79615 ("is this waiting on others?"): a session consulting another of the user's own tasks comments on
+    // that task's briefing issue, and the hook puts it on its task as Asked. Only the user's own task is at the far end, so
+    // the thread neither pins the task nor counts it as with others. Either order: the briefing first, as in the report, or
+    // the asked thread first and the briefing issue opened after it.
+    [Fact]
+    public void Another_tasks_briefing_issue_is_not_with_others_and_pins_nothing()
+    {
+        var store = Claudes("Store apps", "s1");
+        var signIn = Claudes("Offer more ways to sign in", "s2");
+        var issue = new IssueLink("AppifySheets", "personalized-health", 1833);
+        Change(b => b.AddIssue(store, issue, IssueSide.Briefing, clock));
+        Change(b => b.AddIssue(signIn, issue, IssueSide.Asked, clock));
+        Assert.False(Task(signIn).WithOthers);
+        Assert.False(Task(signIn).PinnedOnTop);
+        Assert.Empty(TaskBoard.OpenThreadsWithOthers(Task(signIn)));
+        // The store task's own briefing is untouched, and a colleague's thread still counts.
+        Assert.False(Task(store).Issues.Single().OwnTask);
+        Change(b => b.AddIssue(signIn, new IssueLink("AppifySheets", "personalized-health", 1900), IssueSide.Asked, clock));
+        Assert.True(Task(signIn).WithOthers);
+
+        var later = Claudes("Merge two accounts", "s3");
+        var laterIssue = new IssueLink("AppifySheets", "personalized-health", 1950);
+        Change(b => b.AddIssue(later, laterIssue, IssueSide.Asked, clock));
+        Assert.True(Task(later).WithOthers);
+        Change(b => b.AddIssue(store, laterIssue, IssueSide.Briefing, clock));
+        Assert.False(Task(later).WithOthers);
+        // Its pin came with the thread and stays: a stored pin cannot tell the thread's from the user's own.
+        Assert.True(Task(later).PinnedOnTop);
+    }
+
+    // The same reading on load, for a thread stored before TaskIssue.OwnTask existed, and the mark survives a round trip.
+    [Fact]
+    public void A_stored_thread_on_another_tasks_briefing_reads_as_own_on_load()
+    {
+        var store = Claudes("Store apps", "s1");
+        var signIn = Claudes("Offer more ways to sign in", "s2");
+        var issue = new IssueLink("AppifySheets", "personalized-health", 1833);
+        Change(b => b.AddIssue(store, issue, IssueSide.Briefing, clock));
+        Change(b => b.AddIssue(signIn, issue, IssueSide.Asked, clock));
+        var unmarked = board.Tasks.Select(t => t with { Issues = t.Issues.Select(i => i with { OwnTask = false }).ToArray() });
+
+        var loaded = JsonTaskStore.Loaded(unmarked);
+
+        Assert.False(loaded.Tasks.Single(t => t.Id == signIn).WithOthers);
+        var row = JsonTaskStore.TaskOfRow(JsonTaskStore.RowOf(loaded.Tasks.Single(t => t.Id == signIn)));
+        Assert.True(row.Issues.Single().OwnTask);
+    }
+
     [Fact]
     public void A_pinned_task_that_asks_keeps_its_mark_and_counts_under_Needs_you()
     {

@@ -350,6 +350,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         bool reviews = false) =>
         Lookup(id).Map(task => task.Issues.Any(i => i.Link.Key == link.Key)
             ? this
+            // Marked after it went on (Deskbar task 67e79615): a thread that is another task's briefing issue is the user's own,
+            // and a briefing issue arriving marks the threads other tasks hold on it. Nothing changes for any other thread.
             : Replaced(task with
             {
                 Issues = [.. task.Issues, side is IssueSide.Filed || side is IssueSide.Briefing && since is null
@@ -363,8 +365,46 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 // arrival: a stored pin, so the user's Unpin holds and a later thread does not pin it again unless it is
                 // the first such thread. A closed task takes the thread but no pin (PinOnTop refuses a closed one too).
                 // A problem report's thread pins nothing (TaskItem.IsReportThread, Deskbar task 8592d581): nobody waits on it.
-                PinnedOnTop = task.PinnedOnTop || task.IsOpen && TaskItem.IsWithOthers(link, side) && !task.WithOthers,
-            }));
+                // Nor the briefing issue of another of the user's own tasks (TaskIssue.OwnTask, Deskbar task 67e79615).
+                PinnedOnTop = task.PinnedOnTop || task.IsOpen && TaskItem.IsWithOthers(link, side) && !BriefsAnother(id, link) && !task.WithOthers,
+            }).WithOwnTaskThreadsMarked(link));
+
+    /// <summary>
+    /// The board with every thread that is ANOTHER task's briefing issue marked <see cref="TaskIssue.OwnTask"/> (Deskbar task
+    /// 67e79615): the user's own other task is at its far end, so it does not make the task one "with others"
+    /// (TaskItem.IsWithOthers). Run on load and after AddIssue. The same board when nothing changes; UpdatedAt is left alone,
+    /// so a load is not an edit. A briefing entry itself is never marked: it is the task's own issue.
+    /// </summary>
+    // Run in full on load only; a change marks just the thread it touched (the overload below).
+    public TaskBoard WithOwnTaskThreadsMarked() =>
+        Tasks.SelectMany(t => t.Issues.Where(i => i.Side == IssueSide.Briefing).Select(i => (Task: t.Id, i.Link.Key))).ToLookup(b => b.Key, b => b.Task) is var briefings
+        && Tasks.Any(t => t.Issues.Any(i => Unmarked(i, t.Id, briefings)))
+            ? new TaskBoard(Tasks.Select(t => t.Issues.Any(i => Unmarked(i, t.Id, briefings))
+                ? t with { Issues = t.Issues.Select(i => Unmarked(i, t.Id, briefings) ? i with { OwnTask = true } : i).ToArray() }
+                : t).ToArray())
+            : this;
+
+    /// <summary>
+    /// <see cref="WithOwnTaskThreadsMarked()"/> for the one thread a change touched, so AddIssue and ResideIssue do not walk
+    /// every pair of threads on the board: only the entries under <paramref name="link"/>'s key can change.
+    /// </summary>
+    public TaskBoard WithOwnTaskThreadsMarked(IssueLink link) =>
+        Tasks.Where(t => t.Issues.Any(i => i.Side == IssueSide.Briefing && i.Link.Key == link.Key)).Select(t => (Task: t.Id, link.Key)).ToLookup(b => b.Key, b => b.Task) is var briefings
+        && briefings.Count > 0
+        && Tasks.Any(t => t.Issues.Any(i => i.Link.Key == link.Key && Unmarked(i, t.Id, briefings)))
+            ? new TaskBoard(Tasks.Select(t => t.Issues.Any(i => i.Link.Key == link.Key && Unmarked(i, t.Id, briefings))
+                ? t with { Issues = t.Issues.Select(i => i.Link.Key == link.Key && Unmarked(i, t.Id, briefings) ? i with { OwnTask = true } : i).ToArray() }
+                : t).ToArray())
+            : this;
+
+    // A thread not yet marked that some other task on the board holds as its briefing issue (briefings: the tasks holding
+    // each key as their briefing, a lookup so the load's full pass is one hash probe per thread, not a scan).
+    static bool Unmarked(TaskIssue issue, Guid task, ILookup<string, Guid> briefings) =>
+        !issue.OwnTask && issue.Side != IssueSide.Briefing && briefings[issue.Link.Key].Any(owner => owner != task);
+
+    // Whether another task on the board holds this thread as its briefing issue (the pin rule in AddIssue).
+    bool BriefsAnother(Guid id, IssueLink link) =>
+        Tasks.Any(t => t.Id != id && t.Issues.Any(i => i.Side == IssueSide.Briefing && i.Link.Key == link.Key));
 
     /// <summary>
     /// One of the task's issues takes another side (final review F4): TaskIssueWriter found that a thread an older build
@@ -378,7 +418,9 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             ? Result.Failure<TaskBoard>($"Task {TaskLink.Short(id)} has no issue {link.Key}")
             : old.Side == side
                 ? Result.Success(this)
-                : Result.Success(Replaced(task with { Issues = task.Issues.Select(i => i.Link.Key == link.Key ? i with { Side = side } : i).ToArray() })));
+                : Result.Success(Replaced(task with { Issues = task.Issues.Select(i => i.Link.Key == link.Key ? i with { Side = side } : i).ToArray() })
+                    // A thread that just became a briefing issue makes the other tasks' threads on it the user's own (Deskbar task 67e79615).
+                    .WithOwnTaskThreadsMarked(link)));
 
     /// <summary>
     /// What the issue watch learned about one of the task's issues (TaskIssues.Step's issue): stored in place of the

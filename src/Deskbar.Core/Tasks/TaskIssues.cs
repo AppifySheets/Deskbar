@@ -1185,7 +1185,7 @@ public enum IssueSide { Filed, Picked, Author, Asked, Briefing }
 // (LastComment set) only learns where they stand on that look, so an upgrade wakes nobody with old line comments.
 public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null, bool Clicked = false,
     bool Reviews = false, long? LastReview = null, bool Announced = false, DateTimeOffset? LastLineAt = null, long? LastLineComment = null,
-    bool FinishTold = false, bool Withdrawn = false, bool? Draft = null, string? Head = null, bool? Requested = null)
+    bool FinishTold = false, bool Withdrawn = false, bool? Draft = null, string? Head = null, bool? Requested = null, bool OwnTask = false)
 {
     /// <summary>
     /// Whether this thread is a pull request the Claude inbox took because it was assigned to the user (Picked, not
@@ -1205,6 +1205,10 @@ public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment
 // look saw and whether the user was among its requested reviewers then; null until a look that read the pull request
 // recorded them, so an upgrade never mistakes the first reading for a change. Their changes are IssueStep.Pushed and
 // IssueStep.ReviewRequested. Persisted when set.
+// OwnTask (Deskbar task 67e79615): this thread is the briefing issue of ANOTHER task on this same board, so the user's own
+// task is at its other end, not a colleague. TaskBoard.WithOwnTaskThreadsMarked sets it, and TaskItem.IsWithOthers reads it.
+// Persisted (JsonTaskStore writes it only when true), and worked out again on every load, so an entry stored before it
+// existed reads right too.
 // FinishTold (Deskbar task f1539add, review finding 3): a look already told the task that the other side finished this
 // thread (IssueStep.Finished), so a second sign of it (the Done comment, then a close by another login or GitHub's own
 // close on a merge) does not wake the session again while it waits on a deploy or on its user. Reopening the thread

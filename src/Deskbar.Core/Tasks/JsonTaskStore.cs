@@ -410,7 +410,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
     // where those comments stand.
     sealed record IssueDto(string Url, string Side, long? LastComment, bool? Closed, DateTimeOffset? Since = null, bool? Clicked = null,
         bool? Reviews = null, long? LastReview = null, bool? Announced = null, DateTimeOffset? LastLineAt = null, long? LastLineComment = null,
-        bool? FinishTold = null, bool? Withdrawn = null, bool? Draft = null, string? Head = null, bool? Requested = null);
+        bool? FinishTold = null, bool? Withdrawn = null, bool? Draft = null, string? Head = null, bool? Requested = null, bool? OwnTask = null);
 
     // TaskItem.DeployRecipe as stored (see the field above). Every part is nullable: the reader fills what it finds and
     // RecipeOf decides whether that is a recipe.
@@ -521,7 +521,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 .Select(t => t.WithSetAsideNotesFolded()).ToArray())
             // A session that left a task for another before TaskSession.MovedAt existed is marked so on load too
             // (Deskbar task 7aeaa377), or the old task would keep picking it until it next moves.
-            .WithMovesMarked();
+            .WithMovesMarked()
+            // A thread that is another task's briefing issue is the user's own, not a colleague's (Deskbar task 67e79615),
+            // marked on load too so a thread stored before TaskIssue.OwnTask existed reads right.
+            .WithOwnTaskThreadsMarked();
 
     // ONE TASK AS A ROW (Deskbar task 3575eca8, tasks.db). SqliteTaskStore keeps each task as one row holding exactly the
     // TaskDto this file keeps in its array, so every tolerant reader and every "left out while none" above serves the
@@ -612,7 +615,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.AnsweredInReply.HasValue ? t.AnsweredInReply.Value.ToUniversalTime() : null,
             t.FirstWords.Length > 0 ? t.FirstWords : null,
             t.Issues.Count > 0
-                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side switch { IssueSide.Picked => "picked", IssueSide.Author => "author", IssueSide.Asked => "asked", IssueSide.Briefing => "briefing", _ => "filed" }, i.LastComment, i.Closed ? true : null, i.Since, i.Clicked ? true : null, i.Reviews ? true : null, i.LastReview, i.Announced ? true : null, i.LastLineAt, i.LastLineComment, i.FinishTold ? true : null, i.Withdrawn ? true : null, i.Draft, i.Head, i.Requested)).ToArray()
+                ? t.Issues.Select(i => new IssueDto(i.Link.Url, i.Side switch { IssueSide.Picked => "picked", IssueSide.Author => "author", IssueSide.Asked => "asked", IssueSide.Briefing => "briefing", _ => "filed" }, i.LastComment, i.Closed ? true : null, i.Since, i.Clicked ? true : null, i.Reviews ? true : null, i.LastReview, i.Announced ? true : null, i.LastLineAt, i.LastLineComment, i.FinishTold ? true : null, i.Withdrawn ? true : null, i.Draft, i.Head, i.Requested, i.OwnTask ? true : null)).ToArray()
                 : null,
             t.WaitsForSubtasks ? true : null,
             t.HandedOver.Count > 0
@@ -767,7 +770,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 .SelectMany(i => TaskIssues.Thread(i.Url).Take(1).Select(link => new TaskIssue(link,
                     i.Side switch { "picked" => IssueSide.Picked, "author" => IssueSide.Author, "asked" => IssueSide.Asked, "briefing" => IssueSide.Briefing, _ => IssueSide.Filed },
                     i.LastComment, i.Closed == true, i.Since, i.Clicked == true, i.Reviews == true, i.LastReview, i.Announced == true, i.LastLineAt, i.LastLineComment, i.FinishTold == true, i.Withdrawn == true, i.Draft,
-                    string.IsNullOrWhiteSpace(i.Head) ? null : i.Head, i.Requested)))
+                    string.IsNullOrWhiteSpace(i.Head) ? null : i.Head, i.Requested, i.OwnTask == true)))
                 .DistinctBy(i => i.Link.Key)
                 .ToArray(),
             // Deskbar task a23a93e4: absent, or anything but true, reads as not waiting.
@@ -985,7 +988,9 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                     Part(entry, "draft") switch { { ValueKind: JsonValueKind.True } => true, { ValueKind: JsonValueKind.False } => false, _ => (bool?)null },
                     // Head and Requested: TaskIssue.Head and TaskIssue.Requested (Deskbar-reports #143), written when set.
                     Part(entry, "head") is { ValueKind: JsonValueKind.String } head ? head.GetString() : null,
-                    Part(entry, "requested") switch { { ValueKind: JsonValueKind.True } => true, { ValueKind: JsonValueKind.False } => false, _ => (bool?)null })
+                    Part(entry, "requested") switch { { ValueKind: JsonValueKind.True } => true, { ValueKind: JsonValueKind.False } => false, _ => (bool?)null },
+                    // OwnTask: TaskIssue.OwnTask (Deskbar task 67e79615), written only when true. Loaded marks it again anyway.
+                    Part(entry, "ownTask") is { ValueKind: JsonValueKind.True } ? true : null)
                 : null;
 
         static JsonElement? Part(JsonElement entry, string name) =>
@@ -1015,6 +1020,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 if (i.Draft is { } draft) writer.WriteBoolean("draft", draft);
                 if (!string.IsNullOrWhiteSpace(i.Head)) writer.WriteString("head", i.Head);
                 if (i.Requested is { } requested) writer.WriteBoolean("requested", requested);
+                if (i.OwnTask == true) writer.WriteBoolean("ownTask", true);
                 writer.WriteEndObject();
             });
             writer.WriteEndArray();

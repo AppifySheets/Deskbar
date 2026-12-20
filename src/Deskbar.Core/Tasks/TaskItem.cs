@@ -786,8 +786,18 @@ public sealed record TaskItem(
     /// </summary>
     public static bool IsWithOthers(IssueLink link, IssueSide side) => IsWithOthers(side) && !IsReportThread(link);
 
-    /// <summary>The same test for a thread the task already lists.</summary>
-    public static bool IsWithOthers(TaskIssue issue) => IsWithOthers(issue.Link, issue.Side);
+    /// <summary>
+    /// The same test for a thread the task already lists, which also knows whether the thread is the briefing issue of
+    /// another of the user's own tasks (<see cref="TaskIssue.OwnTask"/>): then nobody else is at its other end.
+    /// </summary>
+    // A THREAD OF ONE'S OWN OTHER TASK IS NOBODY ELSE'S (Deskbar task 67e79615, Petre on a finished task under "With others":
+    // "is this waiting on others?"). Every task in a switched-on repository has its own briefing issue (TaskIssueWriter),
+    // and a session that consults another task comments on that task's issue, which the PostToolUse hook records as Asked
+    // (RemoteControl.ClaudeHook, PullRequestsOpened). The sign-in task did that on the store apps task's issue, so it was
+    // pinned and, once done, lifted into "With others" ("a person or their Deskbar waits on it") with only the user's own
+    // other task at the far end. Same cure as the problem reports above: the thread keeps its Asked side, so the watch
+    // still wakes the session on a reply; only the "others" reading is dropped.
+    public static bool IsWithOthers(TaskIssue issue) => IsWithOthers(issue.Link, issue.Side) && !issue.OwnTask;
 
     // A PROBLEM REPORT IS NOBODY ELSE'S THREAD (Deskbar task 8592d581, Petre on five finished report fixes under "With
     // others": "why with others?"). Every report, from "Report a problem…" or a session's `deskbar.cmd report`, reaches
