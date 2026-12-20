@@ -85,24 +85,39 @@ public sealed partial class TasksBoard
         if (!taskWindows.ContainsKey(id) || window.ListedHandle == 0) return false;
         var task = tasks.Board.Tasks.TryFirst(t => t.Id == id);
         if (task.HasNoValue) return false;
+        // A redraw only calls windows back, so a window whose task asks nothing and is not closed is skipped before the
+        // question to Windows below, a COM call that pumps messages (review of task 878ffef8).
+        if (!mayPark && manager.State.ParkTaskWindows && task.Value.Status != TaskStatus.Closed
+            && !TaskWindowParking.NeedsYou(task.Value, AsksYou(task.Value))) return false;
+        // A window opened a moment ago (a start reopening it, a click) may not be on its desktop yet: the App moves it
+        // there over a couple of seconds. Read now, a parked one would look taken out of Parked and forget where it came
+        // from (review of task 878ffef8), so it is left to a later pass.
+        if (now() - window.LastTouched < SettleAfterOpen) return false;
         var hwnd = window.ListedHandle;
         var on = WorkspaceOfWindow!(hwnd);
         if (on.HasNoValue) return false;
+        // Nothing moves on the desktop in front (see WHAT IT NEVER DOES), and nothing is concluded from it either.
+        var front = manager.CurrentWorkspaceId;
+        if (front.HasValue && front.Value == on.Value) return false;
         var onParked = manager.IsParking(on.Value);
-        // A window found off a Parked workspace (a click brought it back, Petre moved it) has nowhere to go back to.
-        if (!onParked) parkedFrom.Remove(id);
-        if (manager.CurrentWorkspaceId is { HasValue: true } front && front.Value == on.Value) return false;
+        // A window found off a Parked workspace that was parked (a click brought it back, Petre moved it, a return
+        // landed) has nowhere to go back to, and it counts as touched, so it is not parked again at the next tick from
+        // where he put it (review of task 878ffef8).
+        if (!onParked && parkedFrom.Remove(id)) window.LastTouched = now();
         var move = manager.State.ParkTaskWindows
             ? TaskWindowParking.Decide(task.Value, AsksYou(task.Value), onParked, window.IsActive, window.HasUnsent,
                 window.LastTouched, now())
             : onParked ? ParkMove.Return : ParkMove.Stay;
         return move switch
         {
-            ParkMove.Park when mayPark => Park(id, task.Value, hwnd, on.Value),
+            ParkMove.Park when mayPark => Park(id, task.Value, hwnd, on.Value, front),
             ParkMove.Return => Return(id, task.Value, window, hwnd, on.Value),
             _ => false,
         };
     }
+
+    // How long after a window opens it is left alone (see ParkOne): the App's placement retries for about two seconds.
+    static readonly TimeSpan SettleAfterOpen = TimeSpan.FromSeconds(5);
 
     // Whether the window waits on a Parked workspace now (its place is then not saved as the shared one, see OpenWindow).
     bool OnParkedWorkspace(nint hwnd) =>
@@ -113,9 +128,11 @@ public sealed partial class TasksBoard
     bool AsksYou(TaskItem task) => InboxMarkOf(task) is InboxMark.Asks or InboxMark.AsksPermission;
 
     // To the group's Parked workspace, on its own desktop or not at all (see WHAT IT NEVER DOES).
-    bool Park(Guid id, TaskItem task, nint hwnd, Guid from)
+    bool Park(Guid id, TaskItem task, nint hwnd, Guid from, Maybe<Guid> front)
     {
         var parked = manager.ParkingFor(from)
+            // Not onto the desktop in front either: Petre standing on the Parked workspace would see windows arrive.
+            .Ensure(p => !front.HasValue || front.Value != p.Id, "its Parked workspace is the one in front")
             .Bind(p => p.DesktopId is { } desktop
                 ? manager.MoveWithoutMemory(new WindowHandle(hwnd), desktop).Map(() => p)
                 : Result.Failure<Workspace>($"'{p.Name}' has no desktop"));
@@ -135,10 +152,9 @@ public sealed partial class TasksBoard
         ClickTrace.Write($"task window parking: task {id.ToString()[..8]} asks, back to " +
                          target.Bind(t => manager.State.Workspaces.TryFirst(w => w.Id == t)).Map(w => $"'{w.Name}'").GetValueOrDefault("the desktop in front"));
         if (PutTaskWindowBack is not { } putBack) return false;
+        // The App's move takes a moment and may fail (it says so only in the trace). So parkedFrom stays until a later
+        // pass finds the window off the Parked workspace (ParkOne), and a failed move is tried again, to the same place.
         putBack(hwnd, target);
-        parkedFrom.Remove(id);
-        // Just moved: not parked again before it has had its ten minutes where it went.
-        window.LastTouched = now();
         return true;
     }
 }

@@ -27,7 +27,7 @@ namespace Deskbar.Core.Tasks;
 //   - it is not on a Parked workspace already (TasksBoard also checks it is on a named workspace at all).
 //
 // WHEN IT COMES BACK. Only a window that is on a Parked workspace, and only when its task waits on him and is not
-// snoozed. A window he moved somewhere himself is not on a Parked workspace, so it is left where he put it.
+// snoozed, or has been closed. A window he moved somewhere himself is not on a Parked workspace, so it is left where he put it.
 public enum ParkMove
 {
     /// <summary>Nothing to do: the window stays where it is.</summary>
@@ -71,7 +71,9 @@ public static class TaskWindowParking
     /// <param name="now">The time now.</param>
     public static ParkMove Decide(TaskItem task, bool asksYou, bool onParked, bool isActive, bool hasUnsent,
         DateTimeOffset lastTouched, DateTimeOffset now) =>
-        task.Status == TaskStatus.Closed ? ParkMove.Stay
+        // A Closed task's parked window comes back rather than keep its Parked workspace alive (review of task 878ffef8):
+        // only a close pressed in the window closes it, so one closed from the panel or the bar would wait there for good.
+        task.Status == TaskStatus.Closed ? (onParked ? ParkMove.Return : ParkMove.Stay)
         : onParked ? (NeedsYou(task, asksYou) ? ParkMove.Return : ParkMove.Stay)
         : !NeedsYou(task, asksYou) && !isActive && !hasUnsent && now - lastTouched >= ParkAfter ? ParkMove.Park
         : ParkMove.Stay;

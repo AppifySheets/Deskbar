@@ -43,8 +43,11 @@ public sealed class TaskWindowParkingTests
     }
 
     [Fact]
-    public void A_closed_task_never_parks_its_window_it_closes_instead() =>
+    public void A_closed_task_never_parks_its_window_and_a_parked_one_comes_back()
+    {
         Assert.Equal(ParkMove.Stay, Decide(Task(TaskStatus.Closed)));
+        Assert.Equal(ParkMove.Return, Decide(Task(TaskStatus.Closed), onParked: true));
+    }
 
     [Fact]
     public void The_active_window_stays() =>
