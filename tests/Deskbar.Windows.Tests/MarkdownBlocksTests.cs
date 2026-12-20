@@ -827,6 +827,53 @@ public class MarkdownBlocksTests
         Assert.Empty(Buttons(MarkdownBlocks.Render("```pwsh\ngh run list\n```", run: elsewhere), MarkdownBlocks.RunHereButtonTag));
     });
 
+    // Deskbar task 8c355016 ("for the merge loop, show only first 5 lines and hide the rest under show all"): a fenced
+    // block past FoldedCodeLines + 1 lines shows its first FoldedCodeLines, a "Show all" toggle and its Run button; the
+    // run, the copy and, after the toggle, the drawn text are the whole block. One line over the limit is not folded.
+    [Fact]
+    public void A_long_code_block_folds_to_five_lines_and_show_all_opens_it() => StaThread.Run(() =>
+    {
+        var lines = Enumerable.Range(1, 12).Select(i => $"echo line{i}").ToArray();
+        var (runner, ran) = Runner();
+        var copied = new List<string>();
+        var document = MarkdownBlocks.Render("```bash\n" + string.Join("\n", lines) + "\n```", copy: copied.Add, note: _ => { }, run: runner);
+        var code = Assert.Single(document.Blocks.OfType<Paragraph>());
+        static IReadOnlyList<System.Windows.Controls.TextBlock> Toggles(Paragraph p) =>
+            p.Inlines.OfType<InlineUIContainer>().Select(c => c.Child).OfType<System.Windows.Controls.TextBlock>()
+                .Where(t => Equals(t.Tag, MarkdownBlocks.ShowAllCodeTag)).ToList();
+
+        Assert.Contains("echo line5", TextOf(code));
+        Assert.DoesNotContain("echo line6", TextOf(code));
+        var toggle = Assert.Single(Toggles(code));
+        Assert.Equal("Show all (7 more lines)", toggle.Text);
+
+        // The Run button runs the whole script, folded or not.
+        var button = Assert.Single(RunButtons(document));
+        new[] { UIElement.MouseLeftButtonDownEvent, UIElement.MouseLeftButtonUpEvent }.ToList().ForEach(routed =>
+            button.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0,
+                System.Windows.Input.MouseButton.Left) { RoutedEvent = routed }));
+        Assert.Equal(string.Join("\n", lines), Assert.Single(ran).Command);
+
+        // The toggle's press opens the block and copies nothing. Raised as Mouse.MouseDown, the bubbling event a real
+        // press is, so the block's own copy-on-press would see it if the toggle did not take it (MouseLeftButtonDown is
+        // a direct event and would never reach the paragraph).
+        toggle.RaiseEvent(new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice, 0,
+            System.Windows.Input.MouseButton.Left) { RoutedEvent = System.Windows.Input.Mouse.MouseDownEvent });
+        Assert.Empty(copied);
+        Assert.Contains("echo line12", TextOf(code));
+        Assert.Empty(Toggles(code));
+        Assert.Single(RunButtons(document));
+
+        // A press on the block copies it whole.
+        Press(code);
+        Assert.Equal(string.Join(Environment.NewLine, lines), Assert.Single(copied));
+
+        // Six lines, one over the limit, show whole.
+        var six = Assert.Single(MarkdownBlocks.Render("```bash\n" + string.Join("\n", lines.Take(6)) + "\n```").Blocks.OfType<Paragraph>());
+        Assert.Contains("echo line6", TextOf(six));
+        Assert.Empty(Toggles(six));
+    });
+
     [Fact]
     public void A_bang_code_span_gets_the_button_and_other_code_does_not() => StaThread.Run(() =>
     {
