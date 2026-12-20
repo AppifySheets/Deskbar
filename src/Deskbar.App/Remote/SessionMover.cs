@@ -463,7 +463,7 @@ public sealed class SessionMover : IDisposable
         var lines = await Task.Run(() => SessionMove.LinesOf(transcript.Value));
         // Work origin lacks is carried when the server can take it (Deskbar task 203b7362), as long as it is all in the
         // folder the server prepares (SessionMove.CarryFolder); otherwise the move refuses it as before.
-        var lastWorktree = WorkTree(lines);
+        var lastWorktree = await SessionMove.LastWorktree(git, lines, Directory.Exists);
         // A session that last worked in a worktree does not answer for its repo's main checkout (Deskbar-reports #170):
         // changes there are not its work, stay on this PC untouched, and no longer refuse the move. Traced, so a move that
         // went over them can be told from one that saw none. SessionMove.MovingHeld has the reasoning.
@@ -538,13 +538,6 @@ public sealed class SessionMover : IDisposable
 
     // Whether a paired server can take or give a move's work (Deskbar task 203b7362).
     bool Carries(Guid server) => link.Servers.Find(server).Map(s => s.Offers(LinkFeatures.WorkCarry)).GetValueOrDefault(false);
-
-    // The worktree the transcript last worked in, when it is one and is on this PC.
-    static Maybe<string> WorkTree(IReadOnlyList<string> lines) =>
-        SessionMove.LastCwd(lines)
-            .Where(WorktreeOwnership.IsWorktree)
-            .Map(WorktreeOwnership.WorktreeRoot)
-            .Where(Directory.Exists);
 
     // ---- from a server ----
 
