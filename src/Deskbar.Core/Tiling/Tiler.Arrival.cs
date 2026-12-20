@@ -150,7 +150,7 @@ public sealed partial class Tiler
         // For the empty-screen rule (ScreenFor, step 0): which arrivals are NEW (never a tile before), and which screens
         // hold something of this workspace the board does not show. Asked once per evaluate, and only when it matters.
         var fresh = arrivals.Where(w => !tiledBefore.Contains(w)).ToHashSet();
-        var occupied = fresh.Count == 0 ? new HashSet<int>() : OccupiedOffBoard(workspace, arrivals);
+        var occupied = fresh.Count == 0 ? new Dictionary<int, string>() : OccupiedOffBoard(workspace, arrivals);
         // Each arrival is remembered with the screen as it was before it (Joining, Tiler.Rejoin.cs), so the window
         // leaving again puts that layout back. That is also what Undo on the arrival label does (Float).
         return arrivals.Aggregate(without, (b, window) => Joining(workspace, b, window,
@@ -177,12 +177,34 @@ public sealed partial class Tiler
     //     that cannot tile, or one maximized (also `aside`).
     // Pinned windows do not count: they show on every workspace, so they live on none (LivesOn), and the bar's own
     // windows are among them. The arrivals themselves are left out: each sits on the screen it opened on until placed.
-    HashSet<int> OccupiedOffBoard(Workspace workspace, IReadOnlyList<WindowHandle> arrivals) =>
-        away.Where(a => a.Value.Workspace == workspace.Id && LivesOn(a.Key, workspace)).Select(a => a.Value.Screen)
+    //
+    // A window TOO SMALL TO SEE does not count either (task d5bcab67, Petre: "why was the window opened in the busy
+    // screen? another was free"). Edge went beside the Chrome tile on screen 1 while screen 2 looked empty. Screen 2
+    // held an Explorer "Run" box (#32770) of the workspace, crushed to 4 px wide the night before by the tasks panel
+    // clearing its strip (TasksPanelClear, fixed in the same change). Nothing of it showed, yet it made screen 2
+    // "occupied". A visible frame narrower or shorter than SliverPx is no window the user sees, so it holds no screen.
+    // A window whose frame cannot be read still counts, as before: not knowing is not the same as seeing nothing.
+    //
+    // Each screen maps to the window that holds it, in words, so ScreenFor can trace why it passed a screen with no
+    // tile over (the line this report lacked: the trace said where Edge went, never why screen 2 was not empty).
+    Dictionary<int, string> OccupiedOffBoard(Workspace workspace, IReadOnlyList<WindowHandle> arrivals) =>
+        away.Where(a => a.Value.Workspace == workspace.Id && LivesOn(a.Key, workspace))
+            .Select(a => (Screen: a.Value.Screen, Why: $"minimized tile {a.Key.Value:X} keeps its place there"))
             .Concat(manager.KnownWindows.Select(w => w.Handle)
-                .Where(h => !arrivals.Contains(h) && monitor.IsListed(h) && !surface.IsMinimized(h) && LivesOn(h, workspace))
-                .Select(surface.ScreenOf))
-            .ToHashSet();
+                .Where(h => !arrivals.Contains(h) && monitor.IsListed(h) && !surface.IsMinimized(h) && LivesOn(h, workspace)
+                    && !IsSliver(h))
+                .Select(h => (Screen: surface.ScreenOf(h), Why: $"{h.Value:X} of the workspace is there, not a tile")))
+            .GroupBy(o => o.Screen)
+            .ToDictionary(g => g.Key, g => g.First().Why);
+
+    // How small a visible frame may be, in physical pixels on either side, before it is no window anyone sees. Windows'
+    // own minimum for a captioned window is far above this; a frame this thin was squeezed by someone, not opened so.
+    const int SliverPx = 32;
+
+    // A window whose visible frame is narrower or shorter than SliverPx (see OccupiedOffBoard). False when the frame
+    // cannot be read.
+    bool IsSliver(WindowHandle window) =>
+        surface.VisibleFrameOf(window).Map(f => f.Width < SliverPx || f.Height < SliverPx).GetValueOrDefault(false);
 
     // The window whose restore from minimized raised the evaluate running now (set and cleared around it by
     // HandleWindowEvent). Petre: "i had a chrome window in the deskbar workspace minimized in the left screen; i
@@ -215,7 +237,7 @@ public sealed partial class Tiler
     // that screen only: all of it when it is empty, its kept opening when it has one, and otherwise the landing column
     // (Landed, TileLanding).
     TileBoard Arrive(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board,
-        WindowHandle window, int own, Maybe<WindowHandle> recent, bool aimed, bool fresh, IReadOnlySet<int> occupied)
+        WindowHandle window, int own, Maybe<WindowHandle> recent, bool aimed, bool fresh, IReadOnlyDictionary<int, string> occupied)
     {
         var target = aimed ? own : ScreenFor(workspace, screens, board, window, recent, own, fresh, occupied);
         // What the screen looks like before, for the arrival notice (Tiler.Float.cs); only a free arrival is announced.
@@ -256,7 +278,7 @@ public sealed partial class Tiler
     // in does not shrink. Only the first newcomer takes it; once it holds a tile, steps 1 to 3 decide again. A window
     // dropped on a screen or restored from minimized (`aimed` in Arrive) still never comes here.
     int ScreenFor(Workspace workspace, IReadOnlyDictionary<int, TileScreen> screens, TileBoard board,
-        WindowHandle window, Maybe<WindowHandle> recent, int own, bool fresh, IReadOnlySet<int> occupied)
+        WindowHandle window, Maybe<WindowHandle> recent, int own, bool fresh, IReadOnlyDictionary<int, string> occupied)
     {
         // Asked once: each answer is an EnumDisplayDevices sweep.
         var clear = manager.KeptClearScreenNumbers();
@@ -267,10 +289,21 @@ public sealed partial class Tiler
         // Step 0. The board is the one this evaluate's earlier arrivals were placed on, so only the first newcomer
         // takes an empty screen.
         var empty = screens.Keys
-            .Where(n => fresh && board.On(n).Count == 0 && !occupied.Contains(n) && Takes(n) && !InGrace(KeyOf(screens[n])))
+            .Where(n => fresh && board.On(n).Count == 0 && !occupied.ContainsKey(n) && Takes(n) && !InGrace(KeyOf(screens[n])))
             .OrderBy(n => n == own ? 0 : 1)
             .ThenBy(n => n)
             .TryFirst();
+        // With no empty screen, each screen that has no tile yet was passed over says why, so the trace answers "another
+        // screen was free" on its own (task d5bcab67).
+        if (fresh && empty.HasNoValue)
+            screens.Keys.Where(n => board.On(n).Count == 0).Order().ToList()
+                .ForEach(n => trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived, screen {n} has no tile but is not empty: {WhyNotEmpty(n)}"));
+        string WhyNotEmpty(int n) =>
+            occupied.TryGetValue(n, out var why) ? why
+            : clear.Contains(n) ? "kept clear"
+            : !Takes(n) ? "shows only a maximized window"
+            : InGrace(KeyOf(screens[n])) ? "it just came back, its windows are returning"
+            : "unknown";
         return empty
             .Tap(n => trace?.Invoke($"tile: {workspace.Name}: {window.Value:X} arrived, screen {n} is empty, it goes there"))
             .Or(() => recentScreen.Where(Takes)

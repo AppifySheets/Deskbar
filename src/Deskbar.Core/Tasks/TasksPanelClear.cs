@@ -22,12 +22,30 @@ namespace Deskbar.Core.Tasks;
 // panel, which the panel's own registration does not move, so a work area read a moment before the shell has caught up
 // still answers it right; an empty one (the screen cannot be read right now) falls back to the screen's edge.
 //
+// TWO THINGS IT NEVER DOES (task d5bcab67). On 2026-12-19 at 22:53 the shell granted the panel, for one dock, a strip at
+// -686..992 on a screen spanning 0..3840: partly OFF its screen. Cleared against that strip, ten windows were "moved" to
+// rectangles whose right edge (-686) lay left of their left edge (0); Windows clamped each to its minimum, and an
+// Explorer Run box was left 4 px wide on the screen. The next morning that invisible sliver kept the screen from
+// counting as empty, and a new Edge window went beside a tile on the other screen. So:
+//   - a strip that does not lie inside its screen is the shell's mistake, and nothing is cleared for it;
+//   - a window is never NARROWED below MinimumWidthPx: when that is all the room left, it stays where it is. A window
+//     already narrower than that still slides off whole, since sliding keeps its width (review: a 150 px tool window).
+//
+// StripOnScreen is public so TasksPanel.ClearUnder can refuse the strip BEFORE it records it as cleared: otherwise, for
+// a left-edge panel, a bad strip such as -686..992 would contain the right one (0..690) that follows, and the windows
+// under the right one would never be cleared.
+//
 // Which windows to ask about at all (restored: not minimized, maximized, snapped or in a tile) is the caller's, for the
 // reasons ScreenStrips.ClearUnder gives.
 public static class TasksPanelClear
 {
+    // The narrowest a window is made; below this the window is left under the panel instead (see above).
+    public const int MinimumWidthPx = 200;
+
     public static WindowRect? Clear(WindowRect window, PanelEdge edge, WindowRect screen, WindowRect strip, WindowRect workArea, int tolerancePx)
     {
+        if (!StripOnScreen(screen, strip)) return null;
+
         var centreX = window.Left + window.Width / 2;
         var centreY = window.Top + window.Height / 2;
         var onScreen = centreX >= screen.Left && centreX < screen.Right && centreY >= screen.Top && centreY < screen.Bottom;
@@ -35,10 +53,15 @@ public static class TasksPanelClear
         if (!onScreen || !besideVertically) return null;
 
         var readable = workArea.Width > 0 && workArea.Height > 0;
-        return edge == PanelEdge.Right
+        var to = edge == PanelEdge.Right
             ? FromRight(window, strip, readable ? workArea.Left : screen.Left, tolerancePx)
             : FromLeft(window, strip, readable ? workArea.Right : screen.Right, tolerancePx);
+        return to is { } moved && moved.Width < Math.Min(MinimumWidthPx, window.Width) ? null : to;
     }
+
+    // The strip lies inside its screen, left to right, and has width: anything else is the shell's mistake (see above).
+    public static bool StripOnScreen(WindowRect screen, WindowRect strip) =>
+        strip.Left >= screen.Left && strip.Right <= screen.Right && strip.Width > 0;
 
     // Panel on the right edge: the window moves left, at most to `farLeft`, and ends at the strip's left edge.
     static WindowRect? FromRight(WindowRect window, WindowRect strip, int farLeft, int tolerancePx)

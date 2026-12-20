@@ -487,6 +487,44 @@ public sealed partial class TilerTests
         Assert.Empty(tiler.Board.On(2));
     }
 
+    // Task d5bcab67, Petre: "why was the window opened in the busy screen? another was free". Screen 2's only window of
+    // the workspace was a Run box crushed to 4 px wide, which nobody can see. It does not hold the screen: the new window
+    // takes it.
+    [Fact]
+    public void A_window_too_thin_to_see_does_not_hold_a_screen()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        Exists(W(1), alpha, screen: 1);
+        Exists(W(2), alpha, screen: 2);
+        surface.CannotTile.Add(W(2));
+        surface.Frames[W(2)] = new WindowRect(Area2.Left + 11, 600, Area2.Left + 15, 900);
+        Start();
+        Uses(W(1));
+
+        Opens(W(3), alpha, screen: 1);
+
+        Assert.Equal([W(3)], tiler.Board.On(2));
+        Assert.Equal([W(1)], tiler.Board.On(1));
+    }
+
+    // The same Run box at its real size does hold the screen: the new window goes beside W1, as before.
+    [Fact]
+    public void A_visible_untileable_window_still_holds_its_screen()
+    {
+        surface.ScreenList.Add(FakeTileSurface.Screen(2, Area2));
+        Exists(W(1), alpha, screen: 1);
+        Exists(W(2), alpha, screen: 2);
+        surface.CannotTile.Add(W(2));
+        surface.Frames[W(2)] = new WindowRect(Area2.Left + 11, 600, Area2.Left + 890, 900);
+        Start();
+        Uses(W(1));
+
+        Opens(W(3), alpha, screen: 1);
+
+        Assert.Empty(tiler.Board.On(2));
+        Assert.Equal([W(1), W(3)], tiler.Board.On(1).OrderBy(w => w.Value).ToList());
+    }
+
     // Tiling a floated window again is not a new window opening: it goes to the screen used last, not the empty one.
     [Fact]
     public void A_window_tiled_again_does_not_take_the_empty_screen()
