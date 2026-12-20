@@ -71,6 +71,27 @@ public sealed class RepoWatchParseTests
         Assert.True(facts[1].ViewerDidAuthor);
     }
 
+    // Deskbar task ec45a034: with about 55 pull requests in flight in one repository the single query passed Windows'
+    // 32,767-character command line, gh could not start, and the whole repository went unwatched. Batches keep every
+    // query far under that, in order, with nothing lost or repeated.
+    [Fact]
+    public void ManyPullRequestsAreAskedInBatchesThatFitOnACommandLine()
+    {
+        var links = Enumerable.Range(1000, 107).Select(n => new PullRequestLink("AppifySheets", "personalized-health", n)).ToArray();
+
+        var batches = RepoWatch.Batches(links);
+
+        Assert.Equal(6, batches.Count);
+        Assert.All(batches, b => Assert.InRange(b.Count, 1, RepoWatch.BatchSize));
+        Assert.Equal(links, batches.SelectMany(b => b));
+        Assert.All(batches, b => Assert.True(RepoWatch.Query(b).Length < 16_000, $"{RepoWatch.Query(b).Length} characters"));
+        // The single query the watch used to send would not fit at all.
+        Assert.True(RepoWatch.Query(links).Length > 32_767);
+    }
+
+    [Fact]
+    public void NoLinksMakeNoBatches() => Assert.Empty(RepoWatch.Batches([]));
+
     [Fact]
     public void QueryAsksForRebaseMergeAllowedAndViewerDidAuthor()
     {

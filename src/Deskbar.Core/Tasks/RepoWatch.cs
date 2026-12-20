@@ -119,10 +119,15 @@ public static partial class RepoWatch
                 .ToArray();
         var tasksOf = (PullRequestLink link) => flying.Where(x => x.Link.Key == link.Key).Select(x => x.Task).ToArray();
 
-        // THE RED MAIN (Deskbar task fdf06e82, RepoWatch.RedMain.cs): main's head as this poll saw it (the same on every fact
-        // of one answer) starts, carries or ends the repository's red main; then each failure this poll tells on the red
-        // branch is given its role, the first failing task the owner when nobody owns the fix yet, the rest told to wait.
-        var mainStep = MainStep(state, board, repository.ToLowerInvariant(), facts.Select(f => f.Main).FirstOrDefault(m => m.HasValue),
+        // THE RED MAIN (Deskbar task fdf06e82, RepoWatch.RedMain.cs): main's head as this poll saw it starts, carries or ends
+        // the repository's red main; then each failure this poll tells on the red branch is given its role, the first failing
+        // task the owner when nobody owns the fix yet, the rest told to wait.
+        // THE LAST BATCH'S MAIN (Deskbar task ec45a034, review finding): a look now comes in batches (Batches), each with its
+        // own reading of main, in order. The red-main rules assume main's head already holds every merge the poll reports
+        // (FixLanded, ReleaseBlocked), as one answer guaranteed. The last batch's main is read after every earlier batch's
+        // pull requests, so a merge any batch reports is in it; the first batch's main could miss a fix merged seconds later
+        // and tell its owner "still red after your fix" about a run that never tested it.
+        var mainStep = MainStep(state, board, repository.ToLowerInvariant(), facts.Select(f => f.Main).LastOrDefault(m => m.HasValue),
             flying, facts, f => ChecksFinished(f) && f.Checks == HeadChecks.Failure, now);
         var (red, roles) = FailureRoles(mainStep.Red, board,
             facts.Where(f => ChecksFinished(f) && f.Checks == HeadChecks.Failure).SelectMany(f => tasksOf(f.Link).Select(task => (task, f))));
@@ -663,6 +668,29 @@ public static partial class RepoWatch
         // Main's head and its checks, once per repository (task fdf06e82, RepoWatch.RedMain.cs).
         + " " + MainQuery
         + " } }";
+
+    // A REPOSITORY WITH MANY PULL REQUESTS IN FLIGHT IS ASKED ABOUT IN BATCHES (Deskbar task ec45a034, 2026-12-20).
+    // Query goes to gh as one command-line argument, and each pull request adds about 600 characters to it. Windows caps a
+    // command line at 32,767 characters, so past about 55 pull requests gh cannot even start ("The filename or extension
+    // is too long"). personalized-health crossed that at 04:15Z on 2026-12-20: every task there carries its merged pull
+    // requests too (FlightLinks keeps them for report #70's Breaking), and its whole look failed every minute from then
+    // on. No merge, no finished checks and no rebase nudge reached any session in that repository: #1955 merged at 07:17Z,
+    // #1956 above it turned CONFLICTING, and its session, told "Deskbar watches your pull request", heard nothing for an
+    // hour, until the user asked why it had not rebased. Big queries also took long enough to hit gh's 20-second timeout
+    // (personalized-health's "timed out after 20 s" lines in the trace before that).
+    // So GitHubCli.Repository asks at most BatchSize pull requests per request, one request after another, and the facts
+    // of all of them make up the look as before: one failed batch still fails the whole look, so nothing is dropped
+    // silently. 20 keeps a request near 12,000 characters, a third of the limit, and each batch asks for main's head as well
+    // (a few hundred characters), which costs little and keeps every batch's answer readable by ParseRepository on its own.
+    /// <summary>The most pull requests one <see cref="Query"/> asks about (see the comment above).</summary>
+    public const int BatchSize = 20;
+
+    /// <summary>
+    /// <paramref name="links"/>, all of one repository, cut into lists of at most <see cref="BatchSize"/> in their order:
+    /// one <see cref="Query"/> each. None for no links.
+    /// </summary>
+    public static IReadOnlyList<IReadOnlyList<PullRequestLink>> Batches(IReadOnlyList<PullRequestLink> links) =>
+        links.Chunk(BatchSize).Select(batch => (IReadOnlyList<PullRequestLink>)batch).ToArray();
 
     /// <summary>
     /// The facts of every link in <paramref name="links"/> from the GraphQL answer <paramref name="json"/>. A link whose
