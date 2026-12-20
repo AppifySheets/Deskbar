@@ -91,6 +91,43 @@ public sealed partial class TasksBoard
         return Report(combined);
     }
 
+    // --- a project's snooze (Deskbar task c6dc34b6; Core's ProjectSnoozes and ProjectSnoozing) ----------------------------
+
+    /// <summary>A project line's Snooze menu: the project and every open task under it sleep until the chosen time.</summary>
+    public Result SnoozeProject(Guid project, SnoozeChoice choice) =>
+        ChangeProjectSnooze(project, (s, local) => ProjectSnoozes.Snoozed(s, TaskSnooze.Until(choice, local, TimeZoneInfo.Local.GetUtcOffset)));
+
+    /// <summary>The menu's "Every weekend" switch: on, the project sleeps from Saturday 00:00 to Monday 09:00 every week.</summary>
+    public Result SetProjectWeekends(Guid project, bool on) => ChangeProjectSnooze(project, (s, _) => s with { Weekends = on });
+
+    /// <summary>Wake now: the project and the tasks that slept with it come back (for the rest of a weekend the switch slept).</summary>
+    public Result WakeProject(Guid project) =>
+        ChangeProjectSnooze(project, (s, local) => ProjectSnoozes.Woken(s, local, TimeZoneInfo.Local.GetUtcOffset));
+
+    Result ChangeProjectSnooze(Guid project, Func<ProjectSnooze, DateTimeOffset, ProjectSnooze> change)
+    {
+        var local = now().ToLocalTime();
+        var changed = ProjectSnoozing.Change(manager, tasks, project.ToString(), s => change(s, local), local, TimeZoneInfo.Local.GetUtcOffset);
+        // The board pulses its own redraw when tasks change; a switch flipped on a project with nothing asleep changes
+        // only state.json, so the menu's tick needs this one.
+        Refresh();
+        return Report(changed.IsSuccess ? Result.Success() : Result.Failure(changed.Error));
+    }
+
+    // The projects asleep now, in the projects' order, with how many of the tasks asleep with each wait on him.
+    IReadOnlyList<SleepingProject> SleepingProjectsNow(IReadOnlyList<TaskProject> projects)
+    {
+        var local = now().ToLocalTime();
+        return projects
+            .Select(p => (p, until: ProjectSnoozing.SleepsUntil(manager, p.Id, local, TimeZoneInfo.Local.GetUtcOffset)))
+            .Where(x => x.until.HasValue)
+            .Select(x => new SleepingProject(x.p.Id, x.p.Name,
+                ProjectSnoozes.SleepText(manager.State.ProjectSnoozes![x.p.Id], x.until.Value.ToLocalTime(), local),
+                tasks.Board.Tasks.Count(t => t.IsOpen && t.Status == TaskStatus.WaitingOnYou
+                    && t.SleepsWithProject.HasValue && t.SleepsWithProject.Value == x.p.Id && t.IsSnoozed)))
+            .ToArray();
+    }
+
     /// <summary>The Undo beside Close finished (Deskbar task d1e06aa0): every task its press closed that is still in its undo window comes back.</summary>
     public Result UndoClosing(Guid project)
     {
@@ -374,6 +411,9 @@ public sealed partial class TasksBoard
                     nextOf: id => InboxProjects.CurrentNext(manager.State.ProjectNext?.GetValueOrDefault(id), DateOnly.FromDateTime(DateTime.Now)))
                     .Select(WithAssistant).Select(WithClosing).ToArray()
                 : [],
+            // Deskbar task c6dc34b6: the projects asleep now, each a quiet line, and the ones that sleep every weekend.
+            SleepingProjects = byProject ? SleepingProjectsNow(projects) : [],
+            WeekendProjects = (manager.State.ProjectSnoozes ?? new Dictionary<Guid, ProjectSnooze>()).Where(kv => kv.Value.Weekends).Select(kv => kv.Key).ToHashSet(),
             ProjectOfWorkspace = byProject
                 ? projects.SelectMany(p => p.Workspaces.Select(w => (w, p.Id))).DistinctBy(x => x.w).ToDictionary(x => x.w, x => x.Id)
                 : new Dictionary<Guid, Guid>(),
@@ -460,6 +500,15 @@ internal sealed partial record TasksView
     public IReadOnlyDictionary<Guid, Guid> ProjectOfWorkspace { get; init; } = new Dictionary<Guid, Guid>();
 
     /// <summary>
+    /// The projects asleep now (Deskbar task c6dc34b6, Core's ProjectSnoozes), each drawn as one quiet line under the
+    /// Inbox's lines, with a Snooze menu holding Wake now. Only while the Inbox is folded by project, as <see cref="Projects"/>.
+    /// </summary>
+    public IReadOnlyList<SleepingProject> SleepingProjects { get; init; } = [];
+
+    /// <summary>The projects whose every-weekend switch is on (Deskbar task c6dc34b6), for the tick in their Snooze menu.</summary>
+    public IReadOnlySet<Guid> WeekendProjects { get; init; } = new HashSet<Guid>();
+
+    /// <summary>
     /// The Inbox's lines while the Inbox view shows (task 740a2231), null in List, Matrix and Stats. Each line is one of
     /// the Groups' rows, by id.
     /// </summary>
@@ -505,6 +554,12 @@ internal sealed record HeldTask(Guid Id, InboxMark Mark, string Title);
 
 /// <summary>A hiding filter's chip under the Inbox's header (task e11a8854): which filter, and the words it shows.</summary>
 public sealed record InboxFilterChip(InboxFilter Filter, string Label);
+
+/// <summary>
+/// A sleeping project's quiet line (Deskbar task c6dc34b6): the project, its name, when it wakes in words
+/// (ProjectSnoozes.SleepText) and how many of the tasks asleep with it wait on him meanwhile.
+/// </summary>
+public sealed record SleepingProject(Guid Project, string Name, string Text, int Waiting);
 
 /// <summary>Running task sessions as the cap counts them, and the cap (task f9b7a6cc), for the bar's footer
 /// (FloatingBar.InboxFooter). Running can pass the cap: the user's own starts and comments are not held.</summary>

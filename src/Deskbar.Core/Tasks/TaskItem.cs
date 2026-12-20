@@ -606,6 +606,17 @@ public sealed record TaskItem(
     public Maybe<DateTimeOffset> SnoozedUntil { get; init; }
 
     /// <summary>
+    /// The project whose snooze this task sleeps in, or none (Deskbar task c6dc34b6, Petre: "make orgs snoozable, along with
+    /// all their tasks. i'd hide eurocredit, gepha on the weekends"; ProjectSnoozes.cs has the rules). Set together with
+    /// <see cref="SnoozedUntil"/> by TaskBoard.SnoozeProject and only meaningful while the task is snoozed. What it
+    /// changes: a task snoozed on its own wakes the moment a session asks or finishes (TaskBoard.Woken), but one asleep
+    /// with its project stays hidden until the project wakes (Petre chose "Stays hidden until the org wakes" on the task),
+    /// since the point of putting a whole org away for the weekend is not seeing it. Waking the project, its time running
+    /// out, Petre waking the task itself or snoozing it on his own clears it.
+    /// </summary>
+    public Maybe<Guid> SleepsWithProject { get; init; }
+
+    /// <summary>
     /// Whether Petre pinned the task to the top of the Inbox (task be98c892, "add pinned tasks, which will always show at
     /// the top of the inbox"). While set, the Inbox draws the task's line in a "Pinned" section above every tab's own
     /// lines, on every tab, whatever state the task is in (InboxTabs.Split); its mark still says that state. Nothing else

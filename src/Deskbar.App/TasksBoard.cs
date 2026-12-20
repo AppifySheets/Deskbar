@@ -732,6 +732,10 @@ public sealed partial class TasksBoard : IDisposable
             // A project line's Close finished and its Undo (Deskbar task d1e06aa0; TasksBoard.Inbox.cs).
             CloseFinished = (project, ids) => CloseFinished(project, ids),
             UndoClosing = project => UndoClosing(project),
+            // A project line's Snooze menu (Deskbar task c6dc34b6; TasksBoard.Inbox.cs).
+            SnoozeProject = (project, choice) => SnoozeProject(project, choice),
+            SetProjectWeekends = (project, on) => SetProjectWeekends(project, on),
+            WakeProject = project => WakeProject(project),
             // The Inbox's "Open in windows" checkbox (task 2d8215a1; OpenTasksInWindows).
             OpenTasksInWindows = OpenTasksInWindows,
             // The Inbox's "Claude lines on the bar" checkbox (task a0dabf4c; ShowClaudeLinesOnBar).
@@ -4504,6 +4508,15 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>Deskbar task d1e06aa0: the Undo beside it, by the project's id (TasksBoard.UndoClosing).</summary>
     public Action<Guid>? UndoClosing { get; init; }
+
+    /// <summary>Deskbar task c6dc34b6: a project line's Snooze menu, the project and the length (TasksBoard.SnoozeProject).</summary>
+    public Action<Guid, SnoozeChoice>? SnoozeProject { get; init; }
+
+    /// <summary>Deskbar task c6dc34b6: the menu's "Every weekend" switch (TasksBoard.SetProjectWeekends).</summary>
+    public Action<Guid, bool>? SetProjectWeekends { get; init; }
+
+    /// <summary>Deskbar task c6dc34b6: the menu's and the quiet line's Wake now (TasksBoard.WakeProject).</summary>
+    public Action<Guid>? WakeProject { get; init; }
 
     /// <summary>The Inbox's "Open in windows" checkbox (task 2d8215a1): true opens tasks in windows of their own, false as pages in the panel. None, no checkbox.</summary>
     public Action<bool>? OpenTasksInWindows { get; init; }

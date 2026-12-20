@@ -1805,8 +1805,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         : Lookup(id).Bind(task =>
             !task.IsOpen ? Result.Failure<TaskBoard>(TaskIsClosed)
             : Result.Success(WithSubtasksSnoozed(
-                task.SnoozedUntil.HasValue && task.SnoozedUntil.Value == until ? this
-                    : Replaced(task with { SnoozedUntil = until, UpdatedAt = now, Adopted = false }),
+                // Snoozed by hand, the task sleeps on its own terms from now on: out of its project's sleep (Deskbar task
+                // c6dc34b6), so a new question wakes it again.
+                task.SnoozedUntil.HasValue && task.SnoozedUntil.Value == until && !task.SleepsWithProject.HasValue ? this
+                    : Replaced(task with { SnoozedUntil = until, SleepsWithProject = Maybe<Guid>.None, UpdatedAt = now, Adopted = false }),
                 task, until, now)));
 
     // A SNOOZED PARENT TAKES ITS SUBTASKS INTO SLEEP (task 66c04c3c, Petre with a screenshot: three waiting subtasks of a
@@ -1865,8 +1867,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // means "run it now", and the next sweep starts a run for the occurrence that is due.
     public Result<TaskBoard> Wake(Guid id, DateTimeOffset now) =>
         Lookup(id).Map(task => task.IsBetweenRuns && task.NextRun != now
-            ? Replaced(task with { SnoozedUntil = Maybe<DateTimeOffset>.None, NextRun = now, UpdatedAt = now })
-            : task.IsSnoozed ? Replaced(task with { SnoozedUntil = Maybe<DateTimeOffset>.None, UpdatedAt = now }) : this);
+            ? Replaced(task with { SnoozedUntil = Maybe<DateTimeOffset>.None, SleepsWithProject = Maybe<Guid>.None, NextRun = now, UpdatedAt = now })
+            : task.IsSnoozed ? Replaced(task with { SnoozedUntil = Maybe<DateTimeOffset>.None, SleepsWithProject = Maybe<Guid>.None, UpdatedAt = now }) : this);
 
     /// <summary>
     /// Every snooze whose time has come ends: the app's timer calls this, so a task comes back on its own. Nothing due
@@ -1874,10 +1876,49 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// </summary>
     public TaskBoard WakeDue(DateTimeOffset now) =>
         Tasks.Any(t => Due(t, now))
-            ? new TaskBoard(Tasks.Select(t => Due(t, now) ? t with { SnoozedUntil = Maybe<DateTimeOffset>.None, UpdatedAt = now } : t).ToArray())
+            ? new TaskBoard(Tasks.Select(t => Due(t, now) ? t with { SnoozedUntil = Maybe<DateTimeOffset>.None, SleepsWithProject = Maybe<Guid>.None, UpdatedAt = now } : t).ToArray())
             : this;
 
     static bool Due(TaskItem task, DateTimeOffset now) => task.SnoozedUntil.HasValue && task.SnoozedUntil.Value <= now;
+
+    // --- a project's sleep (Deskbar task c6dc34b6; ProjectSnoozes.cs has the rules) -----------------------------------
+
+    /// <summary>
+    /// The sweep's sleeps and wakes applied (ProjectSnoozes.Sweep): each sleeping project's open tasks put to sleep with
+    /// it (SnoozeProject), then each project that woke has the tasks that slept with it woken. Nothing to change returns
+    /// this same board, so the caller saves nothing.
+    /// </summary>
+    public TaskBoard SleepProjects(IReadOnlyList<ProjectSleep> sleeps, IReadOnlyList<Guid> wakes, DateTimeOffset now) =>
+        wakes.Aggregate(sleeps.Aggregate(this, (board, sleep) => board.SnoozeProject(sleep, now)), (board, project) => board.WakeProject(project, now));
+
+    /// <summary>
+    /// Every open task filed under the project's workspaces, created after <see cref="ProjectSleep.CreatedAfter"/>, goes to
+    /// sleep until the project wakes, marked as sleeping with it (TaskItem.SleepsWithProject). Left alone: a recurring task
+    /// (its snooze is its sleep between runs), one already asleep with the project until that time, and one Petre snoozed
+    /// on his own to a LATER time (it keeps its own, as a subtask does under a parent, WithSubtasksSnoozed). Unlike a
+    /// parent's snooze, a task in progress and a queued Claude task go to sleep too: the point is that the org is put away
+    /// (the weekend), so its stall nudges and pickups wait for Monday as well.
+    /// </summary>
+    public TaskBoard SnoozeProject(ProjectSleep sleep, DateTimeOffset now)
+    {
+        var takes = Tasks
+            .Where(t => t.IsOpen && !t.Repeat.HasValue && t.Created > sleep.CreatedAfter
+                && t.WorkspaceId.Map(sleep.Workspaces.Contains).GetValueOrDefault(false)
+                && !(t.SleepsWithProject.HasValue && t.SleepsWithProject.Value == sleep.Project && t.SnoozedUntil.HasValue && t.SnoozedUntil.Value == sleep.Until)
+                && !(!t.SleepsWithProject.HasValue && t.SnoozedUntil.HasValue && t.SnoozedUntil.Value > sleep.Until))
+            .Select(t => t.Id).ToHashSet();
+        return takes.Count == 0 ? this
+            : new TaskBoard(Tasks.Select(t => takes.Contains(t.Id) ? t with { SnoozedUntil = sleep.Until, SleepsWithProject = sleep.Project, UpdatedAt = now } : t).ToArray());
+    }
+
+    /// <summary>The project woke: every task still asleep with it wakes. None left returns this same board.</summary>
+    public TaskBoard WakeProject(Guid project, DateTimeOffset now) =>
+        Tasks.Any(t => SleepsWith(t, project))
+            ? new TaskBoard(Tasks.Select(t => SleepsWith(t, project) ? t with { SnoozedUntil = Maybe<DateTimeOffset>.None, SleepsWithProject = Maybe<Guid>.None, UpdatedAt = now } : t).ToArray())
+            : this;
+
+    static bool SleepsWith(TaskItem task, Guid project) =>
+        task.SnoozedUntil.HasValue && task.SleepsWithProject.HasValue && task.SleepsWithProject.Value == project;
 
     // --- pinned to the top of the Inbox (task be98c892; TaskItem.PinnedOnTop) ------------------------------------------
     //
@@ -2189,8 +2230,11 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // A snooze hides what Petre has already seen and put off, never something new: a fresh question or a finish comes
     // back at once, even on a task he snoozed while it waited. A status line, a comment, a flag or a drag
     // leaves the snooze alone. Applied by Change and Replaced, the two ways a task is rewritten, so no rule can forget it.
+    // ONE EXCEPTION: a task asleep with its project (Deskbar task c6dc34b6, TaskItem.SleepsWithProject). Petre put the whole
+    // org away ("i'd hide eurocredit, gepha on the weekends") and chose that its tasks stay hidden until the org wakes; the
+    // org's quiet line in the Inbox counts what waits on him meanwhile.
     static TaskItem Woken(TaskItem was, TaskItem now) =>
-        now.IsSnoozed && (now.Status != was.Status || now.Raised != was.Raised)
+        now.IsSnoozed && !now.SleepsWithProject.HasValue && (now.Status != was.Status || now.Raised != was.Raised)
             ? now with { SnoozedUntil = Maybe<DateTimeOffset>.None }
             : now;
 

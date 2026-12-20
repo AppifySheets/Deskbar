@@ -2484,11 +2484,17 @@ public partial class App : Application
         // still alive from before the restart counts as running; before any answer, ClaudeTaskActions.HasRunningSession
         // goes by the hooks' word instead.
         tasks.WakeDue();
+        // A PROJECT'S SNOOZE (Deskbar task c6dc34b6, Core's ProjectSnoozes) runs on the same sweep, after WakeDue: a project
+        // whose every-weekend sleep starts puts its tasks to sleep within 30 seconds of Saturday 00:00, a task filed into
+        // a sleeping project joins it, and a sleep that ended forgets what it applied.
+        if (manager is { } sleepManager) Core.Tasks.ProjectSnoozing.Sweep(sleepManager, tasks, DateTimeOffset.Now, TimeZoneInfo.Local.GetUtcOffset);
         Observable.Interval(SnoozeSweep).ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
             .Subscribe(_ =>
             {
                 recurringRunner?.RunDue();
                 tasks?.WakeDue();
+                if (manager is { } sleeping && tasks is { } board)
+                    Core.Tasks.ProjectSnoozing.Sweep(sleeping, board, DateTimeOffset.Now, TimeZoneInfo.Local.GetUtcOffset);
                 // A TASK FILED IN THE WRONG WORKSPACE (Deskbar tasks bfa53bb3 and 19b09bce, MisfiledTasks): on the same
                 // sweep, move each task whose work belongs in another group of workspaces, once, with a line saying why
                 // and a Move back button. A sweep that finds nothing saves and redraws nothing, like WakeDue.

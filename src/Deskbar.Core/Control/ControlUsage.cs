@@ -477,7 +477,7 @@ public static class ControlUsage
         ]),
         // Settings' Projects block and the project line in the Inbox (RemoteControl.Projects.cs, Tasks/TaskProjects.cs).
         new("Projects", [
-            new("project", "list", "every project as JSON: name, its workspaces, whether it is open in the Inbox"),
+            new("project", "list", "every project as JSON: name, its workspaces, whether it is open in the Inbox, snoozedUntil, weekends"),
             new("project", "set <name> <workspace>...",
                 "make a project hold exactly these workspaces, each taken out of any other project (a project groups\n"
                 + "      the Inbox's tasks of its workspaces under one line at the top)"),
@@ -491,6 +491,11 @@ public static class ControlUsage
             new("project", "merge-commands <name>",
                 "the project's pull requests waiting on your merge, with links, and the gh commands that merge them.\n"
                 + "      Prints them; merges nothing (task merge-commands gives one repository's)"),
+            new("project", "snooze <name> <when>|--weekends on|off|--wake",
+                "snooze a project with every open task under it, as its line's Snooze menu: until <when> (1h, 3h,\n"
+                + "      tomorrow, monday, or a time); --weekends on puts it to sleep every Saturday 00:00 to Monday 09:00;\n"
+                + "      --wake wakes it now (for the rest of the weekend, when the switch put it to sleep). Its tasks stay\n"
+                + "      hidden until it wakes, even when a session asks something"),
         ]),
         new("Goals", [
             new("goal", "list [--week [<date>] | --month [<date>] | --all]",

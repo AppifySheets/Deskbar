@@ -1263,6 +1263,14 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     public void WakeDue() => Automatically("when its snooze ran out", () => CommitIfChanged(Board.WakeDue(now())));
 
     /// <summary>
+    /// A project sweep's sleeps and wakes put on the board (Deskbar task c6dc34b6, ProjectSnoozes.Sweep, TaskBoard.SleepProjects).
+    /// Run by the app's snooze sweep and right after each change to a project's snooze; nearly always nothing changes,
+    /// and then it saves and pulses nothing.
+    /// </summary>
+    public void SleepProjects(IReadOnlyList<ProjectSleep> sleeps, IReadOnlyList<Guid> wakes) =>
+        Automatically("with its project's snooze", () => CommitIfChanged(Board.SleepProjects(sleeps, wakes, now())));
+
+    /// <summary>
     /// What the recurring-task sweep should do now (RecurringRuns.Plan; task 0b78269e). Read only: the caller supplies the
     /// two machine questions (is a session of the task listed, does the folder exist) and applies what comes back, so this
     /// saves and pulses nothing.

@@ -4971,6 +4971,16 @@ public sealed partial class WorkspaceManager(
         return Result.Success();
     }
 
+    // Each project's snooze (AppState.ProjectSnoozes, Deskbar task c6dc34b6), replaced whole by ProjectSnoozing after a
+    // sweep or a change. A no-op when nothing changed, which is nearly every 30-second sweep.
+    public Result SaveProjectSnoozes(IReadOnlyDictionary<Guid, Tasks.ProjectSnooze> snoozes) =>
+        SameSnoozes(State.ProjectSnoozes ?? new Dictionary<Guid, Tasks.ProjectSnooze>(), snoozes)
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { ProjectSnoozes = snoozes.Count == 0 ? null : new Dictionary<Guid, Tasks.ProjectSnooze>(snoozes) }));
+
+    static bool SameSnoozes(IReadOnlyDictionary<Guid, Tasks.ProjectSnooze> a, IReadOnlyDictionary<Guid, Tasks.ProjectSnooze> b) =>
+        a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var other) && other == kv.Value);
+
     // The projects open in the Inbox (AppState.InboxOpenProjects), saved at a click on a project's line. A no-op when the
     // same projects are open already, in any order.
     public Result SaveInboxOpenProjects(IReadOnlyList<Guid> open) =>

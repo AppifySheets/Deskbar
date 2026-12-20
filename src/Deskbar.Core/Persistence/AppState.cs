@@ -913,6 +913,11 @@ public sealed record AppState(
     // A project that is gone leaves an id nothing reads, as a gone workspace does in InboxFoldedWorkspaces.
     public IReadOnlyList<Guid> InboxOpenProjects { get; init; } = [];
 
+    // Each project's snooze (Deskbar task c6dc34b6, Tasks/ProjectSnoozes.cs): its once-only end, its every-weekend switch
+    // and what the sweep last applied to its tasks, by project id. Only projects with something to keep have an entry
+    // (ProjectSnoozes.Sweep drops the rest). Null in every older state.json: no project sleeps.
+    public IReadOnlyDictionary<Guid, Tasks.ProjectSnooze>? ProjectSnoozes { get; init; }
+
     // THE PROJECT ASSISTANTS (step 2 of the project assistant design, 2026-12-16; plan
     // docs/superpowers/plans/2026-12-16-project-assistants.md). Each project has its own assistant, the manager machinery
     // limited to that project, running in its own folder under the manager folder (ManagerSession.AssistantFolderIn).
