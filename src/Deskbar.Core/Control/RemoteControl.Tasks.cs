@@ -489,6 +489,10 @@ public sealed partial class RemoteControl
             ["clear-session", var id, var sessionId] => WithSessions(c => TaskSessionStep(service, id, sessionId, c.ClearSession)),
             // A session line's Phone in the task window (Deskbar task c1c2d155): Remote Control on in the session named (full
             // or short id), or with none in the task's live session that joined last. The link lands in the task's thread.
+            // The user's command, and the manager's on the user's word: a call from any other Claude session (its client
+            // sends --caller-session) is refused before anything is looked up (Deskbar task 52d178d2, see
+            // SessionRemoteControlRefusal). Typed into this arm's guard so both forms below are covered.
+            ["remote-control", ..] when caller is not null && !byManager => ControlReply.Fail(SessionRemoteControlRefusal),
             ["remote-control", var id] => WithSessions(c => TaskChange(service, id, t => c.RemoteControlOn(t, Maybe<string>.None))),
             ["remote-control", var id, var sessionId] => WithSessions(c => TaskChange(service, id, t => c.RemoteControlOn(t, sessionId))),
             _ => ControlReply.Fail($"Wrong arguments for task.\n{TaskUsage()}"),
@@ -1512,6 +1516,24 @@ public sealed partial class RemoteControl
     /// A link client that reads it waits and asks again (TaskLinkCommandLine.Settled), as for <see cref="TaskWindowUnavailable"/>.
     /// </summary>
     public const string StillStartingUp = "Deskbar is still starting up";
+
+    // A TASK SESSION NEVER TURNS ON REMOTE CONTROL BY ITSELF (Deskbar task 52d178d2, Petre: "why are some sessions
+    // randomly popping up and adding remote control to themselves?"). Task sessions start with it held off
+    // (ClaudeStart.RemoteControlOff) so that only the manager shows up in the Claude app. Since task c1c2d155 the pipe's
+    // `task remote-control` turns it on, and the help lists it, so a session that wanted it could call it on itself. One
+    // did, measured on IT-PC094 on 2026-12-20: the session on "Remind me through Claude Duet" (caaef559) wanted to message
+    // Duet's cloud inbox, read in Claude Code's own ListAgents text that a cloud session "can message a computer back
+    // only while Remote Control is connected there", and ran `task remote-control <its task> <its own session>`. It then
+    // appeared in the Claude app's session list, and its job's state.json gained a bridgeSessionId. It was the only task
+    // session with a bridge on that server; the other two were managers, started with the flag.
+    // So the pipe refuses a caller that is a Claude session (the client adds --caller-session from CLAUDE_CODE_SESSION_ID,
+    // and a hosted session's call carries it too, HostedCallRunner), the manager and its assistants excepted: they act
+    // on what the user tells them. The Phone button in the task window does not go through the pipe and is untouched, and
+    // a command typed outside a session (a terminal, a script) carries no caller and still works.
+    /// <summary>What a Claude session other than the manager is told when it calls `task remote-control`.</summary>
+    public const string SessionRemoteControlRefusal =
+        "Remote Control is turned on by the user, not by a session: the Phone button on the session's line in the task window. "
+        + "If your work needs it, ask the user with task ask and say why.";
 
     /// <summary>Why Claude is not started on a closed task, said by `task start` and by the menu (ClaudeTaskActions).</summary>
     public const string ClosedTaskRefusal = "The task is closed. Reopen it to start Claude on it.";

@@ -233,7 +233,8 @@ public static class ControlUsage
             new("task", "remote-control <id> [session]",
                 "turn on Remote Control in one of the task's running sessions (its full or short id; the latest live one\n"
                 + "      if none is named), as the Phone button in the task window does, to carry on from the Claude app;\n"
-                + "      the session's claude.ai link lands in the task's thread"),
+                + "      the session's claude.ai link lands in the task's thread; the user's command (and the manager's):\n"
+                + "      refused when any other Claude session calls it"),
             // The manager session (docs/superpowers/specs/2026-11-25-manager-session-design.md, "The button").
             new("task", "manager",
                 "open today's manager session, a Claude that coordinates your task board, as the bar's Manager button\n"
