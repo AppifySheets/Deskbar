@@ -4265,6 +4265,36 @@ public sealed partial class ClaudeSessions : IDisposable
         }
     }
 
+    // A HOSTED SESSION'S LIMIT, READ FROM ITS MIRROR (Deskbar task 9c6fceac, HostedLimitResume). LastTurnError above reads
+    // only this PC's transcripts (TranscriptOf is none for a hosted session, on purpose: nothing here may act on one by its
+    // transcript). These two only READ the mirrored copy (TranscriptToRead), for HostedStarts, which starts a task again
+    // once the limit its hosted session stopped on lifts. Not cached: HostedStarts asks once a minute, for a few tasks.
+
+    /// <summary>The usage-limit error a hosted session's last turn died on, from its mirror; none for any other end.</summary>
+    public Maybe<TurnError> HostedLimitOf(TaskSession session) =>
+        session.Hosted
+            ? HostedTail(session).Bind(lines => ClaudeTranscript.LastTurnError(lines)).Where(error => error.ResetsAt.HasValue)
+            : Maybe<TurnError>.None;
+
+    /// <summary>
+    /// Whether a hosted session's mirror shows the API answering it after <paramref name="at"/> with no limit error since
+    /// (UsageLimitSigns.AnsweredSince): the account on its server works then.
+    /// </summary>
+    public bool HostedAnsweredSince(TaskSession session, DateTimeOffset at) =>
+        session.Hosted && HostedTail(session).Map(lines => UsageLimitSigns.AnsweredSince(lines, at)).GetValueOrDefault(false);
+
+    Maybe<IReadOnlyList<string>> HostedTail(TaskSession session)
+    {
+        try
+        {
+            return TranscriptToRead(session).Where(File.Exists).Map(Tail);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return Maybe<IReadOnlyList<string>>.None;
+        }
+    }
+
     /// <summary>The moment the usage limit the session's last turn died on resets; None when it did not die on one.</summary>
     public Maybe<DateTimeOffset> LimitedUntil(TaskSession session) => LastTurnError(session).Bind(error => error.ResetsAt);
 
