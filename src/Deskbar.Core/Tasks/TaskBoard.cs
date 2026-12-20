@@ -95,6 +95,17 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 () => Result.Success(added)));
 
     /// <summary>
+    /// A task Deskbar files for a red main nobody could own (Deskbar task adf1e10d, RepoWatch.FixTasksWanted): Claude's
+    /// and filed by Deskbar rather than by Petre (FiledBySession, so it stays off the Inbox's Recent tab), on the anchor
+    /// task's workspace and related to it, so both tasks list the link. One board, so one save.
+    /// </summary>
+    public Result<(TaskBoard Board, TaskItem Task)> AddRedMainFix(string title, Guid anchor, DateTimeOffset now, Guid newId) =>
+        Tasks.TryFirst(t => t.Id == anchor).ToResult($"There is no task {anchor}")
+            .Bind(from => AddNote(title, from.WorkspaceId, now, newId))
+            .Map(added => (added.Task with { Assignee = Assignee.Claude, FiledBySession = true }) is var claudes ? (Board: added.Board.Replaced(claudes), Task: claudes) : added)
+            .Bind(added => added.Board.Relate(added.Task.Id, anchor, now).Map(board => (board, board.Tasks.Single(t => t.Id == added.Task.Id))));
+
+    /// <summary>
     /// A session splits its work (`task subtask`): a Backlog subtask assigned to Claude, so the next session on the
     /// workspace is offered it (since task fa056b2f the pipe also starts a session on it at once, unless --no-start,
     /// RemoteControl.SessionSubtask). Its parent is the session's own task, or, when that is already a subtask, that task's

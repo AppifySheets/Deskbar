@@ -2806,7 +2806,24 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .GroupBy(e => e.TaskId)
             .Aggregate(Board, (board, g) => board.DeployPullRequestsEnded(g.Key, g.Select(e => e.Key).ToArray())));
         step.Nudges.ToList().ForEach(watchNudges.OnNext);
+        StartRedMainFixes();
     }
+
+    // A RED MAIN NOBODY CAN OWN GETS A TASK, STARTED AT ONCE (Deskbar task adf1e10d; the rules and their reasons are in
+    // RepoWatch.RedMainFixTask.cs). After each poll is stored: each red main FixTasksWanted names gets a Claude task, made
+    // with its description in one save, and the watch's memory records it as that red main's fix task (awaited until its
+    // session joins) before the start is announced, so the next poll never makes a second one. The app starts the
+    // session quietly on RedMainFixStarts. A task that cannot be made is left for the next poll to try again.
+    void StartRedMainFixes() =>
+        RepoWatch.FixTasksWanted(watch, Board, now()).ToList().ForEach(wanted =>
+            Made(at => Board.AddRedMainFix(wanted.Title, wanted.Anchor.Id, at, makeId()), wanted.Description)
+                .Tap(made => StoreWatch(RepoWatch.WithFixTask(watch, wanted.Repository, made.Id)))
+                .Tap(made => redMainFixStarts.OnNext(new RedMainFixStart(made, wanted.Folder))));
+
+    readonly Subject<RedMainFixStart> redMainFixStarts = new();
+
+    /// <summary>The fix tasks Deskbar made for red mains nobody could own (StartRedMainFixes); the app starts a session on each.</summary>
+    public IObservable<RedMainFixStart> RedMainFixStarts => redMainFixStarts;
 
     /// <summary>Takes one look at a followed merge: stores the memory, keeps any red run (50 at most, a day old at most) and announces the nudges.</summary>
     public void Followed(FollowStep step)
