@@ -187,7 +187,8 @@ Short forms; the stories are in [traps](docs/claude/traps.md).
 
 Every right answer here came from a measurement. One switch turns on all four traces (clicks, row
 geometry, bands and icons, screen strips): create `%APPDATA%\Deskbar\trace.on` and restart. The
-log is `%TEMP%\deskbar-trace.log`; one with no `--- trace on` line was not recording. Leave the
+log is `%TEMP%\deskbar-trace.log` (past 256 MB it moves to `deskbar-trace.old.log`); one with no
+`--- trace on` line was not recording. Leave the
 traces in. What each records and how to read it: [instrumentation](docs/claude/instrumentation.md).
 
 ## Open threads

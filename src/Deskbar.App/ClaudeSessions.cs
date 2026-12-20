@@ -4092,6 +4092,20 @@ public sealed partial class ClaudeSessions : IDisposable
     // When each missing session's last sweep found nothing, on `scheduler`'s clock. Concurrent for CutOff, as above.
     readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> sweptInVain = new();
 
+    // TASK 68ad3647 ("Deskbar UI thread: the next stalls after the redraw fix"), measured 2026-12-20 on Petre's PC with
+    // dotnet-trace on 2.6.278: TranscriptOf held the UI thread 0.94 s of every 60, all of it in File.Exists, none in the
+    // sweep above. The calls are many and cheap: the board and the bar ask CanOpen per row on every redraw, and the
+    // keeper, the busy pause and the reserve stop ask per open task on every session read. Most of them are hits (366 of
+    // the 436 open tasks' sessions on this PC have a transcript), each re-checking a file it found a moment ago.
+    // So a remembered path seen on disk within ConfirmFor is taken without asking the disk. The cost is that a transcript
+    // deleted (its worktree removed) still counts as there for up to ConfirmFor; everything that acts on that (the
+    // keeper's "expired", Open versus Start Claude) runs on polls far slower than that. A miss is untouched: it still asks
+    // the disk on every call, so a session that has just started is found the moment its file is written.
+    static readonly TimeSpan ConfirmFor = TimeSpan.FromSeconds(5);
+
+    // When each remembered path (transcriptFound) was last seen on disk, on `scheduler`'s clock. Concurrent, as above.
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> transcriptConfirmed = new();
+
     public Maybe<string> TranscriptOf(TaskSession session)
     {
         // TASK e7bad4ac ("deskbar is super slow and unresponsive, after a remote server?"): a session on a paired server
@@ -4101,10 +4115,13 @@ public sealed partial class ClaudeSessions : IDisposable
         // So it is answered at once, with no disk touched: "no transcript here" is the true answer for as long as the
         // session runs there, and it is the same answer a miss gave, so Unbegun, CanOpen and the rest read it as before.
         if (session.Hosted) return Maybe<string>.None;
-        if (transcriptFound.TryGetValue(session.Id, out var known) && File.Exists(known)) return known;
+        var now = scheduler.Now;
+        // A path seen on disk within ConfirmFor is taken without asking the disk again (task 68ad3647, see ConfirmFor).
+        if (transcriptFound.TryGetValue(session.Id, out var known)
+            && ((transcriptConfirmed.TryGetValue(session.Id, out var confirmed) && now - confirmed < ConfirmFor) || File.Exists(known)))
+            return Confirmed(session.Id, known, now);
         var own = ClaudeTranscript.PathOf(claudeHome, session.Folder, session.Id);
         if (File.Exists(own)) return Found(session, own);
-        var now = scheduler.Now;
         if (sweptInVain.TryGetValue(session.Id, out var swept) && now - swept < SweepEvery) return Maybe<string>.None;
         // Candidates puts `own` first; it was tried just above, so the sweep skips it.
         var found = ClaudeTranscript.Candidates(claudeHome, session.Folder, session.Id, ProjectFolders())
@@ -4119,6 +4136,14 @@ public sealed partial class ClaudeSessions : IDisposable
     {
         transcriptFound[session.Id] = path;
         sweptInVain.TryRemove(session.Id, out _);
+        return Confirmed(session.Id, path, scheduler.Now);
+    }
+
+    // Notes when a remembered path was last seen on disk (or taken on that sighting's word), for ConfirmFor. A path taken
+    // on its word keeps the old sighting's time, so the disk is asked again once ConfirmFor has run out.
+    Maybe<string> Confirmed(string sessionId, string path, DateTimeOffset now)
+    {
+        if (!transcriptConfirmed.TryGetValue(sessionId, out var at) || now - at >= ConfirmFor) transcriptConfirmed[sessionId] = now;
         return path;
     }
 

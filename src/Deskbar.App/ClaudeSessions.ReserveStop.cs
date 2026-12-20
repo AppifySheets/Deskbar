@@ -72,7 +72,8 @@ public sealed partial class ClaudeSessions
             reserveSince = (now, (reserve.Value.Mode == PaceMode.WeekReserve ? usage?.SevenDay?.ResetsAt : usage?.FiveHour?.ResetsAt) is { } reset
                 && reset > now ? reset : now + UsageReckoning.Window);
         var ownSince = reserveSince?.Since ?? now;
-        var entries = WakeEntries();
+        // Grouped once per tick (BySession): each candidate below reads only its own session's entries.
+        var entries = BySession(WakeEntries());
         var candidates = tasks.Board.Tasks
             // Not a helper (Deskbar task 2cac9192): its starter decides when it runs, and Deskbar never writes into it.
             .Where(task => task.IsClaudes && task.IsOpen && !task.IsHelper)
@@ -85,10 +86,10 @@ public sealed partial class ClaudeSessions
                 item.Task.StatusLine,
                 // A Deskbar terminal attached to the session (`claude attach`) is where Petre types, and a prompt typed
                 // there leaves no wake in the ledger: an open window counts as his own work, now.
-                WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries, item.Session.Id, now, TurnEndedOf(item.Session.Id)),
+                WindowOpenOn(item.Task.Id) ? Maybe.From(now) : ReserveStop.ExemptWakeAt(entries[item.Session.Id], item.Session.Id, now, TurnEndedOf(item.Session.Id)),
                 carriedOn.ContainsKey(item.Session.Id),
                 carriedOn.TryGetValue(item.Session.Id, out var sentAt)
-                    && LatestWake(entries, item.Session.Id, entry => entry.Reason == WakeReason.ReserveResume && entry.At >= sentAt).HasValue,
+                    && LatestWake(entries[item.Session.Id], item.Session.Id, entry => entry.Reason == WakeReason.ReserveResume && entry.At >= sentAt).HasValue,
                 // Subagents still writing after its turn ended go on spending (task 7b445bda, WORK THAT OUTLIVES THE TURN
                 // in Core's ReserveStop). Only looked up for a running background session whose turn is over: in a turn it
                 // is stopped anyway, and nothing else can be.
@@ -150,11 +151,19 @@ public sealed partial class ClaudeSessions
     Maybe<DateTimeOffset> TurnEndedOf(string sessionId) =>
         tasks.TurnsEnded.TryGetValue(sessionId, out var ended) ? Maybe.From(ended) : Maybe<DateTimeOffset>.None;
 
-    static Maybe<DateTimeOffset> LatestWake(IReadOnlyList<WakeEntry> entries, string sessionId, Func<WakeEntry, bool> which) =>
+    // Takes any sequence, so the ticks can hand it one session's entries out of BySession rather than the whole ledger.
+    static Maybe<DateTimeOffset> LatestWake(IEnumerable<WakeEntry> entries, string sessionId, Func<WakeEntry, bool> which) =>
         entries.Where(entry => entry.SessionId == sessionId && which(entry))
             .Select(entry => entry.At)
             .OrderByDescending(at => at)
             .TryFirst();
+
+    // THE WAKE LEDGER BY SESSION, for the per-candidate reads of the reserve stop and the busy pause (task 68ad3647).
+    // Both ticks run on the UI thread on every session read, and each scanned the whole ledger (7,447 entries on Petre's PC
+    // on 2026-12-20) two to four times per open Claude task, sorting the matches each time: dotnet-trace put the busy pause
+    // at 0.52 s and the reserve stop at 0.23 s of every 60. Every one of those reads filters by session id first, so
+    // grouping once per tick gives the same answers from a handful of entries each.
+    static ILookup<string, WakeEntry> BySession(IReadOnlyList<WakeEntry> entries) => entries.ToLookup(entry => entry.SessionId);
 
     void TakeReserveStep(ReserveStep step, IReadOnlyCollection<ClaudeAgent> listed, PaceDecision decision, UsageReading? usage,
         DateTimeOffset now)

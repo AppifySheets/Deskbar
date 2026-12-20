@@ -56,7 +56,8 @@ namespace Deskbar.App;
 //      was and which workspace -- the log is timestamped and each line names the group, so
 //      "Sparrow, about ten past two" is enough to find it.
 //
-//   3. The log is at  %TEMP%\deskbar-trace.log  and is appended to across restarts. It is
+//   3. The log is at  %TEMP%\deskbar-trace.log  and is appended to across restarts (past 256 MB it
+//      moves to deskbar-trace.old.log, RollIfLarge below). It is
 //      small: a handful of lines per click, nothing while idle.
 //
 // READING IT. One click should produce this, in order:
@@ -213,6 +214,7 @@ static class ClickTrace
     public static void Announce()
     {
         if (!Enabled) return;
+        lock (Gate) RollIfLarge();
         Write($"--- trace on (marker={Exists(MarkerPath)}, old-marker={Exists(OldMarkerPath)}, env={Environment.GetEnvironmentVariable(EnvironmentSwitch) == "1"}) pid={Environment.ProcessId} ---");
     }
 
@@ -223,11 +225,44 @@ static class ClickTrace
         {
             // Locked because WinEvent callbacks and the dispatcher can both reach this, and a
             // torn line is worse than no line when the whole point is reading a sequence.
-            lock (Gate) File.AppendAllText(LogPath, $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}");
+            lock (Gate)
+            {
+                File.AppendAllText(LogPath, $"{DateTime.Now:HH:mm:ss.fff} {message}{Environment.NewLine}");
+                // The size is looked at every RollCheckEvery lines, not on each: a stat per line would cost more than the line.
+                if (++writtenSinceCheck >= RollCheckEvery) RollIfLarge();
+            }
         }
         catch
         {
             // A trace that cannot write is not a reason to lose the app.
+        }
+    }
+
+    // THE LOG IS KEPT TO ABOUT TWICE RollAt (task 68ad3647). It was only ever appended to, and on Petre's PC it had grown
+    // past 1 GB by 2026-12-20, with tracing on all day: too large to open in an editor, and every reading of it (the
+    // stall counts, the debug dump's tail) had to skip through it. So once it passes RollAt it becomes
+    // deskbar-trace.old.log, replacing the previous old one, and a fresh log starts. Looked at once at startup (Announce)
+    // and every RollCheckEvery lines after. The move can fail while another Deskbar process (a `ctl` client traces too)
+    // has the file open for its line; that is ignored and tried again at the next check.
+    const long RollAt = 256L * 1024 * 1024;
+    const int RollCheckEvery = 20_000;
+    static int writtenSinceCheck;
+
+    // The older half after a roll (RollIfLarge).
+    internal static readonly string OldLogPath = Path.Combine(Path.GetTempPath(), "deskbar-trace.old.log");
+
+    // The caller holds Gate, so no line is written between the size check and the move.
+    static void RollIfLarge()
+    {
+        writtenSinceCheck = 0;
+        try
+        {
+            if (new FileInfo(LogPath) is { Exists: true, Length: > RollAt })
+                File.Move(LogPath, OldLogPath, overwrite: true);
+        }
+        catch
+        {
+            // As Write: a log that cannot roll goes on growing until the next check, which is no reason to lose the app.
         }
     }
 }
