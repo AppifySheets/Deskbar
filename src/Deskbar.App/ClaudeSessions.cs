@@ -4462,8 +4462,13 @@ public sealed partial class ClaudeSessions : IDisposable
     /// none joined: the manager has no task of its own. A failure carries Claude's own words (an untrusted folder's
     /// reason, say). Called on the UI thread; the returned task completes there.
     /// </summary>
-    public Task<Result<ClaudeAgent>> RunAndFind(IReadOnlyList<string> arguments, string folder, string? sessionId = null) =>
+    /// <param name="launched">
+    /// Told, off the UI thread, the moment `claude` returned having done what it was asked, before the list is read for
+    /// the session (Deskbar task 9edfdc92: a resume's turn has begun by then, while the find can take seconds more).
+    /// </param>
+    public Task<Result<ClaudeAgent>> RunAndFind(IReadOnlyList<string> arguments, string folder, string? sessionId = null, Action? launched = null) =>
         OffThread(() => cli.Run(arguments, folder, LaunchTimeout))
+            .Do(result => { if (result.IsSuccess) launched?.Invoke(); })
             .SelectMany(ran => ran
                 .Bind(output => sessionId is not null
                     ? Result.Success(sessionId)
