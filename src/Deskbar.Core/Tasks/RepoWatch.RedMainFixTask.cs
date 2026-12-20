@@ -26,8 +26,13 @@ namespace Deskbar.Core.Tasks;
 //     failing pull request takes the fix from under it; once it has joined, the poll makes it the owner (MainStep's
 //     carried branch). Closed or marked Done before main is green, it is not replaced: the inspector reports the red
 //     main again, and Petre decides.
-//   * ONLY A FRESH RED MAIN. The watch must have looked at the repository within FixTaskFresh: a saved red main of a
-//     repository nobody polls any more can be days stale and long green (InboxProjects.RedMainFreshFor says the same).
+//   * AWAITED FOR A WHILE, NOT FOR EVER (review finding): RepoWatch.FixTaskWait, 15 minutes after it was made, then the
+//     usual rules may hand the fix to a failing pull request again. A culprit found later (a merge's follow, `task red-main
+//     take`) still takes it from the fix task, and the fix task is told so once (RepoWatch.Released); at green an awaited
+//     fix task hears it too. A red seen afresh after a gap in polling keeps it rather than making another.
+//   * ONLY AFTER A POLL'S ANSWER (RepoWatchStep.Polled), and only a fresh red main: the watch must have looked at the
+//     repository within FixTaskFresh, since a saved red main of a repository nobody polls any more can be days stale and
+//     long green (InboxProjects.RedMainFreshFor says the same).
 public static partial class RepoWatch
 {
     /// <summary>How long a red main goes without an owner or an awaited task before Deskbar makes a task to fix it.</summary>
@@ -67,6 +72,7 @@ public static partial class RepoWatch
                 Session: task.Sessions.Where(s => s.Folder != "").OrderByDescending(s => s.Joined).FirstOrDefault()))
             .Where(x => x.Link is not null && x.Session is not null)
             .OrderByDescending(x => Flying(x.Task))
+            .ThenByDescending(x => x.Task.IsOpen)
             .ThenByDescending(x => x.Session!.Joined)
             .Select(x => Maybe.From((x.Task, x.Link!, ClaudeStart.RepoOf(x.Session!.Folder))))
             .FirstOrDefault();

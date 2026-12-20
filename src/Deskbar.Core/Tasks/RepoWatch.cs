@@ -312,7 +312,7 @@ public static partial class RepoWatch
             .Where(f => f.State != PullRequestState.Open)
             .SelectMany(f => tasksOf(f.Link).Where(task => IsDeployOf(task, f.Link)).Select(task => new DeployEnd(task.Id, f.Link.Key)))
             .ToArray();
-        return new RepoWatchStep(nextState, nudges) { DeployEnded = deployEnded };
+        return new RepoWatchStep(nextState, nudges) { DeployEnded = deployEnded, Polled = true };
     }
 
     /// <summary>
@@ -1189,6 +1189,13 @@ public sealed record SeenChecks(string Head, HeadChecks Checks, DateTimeOffset A
 public sealed record RepoWatchStep(RepoWatchState State, IReadOnlyList<WatchNudge> Nudges)
 {
     public IReadOnlyList<DeployEnd> DeployEnded { get; init; } = [];
+
+    /// <summary>
+    /// Whether this step is a poll's answer (Poll), not the blind-spell bookkeeping (Recovered, Failed): only after a poll
+    /// does TaskService make fix tasks for red mains nobody owns (task adf1e10d's review), so the grace counts from what
+    /// that poll saw and a failed look makes none.
+    /// </summary>
+    public bool Polled { get; init; }
 }
 
 /// <summary>A deploy pull request (its PullRequestLink.Key) of a task whose merge or close the session is being told.</summary>

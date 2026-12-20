@@ -125,9 +125,37 @@ public static partial class RepoWatch
     static bool CanOwn(TaskBoard board, Guid id) =>
         board.Tasks.FirstOrDefault(t => t.Id == id) is { } task && Flying(task) && !task.IsSnoozed;
 
-    // A task that is still work to do: on the board, open and not Done (a fix task Deskbar made is awaited while this holds).
+    // A task that is still work to do: on the board, open and not Done.
     static bool Unfinished(TaskBoard board, Guid id) =>
         board.Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true } task && task.Status != TaskStatus.Done;
+
+    // HOW LONG A FIX TASK IS WAITED FOR (Deskbar task adf1e10d, review finding). Awaited, it keeps every failing pull
+    // request from taking the fix (FailureRoles) and tells merged work to wait for it (ReleaseBlocked). A start that never
+    // comes (the anchor's folder gone, a start queued behind the cap all evening) would block the fix for as long as the
+    // task stays open, where before this change the first failing pull request took it. So it is awaited for FixTaskWait
+    // after it was made; after that the usual rules hand the fix on, and it still owns it if it can when nobody else does.
+    static readonly TimeSpan FixTaskWait = TimeSpan.FromMinutes(15);
+
+    // A fix task that may be awaited or handed the fix: unfinished, and either able to own it or still within FixTaskWait.
+    static bool Awaitable(TaskBoard board, Guid id, DateTimeOffset now) =>
+        Unfinished(board, id) && (CanOwn(board, id) || board.Tasks.First(t => t.Id == id).Created is var made && now - made <= FixTaskWait);
+
+    // A FIX TASK WHOSE FIX WENT TO ANOTHER TASK HEARS IT, ONCE (review finding). While it was awaited, the merge follow
+    // (RedRunOnMain), a culprit found later or `task red-main take` can make another task the owner, and those only tell
+    // the previous Owner. Its briefing names the owner only within one workspace (RedMainNotices.Concerns), so without this
+    // its session would go on fixing the same red main. Told once its session is under way, and marked so (FixTaskReleased).
+    static RedMainStep Released(TaskBoard board, RedMainStep step) =>
+        step.Red.HasValue && step.Red.Value is var red && red.FixTask.HasValue && !red.FixTaskReleased && red.Owner.HasValue
+        && red.Owner.Value != red.FixTask.Value && IsFlying(board, red.FixTask.Value)
+            ? step with
+            {
+                Red = red with { FixTaskReleased = true },
+                Nudges = [.. step.Nudges, new WatchNudge(red.FixTask.Value,
+                    $"Main is red: {RedWords(red)}, and {OwnerWords(board, red)} owns its fix now, so leave the fix to it. Deskbar started "
+                    + "your task only because no task could own it. Say so on your task and mark it done, unless you found something "
+                    + "that task needs (then tell it on its task).")],
+            }
+            : step;
 
     static bool IsFlying(TaskBoard board, Guid id) => board.Tasks.FirstOrDefault(t => t.Id == id) is { } task && Flying(task);
 
@@ -347,7 +375,7 @@ public static partial class RepoWatch
     {
         // The red main's own step, then the merged work it holds back (report #123, ReleaseBlocked): a red main still there
         // after this poll tells each task whose merge waits on it, once, and puts it on the waiting list for the green.
-        var step = RedStep(state, board, repository, main, flying, facts, toldNow, now);
+        var step = Released(board, RedStep(state, board, repository, main, flying, facts, toldNow, now));
         if (step.Red.HasNoValue) return step;
         // redNow: main's head failed in this poll, so the run that is red tested every merge this answer reports (task 60b2b3bd).
         // Its OWN run (task b2b6e226's review, RanOn): a red run borrowed from below the head did not test the head's merge.
@@ -430,7 +458,7 @@ public static partial class RepoWatch
             // minute or so to join: until then it is awaited (Awaits), so neither a waiting task nor the first new failure
             // (FailureRoles) takes the fix from under it. One that was closed or marked Done is not awaited any more, and
             // no second one is made for the same red main (FixTask stays set).
-            var fixTask = carried.FixTask.Where(id => Unfinished(board, id));
+            var fixTask = carried.FixTask.Where(id => Awaitable(board, id, now));
             var fixer = fixTask.Where(id => CanOwn(board, id));
             if (culprit.HasNoValue && sharer is null && fixTask.HasValue && fixer.HasNoValue)
                 return new(carried with { Owner = Maybe<Guid>.None, Awaits = fixTask.Value }, [], breakers);
@@ -483,15 +511,21 @@ public static partial class RepoWatch
         // fix to the first failing task then would be the report's mistake again, and nothing would hand it back later.
         var suspect = breaker.HasValue ? Maybe<(Guid TaskId, PullFacts Merge)>.None : Breaking(flying, facts, head.Branch, failed.Select(c => c.Name).ToArray(), now, now);
         var broke = suspect.HasValue && CanOwn(board, suspect.Value.TaskId) ? suspect : Maybe<(Guid TaskId, PullFacts Merge)>.None;
-        var awaits = suspect.HasValue && broke.HasNoValue ? Maybe.From(suspect.Value.TaskId) : Maybe<Guid>.None;
+        // A red seen afresh (a newer red head after a gap in polling) keeps the fix task Deskbar made for the older one
+        // (task adf1e10d's review: dropping it made a second task while the first still worked): awaited, and handed the
+        // fix the next poll, when nothing else here owns it; recorded either way, so no second one is made.
+        var earlierFix = afresh ? known.Value.FixTask.Where(id => Awaitable(board, id, now)) : Maybe<Guid>.None;
+        var suspectAwaits = suspect.HasValue && broke.HasNoValue ? Maybe.From(suspect.Value.TaskId) : Maybe<Guid>.None;
         var firstFailing = alreadyFailing.Select(x => x.Task.Id).Where(id => CanOwn(board, id)).Select(id => Maybe.From(id)).FirstOrDefault();
-        var owner = breaker.HasValue ? breaker : broke.HasValue ? broke.Value.TaskId : awaits.HasValue ? Maybe<Guid>.None : firstFailing;
+        var owner = breaker.HasValue ? breaker : broke.HasValue ? broke.Value.TaskId : suspectAwaits.HasValue || earlierFix.HasValue ? Maybe<Guid>.None : firstFailing;
+        var awaits = owner.HasNoValue && suspectAwaits.HasNoValue ? earlierFix : suspectAwaits;
         var waiting = alreadyFailing.Where(x => x.Task.Id != owner.GetValueOrDefault() && x.Task.Id != awaits.GetValueOrDefault()).ToArray();
         var started = new RedMain(head.Branch, RedAt(head, failed), failed.Select(c => c.Name).Distinct().ToValueList(), failed[0].Url, now)
         {
             Head = RedAt(head, failed),
             Owner = owner,
             Awaits = awaits,
+            FixTask = earlierFix,
             // The tasks waiting on an older red main seen afresh (above) keep waiting, now for this one's green.
             Told = waiting.Select(x => new StoodDown(x.Task.Id, x.Link))
                 .Concat(carriedToo.Where(s => s.TaskId != owner.GetValueOrDefault() && s.TaskId != awaits.GetValueOrDefault()))
@@ -633,7 +667,13 @@ public static partial class RepoWatch
             .Distinct()
             .Select(id => new WatchNudge(id, green + " You fixed a part of it: if your fix is not what turned that part green, say so on "
                 + "your task, and carry on as the briefing says." + StatusLineToo));
-        return [.. waiting, .. owner, .. sharers];
+        // The fix task Deskbar started (task adf1e10d) that was never handed the fix (still awaited) hears it too.
+        var fixTask = red.FixTask
+            .Where(id => (red.Owner.HasNoValue || id != red.Owner.Value) && !red.FixTaskReleased && IsFlying(board, id) && red.Told.All(s => s.TaskId != id))
+            .Select(id => new WatchNudge(id, green + " Deskbar started your task to fix it, and nothing is left to fix: say so on your task "
+                + "and mark it done." + StatusLineToo))
+            .ToList();
+        return [.. waiting, .. owner, .. sharers, .. fixTask];
     }
 
     // What a task whose pull request just failed is to the red main: it took the fix in this poll, it already owned it,
@@ -1155,6 +1195,9 @@ public sealed record RedMain(string Branch, string Since, ValueList<string> Chec
     /// RepoWatch.FixTasksWanted): made once per red main, awaited (Awaits) until its session has joined, then the owner.
     /// </summary>
     public Maybe<Guid> FixTask { get; init; }
+
+    /// <summary>Whether the fix task was told that another task owns the fix now (RepoWatch.Released), so it is told once.</summary>
+    public bool FixTaskReleased { get; init; }
 }
 
 /// <summary>
