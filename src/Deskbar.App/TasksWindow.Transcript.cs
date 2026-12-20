@@ -248,7 +248,9 @@ public partial class TasksWindow
             // end, so its buttons take their half second from now (pageMovedAt, Deskbar task 3593544c). NOT the chat
             // merely growing with new steps: that happens on about every poll while Claude works, and stamping it would
             // drop clicks on the docked box's Stop button, which does not move at all (review of the fix).
-            if (scroller.ViewportHeight != viewportWas) pageMovedAt = ClickClock();
+            // The answers under a question take pageSlidAt instead, as their own place does not see the page sliding
+            // (TasksWindow.AnswerButtons.cs, Deskbar task fa180527).
+            if (scroller.ViewportHeight != viewportWas) pageMovedAt = pageSlidAt = ClickClock();
         }
     }
 
