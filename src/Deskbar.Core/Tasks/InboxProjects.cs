@@ -117,14 +117,35 @@ public static class InboxProjects
     /// The do-next list a project's assistant wrote (step 2, `task project-next`, AppState.ProjectNext) and still current
     /// (<see cref="CurrentNext"/>); none leaves the line with the list computed here.
     /// </param>
+    /// <param name="greenOf">
+    /// A task's own pull requests that are open with their checks passed, by the GitHub watch's last look
+    /// (<see cref="GreenPulls"/>); none counts only the merges a task asked for.
+    /// </param>
+    // THE MERGE CHIP COUNTS EVERY GREEN OPEN PULL REQUEST (Deskbar task 626a3527, Petre: "merge count is off", then, asked
+    // what it should count, "Every green open PR, asked or not"). It counted the tasks whose question asked for a merge,
+    // so it said 2 while four of the project's pull requests were open and he merged three of them two minutes later: one
+    // was green, but its session had not got round to asking yet. Now a merge is a pull request, not a task: the ones a
+    // merge question names (a question naming none counts as one) together with every green open one of the project's
+    // tasks, each once. A task with a green pull request and nothing else waiting joins the waiting lines as a merge, so
+    // the chip's list and the do-next list show it; one that also asks a question stays a question there and is listed
+    // under the merge chip as well (WithGreenPull).
     public static IReadOnlyList<InboxProjectSummary> Summaries(IReadOnlyList<InboxLine> lines, Func<Guid, Maybe<TaskItem>> taskOf,
-        IReadOnlyList<TaskProject> projects, int doNext = DoNextCount, Func<Guid, Maybe<ProjectNext>>? nextOf = null)
+        IReadOnlyList<TaskProject> projects, int doNext = DoNextCount, Func<Guid, Maybe<ProjectNext>>? nextOf = null,
+        Func<TaskItem, IReadOnlyList<PullRequestLink>>? greenOf = null)
     {
         var projectOf = TaskProjects.ProjectOf(projects);
+        var green = greenOf ?? (_ => []);
         var waiting = lines.DistinctBy(l => l.Id)
             .Select(line => (Line: line, Task: taskOf(line.Id), Section: WaitingSection(line)))
-            .Where(x => x.Task.HasValue && x.Section.HasValue)
-            .Select(x => (x.Line, Task: x.Task.Value, Section: x.Section.Value, Project: x.Task.Value.WorkspaceId.Bind(projectOf)))
+            .Where(x => x.Task.HasValue)
+            // A snoozed or asleep task's pull request does not count (review finding): he put it away, and its line never
+            // waits on him while it sleeps, even when it asks for a merge, though the watch still follows it.
+            .Select(x => (x.Line, Task: x.Task.Value, x.Section,
+                Green: x.Line.Section == InboxSection.Snoozed || x.Line.Asleep ? [] : green(x.Task.Value)))
+            .Where(x => x.Section.HasValue || x.Green.Count > 0)
+            // A line waiting only because of a green pull request counts in Merges' place in the section order.
+            .Select(x => (x.Line, x.Task, Section: x.Section.GetValueOrDefault(InboxSection.Merges), Asked: x.Section.HasValue, x.Green,
+                Project: x.Task.WorkspaceId.Bind(projectOf)))
             .Where(x => x.Project.HasValue)
             .ToArray();
         // The finished tasks Close finished would close (see FinishedToClose): its own count on the row, by project.
@@ -139,9 +160,19 @@ public static class InboxProjects
             // In the Inbox's section order; inside a section the lines' own order (OrderBy is stable).
             var mine = waiting.Where(x => x.Project.Value == project.Id).OrderBy(x => x.Section).ToArray();
             var toClose = finished.Where(x => x.Project.Value == project.Id).Select(x => x.Id).ToArray();
+            // The pull requests waiting for his merge, each once by its key: those a merge question names (a question that
+            // names none, by its task), and every green open one.
+            var merges = mine
+                .Where(x => x.Asked && KindOf(x.Section) == WaitKind.Merge)
+                .SelectMany(x => AskedPullRequests.In(x.Task.Question.GetValueOrDefault("")) is { Count: > 0 } asked
+                    ? asked.Select(link => link.Key)
+                    : [$"task:{x.Task.Id}"])
+                .Concat(mine.SelectMany(x => x.Green.Select(link => link.Key)))
+                .Distinct()
+                .Count();
             return new InboxProjectSummary(project.Id, project.Name,
                 mine.Count(x => x.Section is InboxSection.Permissions or InboxSection.Questions or InboxSection.WentQuiet),
-                mine.Count(x => x.Section is InboxSection.Merges or InboxSection.FixesRedMain),
+                merges,
                 mine.Count(x => x.Section == InboxSection.Deploys),
                 mine.Take(doNext).Select(x => x.Line).ToArray(),
                 // Step 2's two: the project's assistant (its page) and "What else do I need to do here" (asks it, its
@@ -159,6 +190,7 @@ public static class InboxProjects
                 FinishedToClose = toClose,
                 // Every waiting line, for a pressed kind chip (Shown); DoNext is the first few of these.
                 WaitingLines = mine.Select(x => x.Line).ToArray(),
+                WithGreenPull = mine.Where(x => x.Green.Count > 0).Select(x => x.Line.Id).ToHashSet(),
             };
         }).ToArray();
     }
@@ -191,9 +223,37 @@ public static class InboxProjects
     /// The lines a project's line lists: with no chip pressed, its do-next list; with one pressed, every waiting line of
     /// that kind, in the Inbox's section order.
     /// </summary>
+    // A line with a green open pull request is a merge whatever else it waits for (Summaries, Deskbar task 626a3527).
     public static IReadOnlyList<InboxLine> Shown(InboxProjectSummary project, Maybe<WaitKind> pressed) =>
         pressed.HasNoValue ? project.DoNext
-        : project.WaitingLines.Where(l => WaitingSection(l).Map(KindOf) is { HasValue: true } kind && kind.Value == pressed.Value).ToArray();
+        : project.WaitingLines.Where(l =>
+            (WaitingSection(l).Map(KindOf) is { HasValue: true } kind && kind.Value == pressed.Value)
+            || (pressed.Value == WaitKind.Merge && project.WithGreenPull.Contains(l.Id))).ToArray();
+
+    /// <summary>
+    /// A task's own pull requests that the GitHub watch last saw open with their head commit's checks passed (Deskbar task
+    /// 626a3527): the ones the project's merge chip counts whether or not the task asked for the merge.
+    /// </summary>
+    // From the watch's memory, not a fresh GitHub call: Seen is the state its last look found and ChecksSeen the head's
+    // check rollup, both kept for every pull request in flight (RepoWatch.InFlight). A pull request the watch has not seen
+    // is left out, as RedMainNotices.OpenPulls does: it may long be merged.
+    public static IReadOnlyList<PullRequestLink> GreenPulls(TaskItem task, RepoWatchState watch) =>
+        task.PullRequests
+            .Where(link => watch.Seen.TryGetValue(link.Key, out var state) && state == PullRequestState.Open
+                && watch.ChecksSeen.TryGetValue(link.Key, out var seen) && seen.Checks == HeadChecks.Success)
+            .DistinctBy(link => link.Key)
+            .ToArray();
+
+    /// <summary>
+    /// Every green open pull request the watch knows, as one comparable string, so a change to the set can repaint the
+    /// Inbox (TaskService.StoreWatch).
+    /// </summary>
+    public static string GreenKeys(RepoWatchState watch) =>
+        string.Join("\n", watch.Seen
+            .Where(kv => kv.Value == PullRequestState.Open
+                && watch.ChecksSeen.TryGetValue(kv.Key, out var seen) && seen.Checks == HeadChecks.Success)
+            .Select(kv => kv.Key)
+            .Order(StringComparer.Ordinal));
 
     /// <summary>The label of the project line's Close finished action.</summary>
     public const string CloseFinishedLabel = "Close finished";
@@ -261,7 +321,16 @@ public sealed record InboxProjectSummary(Guid Project, string Name, int Question
     /// </summary>
     public IReadOnlyList<InboxLine> WaitingLines { get; init; } = [];
 
-    /// <summary>How many of the project's tasks wait on him for one kind of step.</summary>
+    /// <summary>
+    /// Deskbar task 626a3527: the waiting lines whose task has a green open pull request, which a pressed merge chip lists
+    /// even when the line waits for an answer.
+    /// </summary>
+    public IReadOnlySet<Guid> WithGreenPull { get; init; } = new HashSet<Guid>();
+
+    /// <summary>
+    /// How many of the project's tasks wait on him for an answer or a deploy; for a merge, how many pull requests (every
+    /// green open one and every one a task asked him to merge, InboxProjects.Summaries).
+    /// </summary>
     public int CountOf(WaitKind kind) => kind switch
     {
         WaitKind.Merge => Merges,
