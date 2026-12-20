@@ -1,11 +1,12 @@
 using CSharpFunctionalExtensions;
+using Deskbar.Core.Domain;
 using Deskbar.Core.Tasks;
 using TaskStatus = Deskbar.Core.Tasks.TaskStatus;
 
 namespace Deskbar.Core.Tests.Tasks;
 
 // Projects (TaskProjects) and the Inbox folded by project (InboxProjects): step 1 of the project assistant design,
-// 2026-12-16. A project is a named set of the bar's workspaces; its tasks' lines come first in the Inbox, folded under one
+// 2026-12-16. A project is one of the bar's groups (since Deskbar task 715d31b6); its tasks' lines come first in the Inbox, folded under one
 // line that counts what waits on him and names the first of it, with a Merge commands action.
 public class InboxProjectsTests
 {
@@ -35,61 +36,51 @@ public class InboxProjectsTests
 
     // --- TaskProjects -----------------------------------------------------------------------------------------------
 
+    // Deskbar task 715d31b6: the projects are the bar's groups, in the bar's order, each with its members in that order.
     [Fact]
-    public void Set_makes_a_new_project_last_and_takes_its_workspaces_out_of_every_other()
+    public void The_projects_are_the_bars_groups_in_the_bars_order()
     {
-        var made = TaskProjects.Set(Projects, "Shop", [Ecom], Guid.NewGuid).Value;
+        var gepha = new Group(Guid.NewGuid(), "GPH");
+        var euro = new Group(Guid.NewGuid(), "EuroCredit");
+        var empty = new Group(Guid.NewGuid(), "Empty");
+        IReadOnlyList<Workspace> bar =
+        [
+            new(Services, "Services", null) { GroupId = euro.Id },
+            new(Loose, "loose", null),
+            new(Gph, "GPH", null) { GroupId = gepha.Id },
+            new(Ecom, "ecom", null) { GroupId = gepha.Id },
+        ];
 
-        Assert.Equal(["Gepha", "EuroCredit", "Shop"], made.Select(p => p.Name));
-        Assert.Equal([Gph], made[0].Workspaces);
-        Assert.Equal([Ecom], made[2].Workspaces);
+        var projects = TaskProjects.FromGroups(bar, [gepha, empty, euro]);
+
+        Assert.Equal(["EuroCredit", "GPH"], projects.Select(p => p.Name));
+        Assert.Equal([euro.Id, gepha.Id], projects.Select(p => p.Id));
+        Assert.Equal([Gph, Ecom], projects[1].Workspaces);
     }
 
+    // An old project from Settings becomes the group of its name, else the group holding most of its workspaces.
     [Fact]
-    public void Set_on_an_existing_name_keeps_its_id_and_place_and_replaces_its_workspaces()
+    public void An_old_project_matches_its_group_by_name_then_by_shared_workspaces()
     {
-        var made = TaskProjects.Set(Projects, "gepha", [Gph, Loose], Guid.NewGuid).Value;
+        var gph = new TaskProject(Guid.NewGuid(), "GPH", [Gph]);
+        var shop = new TaskProject(Guid.NewGuid(), "Shop", [Ecom]);
+        IReadOnlyList<TaskProject> groups = [shop, gph];
 
-        Assert.Equal(Gepha.Id, made[0].Id);
-        Assert.Equal("gepha", made[0].Name);
-        Assert.Equal([Gph, Loose], made[0].Workspaces);
+        Assert.Equal(gph.Id, TaskProjects.MatchGroup(Gepha with { Name = "gph" }, groups).Value);
+        Assert.Equal(gph.Id, TaskProjects.MatchGroup(new TaskProject(Guid.NewGuid(), "Gepha", [Gph, Loose]), groups).Value);
+        Assert.False(TaskProjects.MatchGroup(EuroCredit, groups).HasValue);
     }
 
+    // A group folded under its caption before groups became projects left its id in the saved folded set: once its
+    // project is opened, the project's open state wins.
     [Fact]
-    public void A_project_left_with_no_workspace_goes_and_one_with_none_is_refused()
+    public void An_open_project_is_never_folded_by_an_old_group_fold()
     {
-        var made = TaskProjects.Set(Projects, "Everything", [Services], Guid.NewGuid).Value;
+        var folded = InboxProjects.Folded(new HashSet<Guid> { Gepha.Id, Loose }, Projects, [Gepha.Id]);
 
-        Assert.Equal(["Gepha", "Everything"], made.Select(p => p.Name));
-        Assert.True(TaskProjects.Set(Projects, "Empty", [], Guid.NewGuid).IsFailure);
-        Assert.True(TaskProjects.Set(Projects, "  ", [Loose], Guid.NewGuid).IsFailure);
-    }
-
-    [Fact]
-    public void Remove_and_rename_find_the_project_by_name_and_refuse_what_is_not_there()
-    {
-        Assert.Equal(["EuroCredit"], TaskProjects.Remove(Projects, "GEPHA").Value.Select(p => p.Name));
-        Assert.True(TaskProjects.Remove(Projects, "Nope").IsFailure);
-        Assert.Equal(["Gepha", "EC"], TaskProjects.Rename(Projects, "EuroCredit", "EC").Value.Select(p => p.Name));
-        Assert.True(TaskProjects.Rename(Projects, "EuroCredit", "gepha").IsFailure);
-    }
-
-    [Fact]
-    public void Suggest_takes_only_workspaces_the_bar_has_and_no_project_holds_and_never_a_name_that_exists()
-    {
-        var bar = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase) { ["GPH"] = Gph, ["ecom"] = Ecom, ["Deskbar"] = Loose };
-        Maybe<Guid> Named(string name) => bar.TryGetValue(name, out var id) ? id : Maybe<Guid>.None;
-
-        var suggested = TaskProjects.Suggest([EuroCredit with { Workspaces = [Ecom] }], Named);
-
-        var gepha = suggested.Single(s => s.Name == "Gepha");
-        Assert.True(gepha.Adds);
-        Assert.Equal([Gph], gepha.Workspaces);
-        Assert.Contains("ecom (already in a project)", gepha.Skipped);
-        Assert.Contains("ecom-briefs (no such workspace)", gepha.Skipped);
-        Assert.False(suggested.Single(s => s.Name == "EuroCredit").Adds);
-        Assert.False(suggested.Single(s => s.Name == "Infra").Adds);
-        Assert.True(suggested.Single(s => s.Name == "Deskbar").Adds);
+        Assert.DoesNotContain(Gepha.Id, folded);
+        Assert.Contains(Loose, folded);
+        Assert.Contains(EuroCredit.Id, folded);
     }
 
     // --- InboxProjects.Arrange --------------------------------------------------------------------------------------

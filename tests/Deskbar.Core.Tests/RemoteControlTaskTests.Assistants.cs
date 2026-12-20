@@ -8,18 +8,16 @@ namespace Deskbar.Core.Tests;
 // and writes its own project's record, reads its own project's overview, and writes its project's do-next list.
 public partial class RemoteControlTaskTests
 {
-    // Two projects, one per workspace the rig has, and their assistants' folders.
-    static readonly Guid DeskbarProject = new("11111111-1111-1111-1111-111111111111");
-    static readonly Guid IamProject = new("22222222-2222-2222-2222-222222222222");
+    // Two projects, one per workspace the rig has, and their assistants' folders. A project IS a bar group now, so its id
+    // is the id CreateGroup hands out: WithProjects fills these in (xunit makes a new instance per test).
+    Guid DeskbarProject, IamProject;
     static string AssistantDir(Guid project) => $@"{ManagerDir}\{project:N}";
 
     WorkspaceManager WithProjects()
     {
         var manager = Started();
-        Assert.True(manager.SaveProjects([
-            new TaskProject(DeskbarProject, "Deskbar", [WorkspaceId(manager, "Deskbar")]),
-            new TaskProject(IamProject, "iam.ge", [WorkspaceId(manager, "iam.ge")]),
-        ]).IsSuccess);
+        DeskbarProject = manager.CreateGroup("Deskbar", WorkspaceId(manager, "Deskbar")).Value.Id;
+        IamProject = manager.CreateGroup("iam.ge", WorkspaceId(manager, "iam.ge")).Value.Id;
         return manager;
     }
 
@@ -128,23 +126,25 @@ public partial class RemoteControlTaskTests
     }
 
     [Fact]
-    public void Removing_a_project_drops_its_assistant_record_and_list()
+    public void Dissolving_a_projects_group_ends_the_project_but_keeps_its_assistant_record_and_list()
     {
         var manager = WithProjects();
         manager.SetAssistant(IamProject, new ManagerRecord("iam", new DateOnly(2026, 11, 22)));
         Run(manager, "task", "project-next", "--project", "iam.ge", "Answer");
 
-        Assert.Equal(ControlReply.Ok, Run(manager, "project", "remove", "iam.ge").ExitCode);
+        Assert.True(manager.Ungroup(IamProject).IsSuccess);
 
-        Assert.False(manager.State.Assistants!.ContainsKey(IamProject));
-        Assert.False(manager.State.ProjectNext!.ContainsKey(IamProject));
+        // The project is gone (no members), but nothing prunes its records any more: they wait under the group id.
+        Assert.DoesNotContain(manager.State.Projects, p => p.Id == IamProject);
+        Assert.True(manager.State.Assistants!.ContainsKey(IamProject));
+        Assert.True(manager.State.ProjectNext!.ContainsKey(IamProject));
     }
 
     [Fact]
     public void A_removed_projects_assistant_is_refused_and_touches_no_record()
     {
         var manager = WithManagerRecord(WithProjects());
-        Run(manager, "project", "remove", "iam.ge");
+        Assert.True(manager.Ungroup(IamProject).IsSuccess);
 
         Assert.Equal(ControlReply.Failed, RunAsAssistant(manager, IamProject, "task", "ask", "Still here?").ExitCode);
         Assert.Equal(ControlReply.Failed, RunAsAssistant(manager, IamProject, "task", "overview").ExitCode);

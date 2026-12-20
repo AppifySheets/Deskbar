@@ -405,17 +405,21 @@ public sealed class JsonPersistenceStoreTests : IDisposable
         Assert.True(manager.SaveInboxFoldedWorkspaces([folded[1], folded[0]]).IsSuccess);
         Assert.Equal(2, pulses);
 
-        // The projects and the open ones (step 1 of the project assistant design) make the round trip, and saving the same
-        // again sends no pulse.
-        IReadOnlyList<Deskbar.Core.Tasks.TaskProject> projects = [new(Guid.NewGuid(), "Gepha", [Guid.NewGuid(), Guid.NewGuid()])];
-        Assert.True(manager.SaveProjects(projects).IsSuccess);
-        var loaded = store.Load().Value.Projects.Single();
-        Assert.Equal((projects[0].Id, "Gepha"), (loaded.Id, loaded.Name));
-        Assert.Equal(projects[0].Workspaces, loaded.Workspaces);
-        Assert.True(manager.SaveProjects([projects[0] with { Workspaces = [.. projects[0].Workspaces] }]).IsSuccess);
-        Assert.True(manager.SaveInboxOpenProjects([projects[0].Id]).IsSuccess);
-        Assert.Equal([projects[0].Id], store.Load().Value.InboxOpenProjects);
-        Assert.Equal(4, pulses);
+        // The projects ARE the bar's groups now (nothing stores them; AppState.Projects is computed from Workspaces and Groups),
+        // so a group made through the manager shows up as a project with the group's id, name and members after a reload. The
+        // open ones (step 1 of the project assistant design) are stored and make the round trip.
+        var workspace = manager.AddWorkspace("Gepha").Value.Id;
+        var group = manager.CreateGroup("Gepha", workspace).Value;
+        var loaded = store.Load().Value.Migrated().Projects.Single();
+        Assert.Equal((group.Id, "Gepha"), (loaded.Id, loaded.Name));
+        Assert.Equal([workspace], loaded.Workspaces);
+        var beforeOpen = pulses;
+        Assert.True(manager.SaveInboxOpenProjects([group.Id]).IsSuccess);
+        Assert.Equal([group.Id], store.Load().Value.InboxOpenProjects);
+        Assert.Equal(beforeOpen + 1, pulses);
+        // The same set again is a no-op that sends no pulse.
+        Assert.True(manager.SaveInboxOpenProjects([group.Id]).IsSuccess);
+        Assert.Equal(beforeOpen + 1, pulses);
     }
 
     // The task windows left open (AppState.OpenTaskWindows, Deskbar task de17bc89) make the round trip, each with its

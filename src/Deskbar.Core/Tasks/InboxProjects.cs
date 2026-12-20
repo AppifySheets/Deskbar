@@ -75,10 +75,12 @@ public static class InboxProjects
 
     /// <summary>
     /// The keys folded for the drawing: the folded workspaces and groups as saved, plus every project not open (projects
-    /// are folded by default, see the header).
+    /// are folded by default, see the header). An OPEN project is never folded, even when its id is in the saved set: a
+    /// project is a bar group (Deskbar task 715d31b6), so a group folded under its caption before groups became projects
+    /// left its id in AppState.InboxFoldedWorkspaces, and the project's own open/fold (InboxOpenProjects) is what counts.
     /// </summary>
     public static IReadOnlySet<Guid> Folded(IReadOnlySet<Guid> folded, IReadOnlyList<TaskProject> projects, IReadOnlyCollection<Guid> open) =>
-        folded.Concat(projects.Select(p => p.Id).Where(id => !open.Contains(id))).ToHashSet();
+        folded.Where(id => !open.Contains(id)).Concat(projects.Select(p => p.Id).Where(id => !open.Contains(id))).ToHashSet();
 
     /// <summary>
     /// The part of the Inbox a line waits on him in, for a project's counts and do-next list: its own section while that

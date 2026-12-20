@@ -4946,25 +4946,6 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { InboxFoldedWorkspaces = folded.Distinct().ToArray() }));
 
-    // The projects (AppState.Projects; Tasks/TaskProjects.cs), replaced whole: TaskProjects works out the new list (set,
-    // remove, rename, the suggested ones) and this saves it. A no-op when nothing changed.
-    // A project that goes takes its assistant's record and its do-next list with it (AppState.Assistants, ProjectNext), so
-    // a project made again under the same name later starts clean.
-    public Result SaveProjects(IReadOnlyList<TaskProject> projects) =>
-        State.Projects.SequenceEqual(projects, ProjectComparer.Instance)
-            ? Result.Success()
-            : Result.Success().Tap(() => Persist(State with
-            {
-                Projects = projects.ToArray(),
-                Assistants = KeptFor(State.Assistants, projects),
-                ProjectNext = KeptFor(State.ProjectNext, projects),
-                AssistantWatches = KeptFor(State.AssistantWatches, projects),
-            }));
-
-    // The entries of a per-project map whose project is still in the list; null stays null.
-    static IReadOnlyDictionary<Guid, T>? KeptFor<T>(IReadOnlyDictionary<Guid, T>? map, IReadOnlyList<TaskProject> projects) =>
-        map?.Where(entry => projects.Any(p => p.Id == entry.Key)).ToDictionary(entry => entry.Key, entry => entry.Value);
-
     // A project assistant's day record (AppState.Assistants), replacing the one before; the per-project twin of
     // SetManagerSession. A no-op when the same record is stored already (ManagerRecord compares by content).
     public void SetAssistant(Guid project, Tasks.ManagerRecord record)
@@ -5011,15 +4992,6 @@ public sealed partial class WorkspaceManager(
         State.InboxOpenProjects.ToHashSet().SetEquals(open)
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { InboxOpenProjects = open.Distinct().ToArray() }));
-
-    // Two projects are the same when their id, name and workspaces (in order) are: a record compares its list by reference.
-    sealed class ProjectComparer : IEqualityComparer<TaskProject>
-    {
-        public static readonly ProjectComparer Instance = new();
-        public bool Equals(TaskProject? a, TaskProject? b) =>
-            a is not null && b is not null && a.Id == b.Id && a.Name == b.Name && a.Workspaces.SequenceEqual(b.Workspaces);
-        public int GetHashCode(TaskProject p) => p.Id.GetHashCode();
-    }
 
     // The manager dock's width (AppState.ManagerDockWidth, task f171bca6), saved at the end of a drag of its inner edge. A
     // no-op when unchanged. Only the record: the app's ManagerDock re-docks at the new width itself.

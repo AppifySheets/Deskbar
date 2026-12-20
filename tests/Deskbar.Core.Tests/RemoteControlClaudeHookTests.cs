@@ -2091,14 +2091,14 @@ public class RemoteControlClaudeHookTests
         var manager = Started();
         var control = HostingControl(manager);
 
-        var suggested = control.Execute(["project", "suggest", ControlArguments.CallerSessionOption, HostedId]);
+        var suggested = control.Execute(["project", "list", ControlArguments.CallerSessionOption, HostedId]);
         var goals = control.Execute(["goal", "list", ControlArguments.CallerSessionOption, HostedId]);
         var bar = control.Execute(["workspaces", ControlArguments.CallerSessionOption, HostedId]);
 
         Assert.Equal(PendingReply, suggested);
         Assert.Equal(PendingReply, goals);
         Assert.Equal(ControlReply.Ok, bar.ExitCode);
-        Assert.Equal([["project", "suggest"], ["goal", "list"]], carried.Select(c => c.Args.ToArray()));
+        Assert.Equal([["project", "list"], ["goal", "list"]], carried.Select(c => c.Args.ToArray()));
     }
 
     // A session this PC does not host runs here, its --caller-session taken off before the handler reads the words.

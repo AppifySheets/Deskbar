@@ -228,7 +228,8 @@ public static class HostedAway
             return args.Count > 1 && Reads.Contains(args[1], StringComparer.OrdinalIgnoreCase) ? Road.Read : Road.Queue;
         // `project` and `goal` (Deskbar-reports #132 and #133): their reads have no copy on this PC to answer from, so they
         // take the read road and say the PC that owns the tasks is away; queued, `project list` would answer "queued" with
-        // no list. `project suggest` only reads unless it says --apply. A project's changes queue like a task's.
+        // no list. A project's changes queue like a task's. (`project suggest` went with Settings' projects in Deskbar task
+        // 715d31b6; it is still read here so an older session's call gets the PC's answer saying so, not a queue.)
         // EVERY `goal` call takes the read road, its changes included (review of the fix): `goal add` without a period,
         // `goal carry` and `goal prompt dismiss` work out "this week" when they run, so one queued on Sunday and replayed on
         // Monday would land in the wrong week. Refused while away, the session can make it again once the PC is back.
