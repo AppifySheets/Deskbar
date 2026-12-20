@@ -20,6 +20,8 @@ namespace Deskbar.App;
 //            somewhere else, nothing under one that is not running
 //   click    jump to its window here, as the taskbar does; with none here, start it here
 //   middle   or Shift+click: always a new window
+//   Ctrl     +click: a new window in a new throwaway workspace right below this one, gone once its windows
+//            close (task 4a37f370, OpenPinInNewWorkspace)
 //   right    its name, New window, Open file location, Unpin from taskbar
 //
 // Unpinning runs the item's own shell verb (see ShellTaskbarPins.Unpin); pinning has no such verb and stays
@@ -201,7 +203,13 @@ public partial class FloatingBar
         button.Click += (_, _) =>
         {
             MarkPressConsumed();
-            OpenPin(pin, newWindow: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
+            // Ctrl+click: a new window in a throwaway workspace of its own, below this one (task 4a37f370,
+            // OpenPinInNewWorkspace). A Ctrl press also arms the bar's Ctrl+drag, but a click that does not move
+            // never starts it, so the Click still comes here.
+            if (Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+                OpenPinInNewWorkspace(pin);
+            else
+                OpenPin(pin, newWindow: Keyboard.Modifiers.HasFlag(ModifierKeys.Shift));
         };
         // Middle-click: a new window, as on the taskbar. A middle-DRAG that starts on a pin moves the bar instead
         // and never gets here: the bar holds mouse capture for it, so the release goes to the bar, not the pin.
@@ -386,6 +394,41 @@ public partial class FloatingBar
             : pins?.Launch(pin, arguments) ?? Result.Success();
         if (ClickTrace.On)
             ClickTrace.Write($"pins: open {pin.Name} newWindow={newWindow} here={here.Count} ok={outcome.IsSuccess}{(outcome.IsFailure ? $" error={outcome.Error}" : "")}");
+        Report(outcome);
+    }
+
+    // CTRL+CLICK: THE PIN IN A WORKSPACE OF ITS OWN (Deskbar task 4a37f370). Petre: "clicking with a ctrl pressed
+    // should open a new workspace under the current, temporary which goes after all windows are closed".
+    //
+    // WorkspaceManager.StartInNewWorkspace makes the workspace (right below this one, in its group, a throwaway that
+    // goes once its last window closes or is renamed into a real one), switches into it, and then calls back here to
+    // start the pin. Always a NEW window, whatever app it is: jumping to a window the app already has would leave the
+    // new workspace empty. VS Code gets --new-window while it has a window somewhere, as OpenPin gives it.
+    //
+    // A new window usually opens on the desktop in front, which is the new workspace by then. But an app already
+    // running may put it beside its other windows instead, so while the pin has a window somewhere, the app's first
+    // NEW window is also expected into the workspace (ExpectAppWindow: only windows that appear after the start, for
+    // AppExpectationLifetime). It is matched as the pin's marker matches windows (PinMatches), with the window's
+    // AppUserModelID asked of the shell on the spot, since a window that just appeared is not in the cache yet. Left
+    // out on a cold start, so the windows a browser or editor restores are not herded in after the first.
+    //
+    // An app that keeps one window (it raises the one it has instead of opening another) opens nothing here; the empty
+    // workspace then goes when its 30 s grace is over (WorkspaceManager.TaskWorkspace.cs, WHY A GRACE PERIOD).
+    void OpenPinInNewWorkspace(TaskbarPin pin)
+    {
+        var running = pinsWithAWindow.Contains(pin.ParsingName);
+        var arguments = IsEditor(pin) && running ? "--new-window" : null;
+        var claimed = shownPins.Select(p => p.AppId).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var outcome = manager.StartInNewWorkspace(pin.Name, workspaceId =>
+        {
+            var expectation = running && pins is { } shell
+                ? Maybe.From(manager.ExpectAppWindow($"{pin.Name} new window", w => PinMatches(pin, w, shell.AppIdOf(w.Handle), claimed), workspaceId))
+                : Maybe<Guid>.None;
+            return (pins?.Launch(pin, arguments) ?? Result.Success())
+                .TapError(_ => expectation.Tap(manager.CancelExpectation));
+        });
+        if (ClickTrace.On)
+            ClickTrace.Write($"pins: open {pin.Name} in a new workspace running={running} ok={outcome.IsSuccess}{(outcome.IsFailure ? $" error={outcome.Error}" : "")}");
         Report(outcome);
     }
 
