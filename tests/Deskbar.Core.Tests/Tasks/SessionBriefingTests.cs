@@ -82,6 +82,17 @@ public sealed class SessionBriefingTests
         Assert.Contains(rule, SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []));
     }
 
+    // Deskbar task 1b38d16d: a task session never writes to the user's Claude Duet chat; it reports through its task and
+    // the assistant passes on what needs the user. Every briefing says so, with a task and without.
+    [Fact]
+    public void Every_briefing_leaves_the_Duet_chat_to_the_assistant()
+    {
+        var rule = "Never message the user's Claude Duet chat yourself: task ask reaches them, and your project's assistant passes on to Duet what needs them (a task in no project may send it there itself).";
+
+        Assert.Contains(rule, SessionBriefing.Start(Start(), Task("Stock export"), []));
+        Assert.Contains(rule, SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []));
+    }
+
     // `task brief` (task-issue design spec): a session on a task that holds a Briefing issue is asked to keep its task's
     // context current, told which issue shows it, and given the command with its own session id (final review F9). A task
     // without its own issue has nowhere the brief is published, so its briefing does not ask for one.

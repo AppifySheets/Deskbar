@@ -110,7 +110,8 @@ public static class AssistantWakes
         $"{Prefix} New in your project since you last looked:\n"
         + string.Join("\n", fresh.Select(w => $"- {w.Task.ToString()[..8]} \"{w.Title}\": {w.What}"))
         + "\n\nRun task overview, then write the do-next list with task project-next - (short, ordered, the user's own steps). "
-        + "Nudge a stalled session with task comment <id> -. Say nothing else unless the user must decide something.";
+        + "Nudge a stalled session with task comment <id> -. Send the user's Claude Duet chat what needs them now, one message (the briefing says how). "
+        + "Say nothing else in your reply unless the user must decide something.";
 }
 
 /// <summary>
