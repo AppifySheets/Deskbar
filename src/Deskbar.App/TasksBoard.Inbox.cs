@@ -447,7 +447,12 @@ public sealed partial class TasksBoard
                     nextOf: id => InboxProjects.CurrentNext(manager.State.ProjectNext?.GetValueOrDefault(id), DateOnly.FromDateTime(DateTime.Now)),
                     // Deskbar task 626a3527: the merge chip counts every green open pull request, asked or not.
                     greenOf: task => InboxProjects.GreenPulls(task, watch))
-                    .Select(WithAssistant).Select(WithClosing).ToArray()
+                    .Select(WithAssistant).Select(WithClosing)
+                    // Deskbar task f4561130: the red mains of the project's repositories, a red chip each on its head.
+                    .Select(summary => projects.TryFirst(p => p.Id == summary.Project) is { HasValue: true } project
+                        ? summary with { RedMains = InboxProjects.RedMainsOf(project.Value, watch, tasks.Board.Tasks, at) }
+                        : summary)
+                    .ToArray()
                 : [],
             // Deskbar task c6dc34b6: the projects asleep now, each a quiet line, and the ones that sleep every weekend.
             SleepingProjects = sleeping,
