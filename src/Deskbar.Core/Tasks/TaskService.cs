@@ -2846,7 +2846,18 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // RedMainWaits): the line's lead words and the page's band follow them.
         if (changedWait || RedFixesOf(before) != RedFixesOf(next) || BlindOf(before) != BlindOf(next)
             || RedMainWaits.SignatureOf(before) != RedMainWaits.SignatureOf(next)
-            || InboxProjects.GreenKeys(before) != InboxProjects.GreenKeys(next)) changed.OnNext(Unit.Default);
+            || InboxProjects.GreenKeys(before) != InboxProjects.GreenKeys(next)
+            // A project line's red main chip (Deskbar task f4561130): a red main's new run, or its repository's watch
+            // turning fresh or stale (InboxProjects.RedMainFreshFor), both read at this moment.
+            || RedMainChipsChanged(before, next)) changed.OnNext(Unit.Default);
+    }
+
+    // Both sides read at one moment, so only a change in the watch itself, or a freshness crossing since the last look,
+    // counts (StoreWatch runs on every answer, about once a minute while anything is in flight).
+    bool RedMainChipsChanged(RepoWatchState before, RepoWatchState next)
+    {
+        var at = now();
+        return InboxProjects.RedMainKeys(before, at) != InboxProjects.RedMainKeys(next, at);
     }
 
     // The blind repositories' spells as one comparable string (see StoreWatch). Their start and who was told: the bar's line

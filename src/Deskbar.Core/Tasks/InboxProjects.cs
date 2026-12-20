@@ -298,13 +298,26 @@ public static class InboxProjects
                     : Maybe<TaskItem>.None;
                 // The task the run's link is opened for (TasksBoard.OpenLink goes to its workspace): the owner, else the
                 // project's newest task with a pull request in that repository, else any of its tasks.
-                var anchor = owner.HasValue
+                // Only the project's own owner (review finding): an owner in another project names that task in the
+                // tooltip, but the click stays in this project's workspace.
+                var anchor = owner.HasValue && ids.Contains(owner.Value.Id)
                     ? owner.Value.Id
                     : mine.Where(t => t.PullRequests.Any(l => RepositoryOf(l) == kv.Key)).Select(t => t.Id).LastOrDefault(mine.FirstOrDefault()?.Id ?? Guid.Empty);
                 return new ProjectRedMain(kv.Key, kv.Value, anchor, owner.Map(t => t.Title));
             })
             .ToArray();
     }
+
+    /// <summary>
+    /// Everything the red main chips read from the watch, as one comparable string at <paramref name="now"/>: each red
+    /// main's run, checks and owner, and whether the watch saw its repository lately (RedMainFreshFor). TaskService.StoreWatch
+    /// repaints the Inbox when it changes (review finding): a red main's new run changes no owner or waiting list, and the
+    /// first poll after a restart or the last one before a repository goes quiet changes only its freshness.
+    /// </summary>
+    public static string RedMainKeys(RepoWatchState watch, DateTimeOffset now) =>
+        string.Join(";", watch.RedMains.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv =>
+            $"{kv.Key}:{kv.Value.Branch}:{kv.Value.Url}:{kv.Value.At:O}:{string.Join(',', kv.Value.Checks)}:{kv.Value.Owner}:{kv.Value.Awaits}:"
+            + (watch.LastSuccess.TryGetValue(kv.Key, out var at) && now - at <= RedMainFreshFor)));
 
     static string RepositoryOf(PullRequestLink link) => $"{link.Owner}/{link.Repo}".ToLowerInvariant();
 
