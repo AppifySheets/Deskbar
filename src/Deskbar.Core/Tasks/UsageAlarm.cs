@@ -21,7 +21,7 @@ namespace Deskbar.Core.Tasks;
 //                    and so are a subagent's writes and the first write after a compaction (task 55a27e9a)
 //   runaway          one session spends 6 points or more in 15 minutes, its subagents' calls included
 //   empty-wakes      3 or more of Deskbar's own wakes issued in the last 30 minutes ended within 7 calls at a point or
-//                    more each (the digest's rule, UsageDigest.EmptyWakes, so both count the same wakes)
+//                    more each (the digest's rule, UsageDigest.IsEmpty, so both count the same wakes, report #159)
 //   early-limit      a refused reading, or one of 95% or more, with more than 90 minutes left to the reset
 //   spent-elsewhere  between the window's two latest readings, it rose 10 points or more beyond what this machine's
 //                    transcripts explain (claude.ai and other computers spend from the same window)
@@ -247,13 +247,14 @@ public static class UsageAlarm
     /// </summary>
     public static IReadOnlyList<(string SessionId, DateTimeOffset WokenAt, int Calls, double Points)> EmptyWakesOf(AlarmInput input) =>
         input.Calls
-            .Where(c => c.WokenAt.HasValue && !UsageDigest.UsersOwn.Contains(c.Cause))
+            // Deskbar's own as the digest and the audit read it (UsageAudit.SideOf: the manager's relay is the user's).
+            .Where(c => c.WokenAt.HasValue && UsageAudit.SideOf(c.Cause) == AuditSide.Deskbar)
             .GroupBy(c => (c.SessionId, WokenAt: c.WokenAt.Value))
             .Where(g => g.Key.WokenAt >= input.At - EmptySpan && g.Key.WokenAt <= input.At)
             .Select(g => (g.Key.SessionId, g.Key.WokenAt, Calls: g.Count(), Last: g.Max(c => c.Call.At),
-                Points: PointsOf(UsageSpend.Of(g.Select(c => c.Call)).Units, input.Rate)))
-            .Where(w => w.Calls <= UsageDigest.EmptyWakeCalls && w.Points >= EmptyWakePoints - 1e-9
-                && input.At - w.Last >= UsageDigest.StillWorking)
+                FollowUps: g.Count(c => c.FollowUp), Points: PointsOf(UsageSpend.Of(g.Select(c => c.Call)).Units, input.Rate)))
+            // The one empty-wake rule the digest and the audit use too (report #159); its "a point" is EmptyWakePoints.
+            .Where(w => UsageDigest.IsEmpty(w.Calls, w.Points / EmptyWakePoints, w.FollowUps, w.Last, input.At))
             .Select(w => (w.SessionId, w.WokenAt, w.Calls, w.Points))
             .ToList();
 

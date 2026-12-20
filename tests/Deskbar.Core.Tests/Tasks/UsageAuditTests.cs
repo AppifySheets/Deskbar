@@ -260,7 +260,7 @@ public sealed class UsageAuditTests
     // REPORT #159. A watch-nudge wake writing 128K over three calls, beside 7M of the user's own work, in a whole window
     // the meter read at 16%. At the fit's 9.7 the transcripts explain about 69 points, far above the meter, so the rate is
     // scaled to it and the wake is worth about 0.29 of a point: not empty, in the audit and in the digest given its rate.
-    static AuditInput Nudged(IReadOnlyList<UsageEvent> events, bool followUp = false) =>
+    static AuditInput Nudged(IReadOnlyList<UsageEvent> events, int followUps = 0) =>
         new(From, To, true,
             [
                 new AuditSession("w1", "aaaaaaaa \"Nudged\"", Maybe.From(TaskA), "w1.jsonl"),
@@ -268,8 +268,8 @@ public sealed class UsageAuditTests
             ],
             [
                 Call("w1", At(17, 0), 128_000, "watch-nudge", At(17, 0)),
-                Call("w1", At(17, 1), 0, "watch-nudge", At(17, 0)),
-                Call("w1", At(17, 2), 0, "watch-nudge", At(17, 0)) with { FollowUp = followUp },
+                Call("w1", At(17, 1), 0, "watch-nudge", At(17, 0)) with { FollowUp = followUps >= 2 },
+                Call("w1", At(17, 2), 0, "watch-nudge", At(17, 0)) with { FollowUp = followUps >= 1 },
                 .. Enumerable.Range(0, 7).Select(i => Call("d1", At(18, i), 1_000_000, "user-comment", At(18, 0))),
             ],
             events,
@@ -291,6 +291,16 @@ public sealed class UsageAuditTests
         Assert.Contains("ran high and is scaled to the meter", UsageAudit.Markdown(report, "Usage audit", TimeZoneInfo.Utc));
     }
 
+    // Calls after the range's last reading are not set against its rise: the meter has not seen them yet.
+    [Fact]
+    public void Calls_after_the_last_reading_do_not_scale_the_fit()
+    {
+        var input = Nudged(Sixteen);
+        var later = input with { Calls = [.. input.Calls, Call("d1", At(20, 0), 5_000_000, "user-comment", At(20, 0))] };
+
+        Assert.Equal(UsageAudit.Build(input).Rate, UsageAudit.Build(later).Rate, 9);
+    }
+
     // A meter above the sum is never scaled up to: the gap may be another computer's.
     [Fact]
     public void A_fit_that_runs_low_keeps_its_rate()
@@ -299,13 +309,15 @@ public sealed class UsageAuditTests
         Assert.Equal(UsageAudit.PointsPerMillion, UsageAudit.Build(Nudged([])).Rate);
     }
 
-    // Unscaled (no reading), the same wake is 1.24 points and empty in both comments; with its turn-end follow-up, in neither.
+    // Unscaled (no reading), the same wake is 1.24 points and empty in both comments; with a turn-end follow-up that
+    // worked (two calls), in neither; one that only stopped (one call) changes nothing.
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    public void The_audit_and_the_digest_call_the_same_wakes_empty(bool followUp, bool empty)
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public void The_audit_and_the_digest_call_the_same_wakes_empty(int followUps, bool empty)
     {
-        var input = Nudged([], followUp);
+        var input = Nudged([], followUps);
         var report = UsageAudit.Build(input);
         var digest = new DigestInput(To, From, null, Maybe<decimal>.None, [], [], input.Calls, Maybe<double>.None, Maybe.From(report.Rate));
 

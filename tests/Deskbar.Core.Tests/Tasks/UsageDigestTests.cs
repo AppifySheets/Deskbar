@@ -217,17 +217,19 @@ public sealed class UsageDigestTests
         Assert.Equal(calls[0].WokenAt, calls[1].WokenAt);
     }
 
-    // Report #159: a wake whose outcome landed in its turn-end follow-up did not find nothing to do.
+    // Report #159: a wake whose outcome landed in its turn-end follow-up (a command and its reply there) did not find
+    // nothing to do; one whose follow-up only stopped, in a single call, still did.
     [Fact]
-    public void A_wake_with_a_turn_end_follow_up_is_not_empty()
+    public void A_wake_with_a_working_turn_end_follow_up_is_not_empty()
     {
         var morning = Morning(Maybe.From(1.85m));
-        var input = morning with
+        DigestInput Following(params string[] keys) => morning with
         {
-            Calls = morning.Calls.Select(c => c.SessionId == "ls1" && c.Call.Key == "ls1-2" ? c with { FollowUp = true } : c).ToList(),
+            Calls = morning.Calls.Select(c => keys.Contains(c.Call.Key) ? c with { FollowUp = true } : c).ToList(),
         };
 
-        Assert.Equal(["ls2", "ls3", "ls4"], UsageDigest.EmptyWakes(input).Select(w => w.SessionId).Order());
+        Assert.Equal(["ls2", "ls3", "ls4"], UsageDigest.EmptyWakes(Following("ls1-1", "ls1-2")).Select(w => w.SessionId).Order());
+        Assert.Equal(["ls1", "ls2", "ls3", "ls4"], UsageDigest.EmptyWakes(Following("ls1-2")).Select(w => w.SessionId).Order());
     }
 
     // Report #159: with the audit's rate the digest counts points as cache writes at it, as the audit does. 400K at 2.0
