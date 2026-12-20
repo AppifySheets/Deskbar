@@ -189,16 +189,23 @@ public static class UsageAudit
     /// <summary>
     /// The range's rate, points per million cache-write tokens (A FIT THAT RUNS HIGH in the header): PointsPerMillion, scaled
     /// down to the meter when the range's calls at that rate explain more than the meter rose. Never scaled up: a meter
-    /// above the sum may be another computer's spend. A rise under one point is the reading's whole-percent rounding, too
-    /// coarse to scale by, so it leaves the fit alone.
+    /// above the sum may be another computer's spend. Only calls up to the range's last reading are set against the rise
+    /// (the meter has not seen the later ones yet, and an investigation runs right after a burst, review of the branch),
+    /// and a rise under <see cref="ScaleFrom"/> points leaves the fit alone: readings are whole percents, too coarse to
+    /// scale by when the rise is small.
     /// </summary>
     public static double RateOf(AuditInput input)
     {
-        var fitted = PointsOf(InRange(input).Sum(c => c.Call.Written));
+        var readings = Readings(input);
+        if (readings.Count == 0) return PointsPerMillion;
+        var seen = PointsOf(InRange(input).Where(c => c.Call.At <= readings[^1].At).Sum(c => c.Call.Written));
         return MeterRose(input).Match(
-            rose => rose >= 1 && fitted > rose ? PointsPerMillion * rose / fitted : PointsPerMillion,
+            rose => rose >= ScaleFrom && seen > rose ? PointsPerMillion * rose / seen : PointsPerMillion,
             () => PointsPerMillion);
     }
+
+    /// <summary>The smallest meter rise RateOf scales the fit to (a whole-percent reading is up to a point off).</summary>
+    public const double ScaleFrom = 5;
 
     // The input's calls inside its range.
     static IEnumerable<DigestCall> InRange(AuditInput input) => input.Calls.Where(c => c.Call.At >= input.From && c.Call.At <= input.To);
@@ -383,7 +390,7 @@ public static class UsageAudit
             .GroupBy(c => (Session: c.SessionId.ToLowerInvariant(), WokenAt: c.WokenAt.Value))
             .Select(g => g.ToList())
             .Where(w => !w.Any(listed.Contains))
-            .Where(w => UsageDigest.IsEmpty(w.Count, w.Sum(c => c.Points), w.Any(c => c.FollowUp), w.Max(c => c.Call.At), input.To))
+            .Where(w => UsageDigest.IsEmpty(w.Count, w.Sum(c => c.Points), w.Count(c => c.FollowUp), w.Max(c => c.Call.At), input.To))
             .Select(w => new AuditAvoidable(AuditSuspect.NothingToDo, w[0].WokenAt.Value, w[0].SessionId, Label(w[0].SessionId), w[0].Cause,
                 w.Sum(c => c.Call.Written), w.Count, w.Sum(c => c.Points)));
         AuditAvoidable Reload(AuditSuspect kind, AuditCall c) =>
@@ -481,7 +488,7 @@ public static class UsageAudit
         text.AppendLine(scaled
             ? $"Points are cache writes at {P(report.Rate)} points per million tokens: the 2026-11-29 fit of {P(PointsPerMillion)} would explain "
               + $"{P(report.Fitted)} here against a meter rise of {P(report.MeterRose.GetValueOrDefault(total))}, so it ran high and is scaled to the meter "
-              + $"(reads cost about nothing). Transcripts on this machine explain {P(total)}; the usage digest counts at the same rate."
+              + $"(reads cost about nothing). Transcripts on this machine explain {P(total)}; an investigation's digest counts at the same rate."
             : $"Points are cache writes at {P(PointsPerMillion)} points per million tokens (the 2026-11-29 fit; reads cost about nothing). "
             + report.MeterRose.Match(
                 rose => rose - total is var gap && Math.Abs(gap) < 0.5

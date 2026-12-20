@@ -190,12 +190,18 @@ public static class UsageDigest
     /// <summary>
     /// THE EMPTY-WAKE RULE, the one place the digest and the usage audit's "nothing to do" both decide it (report #159: they
     /// used to decide it apart, each at its own rate, and disagreed on the same wake). A wake of Deskbar's is empty when it
-    /// made at most <see cref="EmptyWakeCalls"/> calls, cost a point or more, is not still working at <paramref name="at"/>,
-    /// and had no turn-end follow-up: a follow-up charged to the wake is where its outcome often lands (the woken turn ends,
-    /// the hook asks it to record the result, and it asks the user for a deploy there), so it did not find nothing to do.
+    /// made at most <see cref="EmptyWakeCalls"/> calls, cost a point or more (a hair under, for the alarm's float sums), is
+    /// not still working at <paramref name="at"/>, and did no work in a turn-end follow-up. A follow-up charged to the wake
+    /// is where its outcome often lands (the woken turn ends, the hook asks it to record the result, and it asks the user
+    /// for a deploy there), but the hook also follows nearly every turn on an In-progress task, and a session that only
+    /// "stops without saying anything" answers it in one call (review of the branch: 278 such nudges in a week). So only a
+    /// follow-up of <see cref="FollowUpWork"/> calls or more, a tool call and its reply, counts as the outcome landing.
     /// </summary>
-    public static bool IsEmpty(int calls, double points, bool followedUp, DateTimeOffset lastCall, DateTimeOffset at) =>
-        calls <= EmptyWakeCalls && points >= 1 && !followedUp && at - lastCall >= StillWorking;
+    public static bool IsEmpty(int calls, double points, int followUpCalls, DateTimeOffset lastCall, DateTimeOffset at) =>
+        calls <= EmptyWakeCalls && points >= 1 - 1e-9 && followUpCalls < FollowUpWork && at - lastCall >= StillWorking;
+
+    /// <summary>The calls a turn-end follow-up makes when it does something (a command and the reply after it): see IsEmpty.</summary>
+    public const int FollowUpWork = 2;
 
     /// <summary>
     /// What calls cost in points: cache writes at the audit's rate when the digest has it (the input's PointsPerMillion),
@@ -227,7 +233,7 @@ public static class UsageDigest
             .Where(g => g.Key.WokenAt >= input.BurstFrom && g.Key.WokenAt <= input.At)
             .Select(g => (Wake: g.Key, Calls: g.ToList()))
             .Select(w => (w.Wake, w.Calls, Points: Points(w.Calls)))
-            .Where(w => IsEmpty(w.Calls.Count, w.Points, w.Calls.Any(c => c.FollowUp), w.Calls.Max(c => c.Call.At), input.At))
+            .Where(w => IsEmpty(w.Calls.Count, w.Points, w.Calls.Count(c => c.FollowUp), w.Calls.Max(c => c.Call.At), input.At))
             .Select(w => new DigestEmptyWake(w.Wake.SessionId, labels.GetValueOrDefault(w.Wake.SessionId) ?? Short(w.Wake.SessionId),
                 w.Calls[0].Cause, w.Wake.WokenAt, w.Calls.Count, w.Calls.Sum(c => c.Call.Dollars), w.Points))
             .OrderByDescending(w => w.Points)
