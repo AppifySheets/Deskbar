@@ -611,11 +611,34 @@ public static partial class RepoWatch
     /// itself; before it nothing changes. Review finding (Deskbar task c8e6967d): a runs look that kept FAILING (gh signed
     /// out, the commit gone) never reached <see cref="Follow"/>, so its limit never came and the merge was looked at, and
     /// failed, every minute for ever. The poll calls this on a failed look, so the limit holds whatever gh says.
+    /// A follow whose task the repository's red main already holds (it fixes it, or was told about this pull request and
+    /// hears when main is green) ends without the nudge (Deskbar task dd13974e, WaitsOnRedMain).
     /// </summary>
     public static FollowStep GiveUp(RepoWatchState state, FollowedMerge merge, DateTimeOffset now) =>
-        now - merge.Since >= GiveUpAfter
-            ? EndsFollow(state, merge, $"Deskbar stopped following the runs on the merge commit of {merge.Link.Label} after 3 hours; check them yourself.", [])
-            : new FollowStep(state, [], []);
+        now - merge.Since < GiveUpAfter ? new FollowStep(state, [], [])
+        // The red main already speaks for this merge (Deskbar task dd13974e): the follow ends without a nudge.
+        : WaitsOnRedMain(state, merge) ? Drop(state, merge)
+        : EndsFollow(state, merge, $"Deskbar stopped following the runs on the merge commit of {merge.Link.Label} after 3 hours; check them yourself.", []);
+
+    // A GIVE-UP THE RED MAIN ALREADY COVERS (Deskbar task dd13974e, found on the usage alarm of 2026-12-20 05:02). At 22:00Z
+    // on 2026-12-19 a burst of merges landed on personalized-health's main. Its Build cancels older runs for newer merges
+    // and aborts itself when a test fails, so every merge in the burst ended "cancelled" and the last one, the self-abort,
+    // had no newer run to take over (CarrierOf found none). Each follow then ran to its three hours. Meanwhile the red main
+    // had told every one of those tasks that main is red, who owns the fix and that "Deskbar tells you when main is green
+    // again" (ReleaseBlocked), and put it on the waiting list. At three hours eleven cold sessions were woken within minutes
+    // by "check them yourself" ($9.32, about 125K tokens each to reload), and each found what it had been told already: main
+    // red since 22:00Z, no newer Build, the owner's fix still open.
+    //
+    // So a follow that reaches its limit ends silently when the repository's red main already holds its task: the task
+    // fixes it (owner, sharer, or the awaited culprit), or was told about this very pull request (Told). Both hear the
+    // green nudge, which says what to do after the merge, and the owner also hears when its fix lands and main stays red
+    // (FixLanded). A merge the red main has not told yet (nobody owns the fix, or it waits for a red run on the head to
+    // test it) still gets the give-up nudge, since nothing else would wake it.
+    static bool WaitsOnRedMain(RepoWatchState state, FollowedMerge merge) =>
+        state.RedMains.TryGetValue(RepositoryOf(merge.Link), out var red)
+        && (red.Fixers.Contains(merge.TaskId)
+            || red.Awaits.HasValue && red.Awaits.Value == merge.TaskId
+            || red.Told.Any(t => t.TaskId == merge.TaskId && t.Link.Key == merge.Link.Key));
 
     /// <summary>
     /// Ends a follow silently, no nudge: its task is no longer open or is Done, so there is nobody to tell (review finding,

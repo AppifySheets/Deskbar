@@ -36,6 +36,56 @@ public sealed class RepoWatchFollowTests
         Assert.Equal(TaskId, late.Nudges[0].TaskId);
     }
 
+    // Deskbar task dd13974e: eleven sessions whose merges waited on one red main were each woken at three hours to "check
+    // them yourself", though the red main had told every one of them already and would wake them when main is green.
+    static RepoWatchState OnRedMain(Func<RedMain, RedMain> with) => Following with
+    {
+        RedMains = new Dictionary<string, RedMain> { ["appifysheets/deskbar"] = with(new("main", "def5678", ["Build"], "https://x/Build", Since)) },
+    };
+
+    [Fact]
+    public void GiveUpIsSilentForAMergeTheRedMainToldToWait()
+    {
+        var state = OnRedMain(r => r with { Owner = Guid.NewGuid(), Told = [new StoodDown(TaskId, Pr) { Merged = true }] });
+
+        var late = RepoWatch.GiveUp(state, Merge, Since.AddHours(3));
+
+        Assert.Empty(late.State.Following);
+        Assert.Empty(late.Nudges);
+        // The red main and its waiting list stay as they were, so the green nudge still reaches the task.
+        Assert.Equal(state.RedMains, late.State.RedMains);
+    }
+
+    [Fact]
+    public void GiveUpIsSilentForTheRedMainsOwnerAndSharers()
+    {
+        Assert.Empty(RepoWatch.GiveUp(OnRedMain(r => r with { Owner = TaskId }), Merge, Since.AddHours(3)).Nudges);
+        Assert.Empty(RepoWatch.GiveUp(OnRedMain(r => r with { Owner = Guid.NewGuid(), Sharers = [TaskId] }), Merge, Since.AddHours(3)).Nudges);
+        Assert.Empty(RepoWatch.GiveUp(OnRedMain(r => r with { Awaits = TaskId }), Merge, Since.AddHours(3)).Nudges);
+    }
+
+    [Fact]
+    public void GiveUpStillNudgesAMergeTheRedMainHasNotTold()
+    {
+        // Told about another pull request of the same task, or another task told about this one: neither covers this merge.
+        var other = new PullRequestLink("AppifySheets", "Deskbar", 8);
+        var state = OnRedMain(r => r with { Owner = Guid.NewGuid(), Told = [new StoodDown(TaskId, other), new StoodDown(Guid.NewGuid(), Pr)] });
+
+        var late = RepoWatch.GiveUp(state, Merge, Since.AddHours(3));
+
+        Assert.Empty(late.State.Following);
+        Assert.Contains("after 3 hours", Assert.Single(late.Nudges).Text);
+    }
+
+    [Fact]
+    public void GiveUpBeforeItsLimitChangesNothingEvenOnARedMain()
+    {
+        var early = RepoWatch.GiveUp(OnRedMain(r => r with { Owner = TaskId }), Merge, Since.AddHours(3).AddSeconds(-1));
+
+        Assert.Single(early.State.Following);
+        Assert.Empty(early.Nudges);
+    }
+
     [Fact]
     public void RedRunEndsFollowAndReportsIt()
     {
