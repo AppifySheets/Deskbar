@@ -14,7 +14,8 @@ namespace Deskbar.Core;
 //      (TakeSettings). The group of the one in front is joined as it is; none is made for it, as a break-out makes none.
 //   2. The THROWAWAY mark at once (MarkThrowaway, Workspace.BrokenOut): RemoveEmptiedBreakOuts takes the workspace away
 //      once its last window has closed or moved out, and renaming it makes it a real one, as for every throwaway. The
-//      30s grace covers the wait for the first window: an app that never opens one here (a single-instance app that
+//      30s grace covers the wait for the first window, and holds even once a window has come and gone (a splash or an
+//      updater before the real window): an app that never opens one here (a single-instance app that
 //      only raises the window it already has) leaves an empty workspace that goes when the grace is over.
 //   3. The switch into it, BEFORE the start, so a window the app opens on the desktop in front opens here.
 //   4. The start, given the new workspace's id so the caller can also expect the app's window into it (an app already
@@ -42,7 +43,10 @@ public sealed partial class WorkspaceManager
         return InsertWorkspace(named, index, group)
             .Map(made => PinnedLikeFront(made, pinned))
             .Map(made => TakeSettings(made, front))
-            .Map(made => MarkThrowaway(made, front))
+            // holdsThroughGrace, as a chat link's workspace does (review): many apps show a short-lived window first (a
+            // splash, an updater) and only then the real one. Without the hold, a sweep that saw the first would count
+            // the workspace as having held a window and remove it the moment that window closed, before the real one came.
+            .Map(made => MarkThrowaway(made, front, holdsThroughGrace: true))
             .Tap(workspace =>
             {
                 // A group of one it joins is put back when it goes (A GROUP OF ONE PETRE MADE STAYS,
@@ -58,7 +62,8 @@ public sealed partial class WorkspaceManager
 
     // Step 3 or 4 failed: the workspace goes again (see the header). RemoveThrowaway is the emptied throwaway's own
     // removal, so a group of one it joined comes back; the grace entries go with it, as RemoveEmptiedBreakOuts drops
-    // them. Standing on it, the removal lands you on the workspace you were last on, the one you came from.
+    // them. Standing on it, the removal lands you on the workspace you were last on, usually the one you came from (not
+    // an unnamed desktop, which the recent-use list does not hold).
     void TakeBackUnused(Workspace workspace, string error)
     {
         trace?.Invoke($"start in new workspace: '{workspace.Name}' taken back, the start failed: {error}");
