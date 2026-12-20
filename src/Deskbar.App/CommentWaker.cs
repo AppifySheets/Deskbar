@@ -2290,6 +2290,29 @@ sealed class CommentWaker : IDisposable
 
     // Whether the session a message to this task would reach (CommentWake.Chosen) is in a turn now (InTurn). A message for
     // it then goes into its inbox and is read at that turn's Stop: no new turn, so no slot to wait for (Released).
+    // Whether a message for the task would now go to a server (Deskbar task b34d2279, Released's offHere), judged as
+    // CommentWake.Plan judges WakePlan.Server: a live hosted session, or the newest session hosted and not ended by the user,
+    // and in either case a server that takes the message. Not through Chosen: it leaves hosted sessions out on purpose, and
+    // TaskService.MovedTo keeps the moved session's id and only sets its host. A server that cannot take it would make the
+    // plan a StartNew (held again at the cap) or Nothing, so such a task stays held here as before.
+    bool ChosenHosted(Guid taskId) =>
+        tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } task
+        && (task.Sessions.FirstOrDefault(session => session is { Hosted: true, IsLive: true })
+            ?? task.Sessions.MaxBy(session => session.Joined)) is { Hosted: true } hosted
+        && (hosted.IsLive || !hosted.EndedByUser)
+        && ToServerTakes?.Invoke(hosted) == true;
+
+    /// <summary>
+    /// Whether a message of Deskbar's for the task waits in the queue for one of this PC's slots, and only for that (Deskbar
+    /// task b34d2279, ClaudeSessions.WaitingForSlot): in `held`, not let go yet (`releasing`: one on its way may be resuming
+    /// the session right now, and a move would cut that fresh turn), not one that skips the pace (a relay goes without a
+    /// slot anyway), not one held for the limits or cold (the usage holds those, and a server spends the same account).
+    /// UI thread only, as `held`.
+    /// </summary>
+    public bool HeldForSlot(Guid taskId) =>
+        !releasing.Values.Any(entry => entry.TaskId == taskId)
+        && held.Any(h => h.TaskId == taskId && !h.WaitsForLimits && h.ColdReason is null && !SkipsPace(h));
+
     bool ChosenInTurn(Guid taskId, IReadOnlyCollection<ClaudeAgent> listed) =>
         tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { } task
         && CommentWake.Chosen(task.Sessions, hasTranscript, task.Comments)
@@ -2609,17 +2632,23 @@ sealed class CommentWaker : IDisposable
         var intoTurn = held.Where(h => !stillHeld.Contains(h) && !relays.Contains(h) && !heldByYou(h.TaskId) && ChosenInTurn(h.TaskId, listed)).ToList();
         // A cold-held one waits whatever the slots say, unless its session is in a turn now (intoTurn: it wakes nothing).
         var waitsCold = coldHeld.Where(h => !intoTurn.Contains(h)).ToList();
+        // MOVED OFF THIS PC (Deskbar task b34d2279): a message held for one of this PC's slots whose task's session now runs
+        // on a server (SessionMover moved it there because this PC had no slot and the server had room) goes now, slot or
+        // not. DeliverOnce plans it afresh, for the server (WakePlan.Server, which this PC's cap never holds), and holds it
+        // again if it must. Without this it would wait for a slot here, for a session that is no longer here.
+        var offHere = held.Where(h => !stillHeld.Contains(h) && !relays.Contains(h) && !intoTurn.Contains(h) && !heldByYou(h.TaskId)
+            && !coldHeld.Contains(h) && ChosenHosted(h.TaskId)).ToList();
         // BESIDE THE BUSY MACHINE (Deskbar task c200edf4, PastBusy above): with no slot free because the machine is busy,
         // the messages it does not hold (a finished task's, a deploy check) go on the slots the usage would leave. Outside a
         // spell freeSlotsBesideBusy is freeSlots, so this adds nothing then.
         var besideBusy = free > 0 ? 0 : Math.Max(0, freeSlotsBesideBusy());
         var letGo = limitsBack.Select(h => h with { HeldAs = null }).Concat(moved).ToList();
-        if (held.IsEmpty || free <= 0 && besideBusy <= 0 && relays.Count == 0 && intoTurn.Count == 0) return letGo;
+        if (held.IsEmpty || free <= 0 && besideBusy <= 0 && relays.Count == 0 && intoTurn.Count == 0 && offHere.Count == 0) return letGo;
         // A task Petre held by hand keeps its messages until the hold is gone (task baf83d68), whatever slots are free.
-        var bySlot = SessionKeeper.QueueOrder(held.Where(h => !stillHeld.Contains(h) && !relays.Contains(h) && !intoTurn.Contains(h) && !heldByYou(h.TaskId) && !waitsCold.Contains(h))
+        var bySlot = SessionKeeper.QueueOrder(held.Where(h => !stillHeld.Contains(h) && !relays.Contains(h) && !intoTurn.Contains(h) && !offHere.Contains(h) && !heldByYou(h.TaskId) && !waitsCold.Contains(h))
                     .Where(h => free > 0 || PastBusy(h)).OrderBy(h => h.HeldAs), h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId))
             .Take(free > 0 ? free : besideBusy).ToList();
-        var going = relays.Concat(intoTurn).Concat(bySlot).ToList();
+        var going = relays.Concat(intoTurn).Concat(offHere).Concat(bySlot).ToList();
         held = held.RemoveRange(going);
         var now = DateTimeOffset.UtcNow;
         releasing = releasing.SetItems(going.Select(h => KeyValuePair.Create(h.HeldAs!.Value, (h.TaskId, now))));
@@ -2627,7 +2656,7 @@ sealed class CommentWaker : IDisposable
         going.ForEach(h =>
         {
             var turn = intoTurn.Contains(h);
-            trace?.Invoke($"comment waker: {h.What} on {h.TaskId} goes, {(turn ? "its session is in a turn" : "a slot is free")}");
+            trace?.Invoke($"comment waker: {h.What} on {h.TaskId} goes, {(turn ? "its session is in a turn" : offHere.Contains(h) ? "its session runs on a server now" : "a slot is free")}");
             LogMessage(h.TaskId, turn
                 ? UsageEvents.MessageGoesIntoTurn(h.What, LogTitleOf(h.TaskId), Waited(h))
                 : UsageEvents.MessageGoes(h.What, LogTitleOf(h.TaskId), Waited(h)));
