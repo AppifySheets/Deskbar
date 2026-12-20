@@ -1462,15 +1462,16 @@ public sealed class HostedStarts : IDisposable
 
     /// <summary>
     /// The start of a task stopped on the limit, once it lifts: ClaudeTaskActions.StartForReply, a fresh capped start in
-    /// the task's one folder (not Petre's click), placed as any start is. Set by the App once the task actions exist.
+    /// the task's one folder (not Petre's click), placed as any start is. Set by the App once the task actions exist. The
+    /// callback hears a failure that comes after the start was accepted (StartForReply's failedLater), on any thread.
     /// </summary>
-    public Func<TaskItem, Result>? StartAfterLimit { get; set; }
+    public Func<TaskItem, Action<string>, Result>? StartAfterLimit { get; set; }
 
     // The sessions whose task was started again after their limit, so a start that is still on its way (queued, placed,
     // not joined yet) is not asked for twice. In memory: after a restart, a start still waiting is held by Waits/Starts.
     ImmutableHashSet<string> limitStarted = [];
-    // The early starts taken on a proof that the limit lifted, by server and reset time: one each, so a proof that was
-    // wrong (the new session hit the same limit again) waits for the reset itself next time instead of looping.
+    // The proofs that the limit lifted already acted on, by server and reset time: one each, so a proof that was wrong (the
+    // new sessions hit the same limit again) waits for the reset itself next time instead of looping.
     ImmutableHashSet<(Guid Server, DateTimeOffset ResetsAt)> earlyStarts = [];
     // The next round of ResumeAfterLimits: once a minute is enough for a limit that lasts hours, and each round reads
     // transcript tails.
@@ -1486,57 +1487,86 @@ public sealed class HostedStarts : IDisposable
             ? (session, session.Host.Value, error, error.ResetsAt.Value)
             : Maybe<(TaskSession, Guid, TurnError, DateTimeOffset)>.None;
 
-    // At the end itself (Ended): the task's line says it stopped on the limit and when it starts again, and true tells
-    // Ended to ask nothing. False when the session did not stop on the limit, or its mirror has not caught the error yet.
+    // At the end itself (Ended, Join): the task's line says it stopped on the limit and when it starts again, when the line
+    // is one this class may write over (HostedLimitResume.MayWriteOver), and true tells the caller to ask nothing. False
+    // when the session did not stop on the limit, or its mirror has not caught the error yet.
     bool NoteLimit(TaskItem task, string machine) =>
         LimitStop(tasks.Board.Tasks.FirstOrDefault(t => t.Id == task.Id) ?? task)
-            .Tap(stop => tasks.SetStatusLine(task.Id, HostedLimitResume.Line(machine, stop.ResetsAt))
-                .Tap(() => trace($"hosted starts: {task.Id}'s session {stop.Session.Id} stopped on the usage limit on {machine}, resets {stop.ResetsAt:O}"))
-                .TapError(e => trace($"hosted starts: no limit line on {task.Id}: {e}")))
+            .Tap(stop => LimitLine(task.Id, machine, stop.ResetsAt))
+            .Tap(stop => trace($"hosted starts: {task.Id}'s session {stop.Session.Id} stopped on the usage limit on {machine}, resets {stop.ResetsAt:O}"))
             .HasValue;
+
+    void LimitLine(Guid taskId, string machine, DateTimeOffset resetsAt)
+    {
+        var line = HostedLimitResume.Line(machine, resetsAt);
+        var now = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.StatusLine;
+        if (now != line && HostedLimitResume.MayWriteOver(now))
+            tasks.SetStatusLine(taskId, line).TapError(e => trace($"hosted starts: no limit line on {taskId}: {e}"));
+    }
 
     // Every task stopped on the limit (HostedLimitResume): a start-again question asked about it is settled, since there is
     // nothing to choose; then it starts again once due, or its line says when it will. A task already starting (an entry,
     // a send on its way, a start in its git checks) or started for this very session is left alone.
+    //
+    // Not before this PC's first list read has settled and every paired server has reported (review finding 4, the gate
+    // AskRestored uses): before that this PC's running count reads 0 and its load is unknown, so after a restart past a
+    // reset every due task would be placed here at once, beside sessions the list has not shown yet.
+    //
+    // The proof that a server's account works again is decided once per server per round (review finding 2): every task
+    // stopped there with the same reset starts in the round the proof is first seen, not only the first of them, and the
+    // proof is then spent for that server and reset.
     void ResumeAfterLimits()
     {
         var now = ui.Now;
-        if (now < nextLimitRound || LimitOf is null) return;
+        if (now < nextLimitRound || LimitOf is null || !RestoredMayGo()) return;
         nextLimitRound = now + LimitRound;
-        tasks.Board.Tasks
+        var stops = tasks.Board.Tasks
             .Where(task => !entries.ContainsKey(task.Id) && !checking.ContainsKey(task.Id) && !InFlight(task.Id))
             .Select(task => (Task: task, Stop: LimitStop(task)))
             .Where(pair => pair.Stop.HasValue && !limitStarted.Contains(pair.Stop.Value.Session.Id))
-            .ToList()
-            .ForEach(pair => ResumeAfterLimit(pair.Task, pair.Stop.Value.Session, pair.Stop.Value.Server, pair.Stop.Value.Error, pair.Stop.Value.ResetsAt, now));
+            .Select(pair => (pair.Task, pair.Stop.Value.Session, pair.Stop.Value.Server, pair.Stop.Value.Error, pair.Stop.Value.ResetsAt))
+            .ToList();
+        // One proof per server and reset, read only for those not yet due and not spent, from the earliest moment any of
+        // its tasks allows (HostedLimitResume.ProofSince), so a server's live sessions are read once a round, not per task.
+        var lifted = stops
+            .Where(stop => now < stop.ResetsAt + HostedLimitResume.AfterReset && !earlyStarts.Contains((stop.Server, stop.ResetsAt)))
+            .GroupBy(stop => (stop.Server, stop.ResetsAt))
+            .Where(group => AnsweredOn?.Invoke(group.Key.Server,
+                group.Max(stop => HostedLimitResume.ProofSince(stop.Error.At.GetValueOrDefault(stop.Session.Joined), stop.Session.Ended))) == true)
+            .Select(group => group.Key)
+            .ToImmutableHashSet();
+        stops.ForEach(stop => ResumeAfterLimit(stop.Task, stop.Session, stop.ResetsAt, lifted.Contains((stop.Server, stop.ResetsAt)), now));
+        earlyStarts = earlyStarts.Union(lifted);
     }
 
-    void ResumeAfterLimit(TaskItem task, TaskSession session, Guid server, TurnError error, DateTimeOffset resetsAt, DateTimeOffset now)
+    void ResumeAfterLimit(TaskItem task, TaskSession session, DateTimeOffset resetsAt, bool early, DateTimeOffset now)
     {
         var machine = MachineOf(session);
         if (StartAgainQuestion.Asks(task))
             tasks.SettleQuestion(new Settlement(task.Id, task.Question.Value, HostedLimitResume.Settled, []));
-        // The proof that the account there works again: an API answer, after the limit was hit, to a live session on the
-        // same server. Only once per server and reset time (earlyStarts), and only before the reset (after it, Due anyway).
-        var early = now < resetsAt + HostedLimitResume.AfterReset
-            && !earlyStarts.Contains((server, resetsAt))
-            && AnsweredOn?.Invoke(server, error.At.GetValueOrDefault(session.Ended.GetValueOrDefault(session.Joined))) == true;
         if (!HostedLimitResume.Due(resetsAt, now, early))
         {
-            var line = HostedLimitResume.Line(machine, resetsAt);
-            if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == task.Id)?.StatusLine != line)
-                tasks.SetStatusLine(task.Id, line).TapError(e => trace($"hosted starts: no limit line on {task.Id}: {e}"));
+            LimitLine(task.Id, machine, resetsAt);
             return;
         }
         if (StartAfterLimit is not { } start)
             return;
         limitStarted = limitStarted.Add(session.Id);
-        if (early) earlyStarts = earlyStarts.Add((server, resetsAt));
         trace($"hosted starts: {task.Id} starts again after the usage limit on {machine} ({(early ? "the account answers again" : "the limit reset")})");
-        // The task as it is now (the question settled above), so the start reads its current state.
-        start(tasks.Board.Tasks.FirstOrDefault(t => t.Id == task.Id) ?? task)
-            .TapError(e => tasks.SetStatusLine(task.Id, $"Not started again after the usage limit: {e}"))
-            .TapError(e => trace($"hosted starts: {task.Id} not started again after the usage limit: {e}"));
+        // The task as it is now (the question settled above), so the start reads its current state. A start refused at
+        // once, or one that fails later (review finding 6: the claude --bg run, a running holder), says so on the line and
+        // asks again where to start it: the question was settled with a promise that did not hold, and retrying by itself
+        // every minute could loop on a cause that does not pass.
+        start(tasks.Board.Tasks.FirstOrDefault(t => t.Id == task.Id) ?? task, error => ui.Schedule(() => NotStartedAfterLimit(task.Id, session.Id, machine, error)))
+            .TapError(error => NotStartedAfterLimit(task.Id, session.Id, machine, error));
+    }
+
+    void NotStartedAfterLimit(Guid taskId, string sessionId, string machine, string error)
+    {
+        trace($"hosted starts: {taskId} not started again after the usage limit: {error}");
+        tasks.SetStatusLine(taskId, HostedLimitResume.NotStartedOpening + error)
+            .TapError(e => trace($"hosted starts: no line on {taskId}: {e}"));
+        AskStartAgain(taskId, sessionId, machine, null);
     }
 
     /// <summary>

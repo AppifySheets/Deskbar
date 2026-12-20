@@ -982,7 +982,7 @@ public class HostedStartsTests
         var limit = LimitHit(rig);
         var started = new List<Guid>();
         rig.Starts.LimitOf = _ => limit;
-        rig.Starts.StartAfterLimit = t => { started.Add(t.Id); return Result.Success(); };
+        rig.Starts.StartAfterLimit = (t, _) => { started.Add(t.Id); return Result.Success(); };
 
         rig.Run(TimeSpan.FromMinutes(2));
         Assert.Empty(started);
@@ -1008,12 +1008,13 @@ public class HostedStartsTests
         var asked = new List<(Guid Server, DateTimeOffset Since)>();
         rig.Starts.LimitOf = _ => limit;
         rig.Starts.AnsweredOn = (server, since) => { asked.Add((server, since)); return true; };
-        rig.Starts.StartAfterLimit = t => { started.Add(t.Id); return Result.Success(); };
+        rig.Starts.StartAfterLimit = (t, _) => { started.Add(t.Id); return Result.Success(); };
 
         rig.Run(TimeSpan.FromMinutes(2));
 
         Assert.Equal([task.Id], started);
-        Assert.Equal((a.Id, limit.At.Value), asked.First());
+        // Proved from half an hour after the limit, past the grace replies (review finding 3), not from the error itself.
+        Assert.Equal((a.Id, limit.At.Value + TimeSpan.FromMinutes(30)), Assert.Single(asked));
         Assert.False(TaskOf(rig, task.Id).Question.HasValue);
     }
 
@@ -1025,11 +1026,68 @@ public class HostedStartsTests
         using var owned = rig;
         var started = new List<Guid>();
         rig.Starts.LimitOf = _ => Maybe<TurnError>.None;
-        rig.Starts.StartAfterLimit = t => { started.Add(t.Id); return Result.Success(); };
+        rig.Starts.StartAfterLimit = (t, _) => { started.Add(t.Id); return Result.Success(); };
 
         rig.Run(TimeSpan.FromMinutes(5));
 
         Assert.True(StartAgainQuestion.Asks(TaskOf(rig, task.Id)));
         Assert.Empty(started);
+    }
+
+    // A task Petre held by hand stays held: its line is left and it does not start at the reset (review finding 1).
+    [Fact]
+    public void A_held_task_is_neither_rewritten_nor_started()
+    {
+        var (rig, _, task) = EndedSilently();
+        using var owned = rig;
+        var limit = LimitHit(rig);
+        var started = new List<Guid>();
+        rig.Tasks.SettleQuestion(new Settlement(task.Id, TaskOf(rig, task.Id).Question.Value, "settled", []));
+        var held = ReserveStop.HeldSinceLine("20 Dec 10:00");
+        Assert.True(rig.Tasks.SetStatusLine(task.Id, held).IsSuccess);
+        rig.Starts.LimitOf = _ => limit;
+        rig.Starts.StartAfterLimit = (t, _) => { started.Add(t.Id); return Result.Success(); };
+
+        rig.Run(ResetIn + HostedLimitResume.AfterReset + TimeSpan.FromMinutes(2));
+
+        Assert.Equal(held, LineOf(rig, task.Id));
+        Assert.Empty(started);
+    }
+
+    // A line the session set itself before it hit the limit is its last word: kept, while the task still starts again.
+    [Fact]
+    public void A_sessions_own_line_is_kept_and_the_task_still_starts()
+    {
+        var (rig, _, task) = EndedSilently();
+        using var owned = rig;
+        var limit = LimitHit(rig);
+        var started = new List<Guid>();
+        rig.Tasks.SettleQuestion(new Settlement(task.Id, TaskOf(rig, task.Id).Question.Value, "settled", []));
+        Assert.True(rig.Tasks.SetStatusLine(task.Id, "PR 12 open, waiting on CI").IsSuccess);
+        rig.Starts.LimitOf = _ => limit;
+        rig.Starts.StartAfterLimit = (t, _) => { started.Add(t.Id); return Result.Success(); };
+
+        rig.Run(TimeSpan.FromMinutes(2));
+        Assert.Equal("PR 12 open, waiting on CI", LineOf(rig, task.Id));
+
+        rig.Run(ResetIn + HostedLimitResume.AfterReset);
+        Assert.Equal([task.Id], started);
+    }
+
+    // A restart that fails says so on the line and asks again where to start it, instead of promising a start for ever.
+    [Fact]
+    public void A_restart_that_fails_asks_again()
+    {
+        var (rig, _, task) = EndedSilently();
+        using var owned = rig;
+        var limit = LimitHit(rig);
+        rig.Starts.LimitOf = _ => limit;
+        rig.Starts.AnsweredOn = (_, _) => true;
+        rig.Starts.StartAfterLimit = (_, _) => Result.Failure("no folder");
+
+        rig.Run(TimeSpan.FromMinutes(2));
+
+        Assert.Equal(HostedLimitResume.NotStartedOpening + "no folder", LineOf(rig, task.Id));
+        Assert.True(StartAgainQuestion.Asks(TaskOf(rig, task.Id)));
     }
 }

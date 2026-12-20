@@ -42,6 +42,33 @@ public static class HostedLimitResume
     public static string Line(string machine, DateTimeOffset resetsAt) =>
         $"{Opening}{machine}; starts again by itself at {resetsAt.ToLocalTime():ddd d MMM HH:mm}, or sooner once Claude answers there again.";
 
+    /// <summary>
+    /// Whether <see cref="Line"/> may replace the task's line (review finding 1): only an empty line, one of HostedStarts'
+    /// own lines about the hosted run ("Running on", "Starting on", "Ran on ... and ended", "Waits on a question at its
+    /// start on"), an earlier limit line or a failed restart's line. A line the session set itself before it hit the limit is
+    /// its last word and stays (the task still starts again; only the line is left alone), and so does a hold or a queue line.
+    /// </summary>
+    public static bool MayWriteOver(string? line) =>
+        (line ?? "") is var text
+        && (text.Length == 0 || IsLine(text) || OwnOpenings.Any(opening => text.StartsWith(opening, StringComparison.Ordinal)));
+
+    // The openings of HostedStarts' lines (Running, Starting, EndedLine, Waits) and of a failed restart's line.
+    static readonly IReadOnlyList<string> OwnOpenings = ["Running on ", "Starting on ", "Ran on ", "Waits on a question at its start on ", NotStartedOpening];
+
+    /// <summary>How a failed restart's line opens.</summary>
+    public const string NotStartedOpening = "Not started again after the usage limit: ";
+
+    /// <summary>
+    /// The moment from which an API answer on the same server proves the limit lifted (review finding 3): not the limit
+    /// error itself, since replies in the grace allowance come for up to half an hour after it while the limit still holds
+    /// (UsageLimitSigns), but the later of the session's end (the daemon retires an idle one about an hour on) and the
+    /// error plus that half hour.
+    /// </summary>
+    public static DateTimeOffset ProofSince(DateTimeOffset limitAt, Maybe<DateTimeOffset> ended) =>
+        ended.HasValue && ended.Value > limitAt + Grace ? ended.Value : limitAt + Grace;
+
+    static readonly TimeSpan Grace = TimeSpan.FromMinutes(30);
+
     /// <summary>Whether a status line is <see cref="Line"/>'s.</summary>
     public static bool IsLine(string? line) => (line ?? "").StartsWith(Opening, StringComparison.Ordinal);
 
@@ -54,8 +81,11 @@ public static class HostedLimitResume
     /// only on the start-again question; nothing is live on it; and its last session ran on a server and ended on its own.
     /// Whether that session's transcript ends on the limit is the caller's to read. None for any other task.
     /// </summary>
+    // Not a task Petre held by hand (ReserveStop.HeldByHand, review finding 1): the hold lives only in its line, and
+    // starting it at the reset would go past his hold, as pickup and HostedStarts' queued starts never do.
     public static Maybe<TaskSession> Stopped(TaskItem task) =>
         task.IsOpen
+        && !ReserveStop.HeldByHand(task.StatusLine)
         && (task.Status == TaskStatus.InProgress && task.Question.HasNoValue || StartAgainQuestion.Asks(task))
         && !task.Sessions.Any(s => s.IsLive)
         && task.Sessions.MaxBy(s => s.Joined) is { Hosted: true, EndedByUser: false, Replaced: false, Moved: false } last
