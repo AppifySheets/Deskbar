@@ -35,7 +35,8 @@ namespace Deskbar.App;
 //   * a link's chip carries a small light dot at the bottom right, so a web page reads apart from a program;
 //   * the row's first chip carries a divider, a 2 DIP bar snapped to device pixels, at its own left edge and drawn
 //     into the gap before it, so the divider costs no width the wrap would have to know about. Drawn only when
-//     windows precede it in the lane: a row holding only chips has nothing to divide them from.
+//     windows precede it ON ITS LINE: a row holding only chips has nothing to divide them from, and a crowded lane
+//     puts its chips on lines of their own (ChipLayout.Split), where the line break is the separation.
 //
 // The second bookmarks PR added three things, each explained where it is built:
 //

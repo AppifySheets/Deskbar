@@ -4624,7 +4624,8 @@ public partial class FloatingBar : Window
             .ToList();
 
         // THE BOOKMARK CHIPS go after the windows of the row's FIRST screen lane (the spec's option A), wrapped WITH
-        // them: ChipLayout hands the lane's windows and chips to Wrap as one sequence and gives back, per line, which
+        // them while they all fit on the windows' last line, else on lines of their own under them (ChipLayout.Split
+        // decides, with Wrap's arithmetic) and gives back, per line, which
         // windows and which chips it holds. So the lane's lines are replaced by those, and chipLines[i] is what line i
         // of the row adds after its windows (LineOf draws them at the end of the first lane).
         //
@@ -4636,7 +4637,7 @@ public partial class FloatingBar : Window
         // own under the list (below, ruling P12), wrapped the same way.
         //
         // A CHIP THAT REMEMBERS A SCREEN (Bookmark.Screen, the second bookmarks PR) goes in THAT screen's lane instead,
-        // after that lane's windows, wrapped with them the same way (ChipLayout.LaneOf; a screen with no lane falls back
+        // after that lane's windows, by the same rule (ChipLayout.LaneOf; a screen with no lane falls back
         // to the first). So the split above runs once per lane that has chips, and chipLines holds, per row line, the
         // chips each lane adds on it, keyed by the lane's rank: LineOf draws them at the end of that lane. A lane
         // with no windows yet is added as a group of its own, in rank order, so LineOf finds a lane for it.
@@ -4672,8 +4673,9 @@ public partial class FloatingBar : Window
                     keys.Insert(insertAt, lane.Key);
                     perGroup.Insert(insertAt, laneLines);
                 }
-                // The divider sets the chips apart from windows, so only when there are windows in the lane before them.
-                if (at >= 0) dividedChips.Add(lane.First().Id);
+                // The divider sets the chips apart from windows, so only when windows sit before them on the same line.
+                // A crowded lane puts its chips on lines of their own (ChipLayout.Split), and the line break divides.
+                if (at >= 0 && ChipLayout.SharesLine(split.Windows, split.Chips)) dividedChips.Add(lane.First().Id);
                 return (Rank: lane.Key, Lines: split.Chips);
             }).ToList();
             var deepest = perLane.Max(lane => lane.Lines.Count);

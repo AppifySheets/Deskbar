@@ -7,17 +7,26 @@ namespace Deskbar.Core.Bookmarks;
 public sealed record RowCell<T>(Maybe<T> Window, Bookmark? Chip);
 
 // WHERE A ROW'S BOOKMARK CHIPS GO (docs/superpowers/specs/2026-11-26-workspace-bookmarks-design.md, "Showing",
-// option A of the mockup): after the row's windows, in the row's FIRST screen lane, wrapped WITH those windows.
+// option A of the mockup): after the row's windows, in the row's FIRST screen lane, wrapped WITH those windows while
+// they fit beside them (a crowded lane is the exception, below).
 //
 // The bar wraps a lane by IconRowLimit (a fixed count, or the cells that fit the lane's width), and a chip is the
-// same width as a window's icon (IconCellWidth). So the chips are not wrapped on their own: the lane's windows and
-// its chips are handed to the bar's own wrap as one sequence of cells, windows first, and the lines that come back
+// same width as a window's icon (IconCellWidth). So the lane's windows and its chips are first handed to the bar's
+// own wrap as one sequence of cells, windows first, and the lines that come back
 // are split into the two kinds again. A chip therefore takes exactly the room an icon would, a line that is full of
 // windows pushes the chips onto the next line, and the arithmetic that keeps a lane from overflowing (#58) covers
 // the chips without a second copy of it.
 //
 // The two lists that come back are ALIGNED BY INDEX: line i of the lane holds Windows[i] and then Chips[i], either
 // of which can be empty. The bar draws line i of the row from both.
+//
+// A CROWDED LANE KEEPS ITS CHIPS APART (Petre: "when a workspace has too many bookmarks, I want them separated out
+// from the windows that are open in the workspace"). Chips share a line with windows only while ALL of them fit on
+// the windows' last line, after the divider. Once they do not, they would straddle: a few at the end of a window
+// line, the rest wrapped under it, and a glance can no longer tell where the open windows stop. So then the windows
+// are wrapped alone and the chips start a line of their own under them, wrapped among themselves by the same `wrap`,
+// as a titled row's chips already are (ruling P12). "Too many" is therefore not a fixed count: it is whatever no
+// longer fits beside the windows at the lane's width, which is exactly when mixing them starts to read badly.
 public static class ChipLayout
 {
     public static (IReadOnlyList<IReadOnlyList<T>> Windows, IReadOnlyList<IReadOnlyList<Bookmark>> Chips) Split<T>(
@@ -25,14 +34,25 @@ public static class ChipLayout
         IReadOnlyList<Bookmark> chips,
         Func<IReadOnlyList<RowCell<T>>, IReadOnlyList<IReadOnlyList<RowCell<T>>>> wrap)
     {
-        var cells = windows.Select(w => new RowCell<T>(Maybe.From(w), null))
-            .Concat(chips.Select(c => new RowCell<T>(Maybe<T>.None, c)))
-            .ToList();
-        var lines = wrap(cells);
+        var windowCells = windows.Select(w => new RowCell<T>(Maybe.From(w), null)).ToList();
+        var chipCells = chips.Select(c => new RowCell<T>(Maybe<T>.None, c)).ToList();
+        var mixed = wrap(windowCells.Concat(chipCells).ToList());
+        // Mixed is kept when the chips all landed on ONE line (the windows' last one, or the only line of a lane with
+        // no windows). Otherwise the chips get lines of their own: the windows' lines, then the chips' lines.
+        var chipLineCount = mixed.Count(line => line.Any(c => c.Chip is not null));
+        var lines = chipLineCount <= 1 || windowCells.Count == 0
+            ? mixed
+            : wrap(windowCells).Concat(wrap(chipCells)).ToList();
         return (
             lines.Select(line => (IReadOnlyList<T>)line.Where(c => c.Window.HasValue).Select(c => c.Window.Value).ToList()).ToList(),
             lines.Select(line => (IReadOnlyList<Bookmark>)line.Select(c => c.Chip).OfType<Bookmark>().ToList()).ToList());
     }
+
+    // Whether the lane's chips share a line with its windows, the case where the bar draws the divider before the
+    // first chip. False when the chips sit on lines of their own (Split, above), where the line break already sets
+    // them apart and a divider would stand at the lane's edge with nothing before it.
+    public static bool SharesLine<T>(IReadOnlyList<IReadOnlyList<T>> windows, IReadOnlyList<IReadOnlyList<Bookmark>> chips) =>
+        windows.Zip(chips).Any(line => line.First.Count > 0 && line.Second.Count > 0);
 
     // WHICH LANE a chip sits in (the second bookmarks PR): the lane of the screen it remembers (Bookmark.Screen), when
     // the row draws a lane for that screen, else the first lane, as before. `screenByRank` is the bar's own rank to
