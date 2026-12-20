@@ -580,6 +580,9 @@ public partial class FloatingBar
 
     // The persistent parts, built once in BuildTaskList.
     Border? taskProblemHost;
+
+    // The line that says the pull request watch cannot read GitHub (task a009b01f), under the failed-load line.
+    Border? taskWatchBlindHost;
     TextBlock? taskMoreLabel;
     Button? taskMoreButton;
     Button? taskManagerButton;
@@ -952,6 +955,7 @@ public partial class FloatingBar
     {
         // The failed-load line's place, first in the list (LoadProblemRow fills it).
         taskProblemHost = new Border { Visibility = Visibility.Collapsed };
+        taskWatchBlindHost = new Border { Visibility = Visibility.Collapsed };
 
         // The box. Its Enter and Esc are read in Preview, ahead of anything the box itself does with them. WPF has no
         // placeholder of its own, so the placeholder is a text laid over the box, shown while the box is empty and
@@ -1158,7 +1162,7 @@ public partial class FloatingBar
         // The kind buttons (task a0dabf4c, FloatingBar.KindButtons.cs) under the manager's line and above the notes, outside
         // the viewer for the same reason: always in sight.
         taskKindsPanel = BuildKindButtons();
-        var host = new TakesNoWidth(VisibleWidthOf) { Child = new StackPanel { Children = { taskProblemHost, addRow, taskManagerHost, taskKindsPanel, taskLinesScroller, InboxFooterRow() } } };
+        var host = new TakesNoWidth(VisibleWidthOf) { Child = new StackPanel { Children = { taskProblemHost, taskWatchBlindHost, addRow, taskManagerHost, taskKindsPanel, taskLinesScroller, InboxFooterRow() } } };
         TaskListLine.Child = host;
         // A RIGHT-CLICK IN THE LIST NEVER OPENS THE BAR'S MENU (Petre's screenshot: right-clicking a task line opened New
         // workspace, Window list, Arrange, Dock, Manage, Exit). The bar's menu is the Root's ContextMenu, and a
@@ -1395,6 +1399,8 @@ public partial class FloatingBar
             ClickTrace.Write($"task list: kinds folded {KindsText(lastKindsFolded)} -> {KindsText(folded)} room={taskLineRoom:F1} slots={slots} lines={all.Count}");
         lastKindsFolded = folded;
         var problem = taskService.LoadProblem;
+        // The repositories whose watch cannot read GitHub (task a009b01f): their line comes and goes with the shape.
+        var blind = taskService.BlindWatch;
         // The manager's question is part of the shape (task 61e4d143), so asking, replacing or clearing it repaints.
         var managerAsk = ManagerAsks?.Invoke();
         // The group line is part of the shape too: where it sits, whether a selected line holds the fold open, and each
@@ -1408,7 +1414,8 @@ public partial class FloatingBar
             KindsShape(claudeLines) + "|" + RunsShape(runs) + "|" +
             // The red mains' owners (task ac76f81c): the "to merge" button names their merges, so a main going red or green
             // repaints it with no line changing.
-            string.Join(',', taskService.Watch.RedMains.Values.SelectMany(red => red.Fixers).Distinct().Order())));
+            string.Join(',', taskService.Watch.RedMains.Values.SelectMany(red => red.Fixers).Distinct().Order()) + "|" +
+            string.Join(',', blind.Select(b => $"{b.Repository}@{b.Since:O}"))));
         if (shape == lastTaskListShape) return;
         lastTaskListShape = shape;
 
@@ -1425,6 +1432,11 @@ public partial class FloatingBar
         {
             taskProblemHost.Child = problem.HasValue ? LoadProblemRow(problem.Value) : null;
             taskProblemHost.Visibility = problem.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        }
+        if (taskWatchBlindHost is not null)
+        {
+            taskWatchBlindHost.Child = blind.Count > 0 ? WatchBlindRow(blind) : null;
+            taskWatchBlindHost.Visibility = blind.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
         PaintManagerLine(managerAsk);
         PaintKindButtons(claudeLines, runs);
@@ -2162,6 +2174,28 @@ public partial class FloatingBar
             line.ParentTitle is { } parent ? $"Subtask of {parent}" : "",
             line.SubtaskCount > 0 ? $"Has {TaskViews.SubtaskCountText(line.SubtaskCount)}" : "",
         }.Where(part => part.Length > 0));
+
+    // THE WATCH CANNOT READ GITHUB (task a009b01f, RepoWatch.Blind.cs): one orange line, like the failed-load line, while
+    // the looks at a repository with pull requests in flight have failed for five minutes or more. The sessions relying on
+    // the watch there were told to watch their pull requests themselves, so the line says that too: nothing is lost, it is
+    // only slower and costs the sessions' own gh calls. No ✕: the line goes by itself with the first look that works.
+    internal static string WatchBlindLine(IReadOnlyList<(string Repository, DateTimeOffset Since)> blind) =>
+        blind.Count == 1
+            ? $"Deskbar cannot read GitHub for {blind[0].Repository} since {blind[0].Since.ToLocalTime():HH:mm}; its sessions watch their own pull requests."
+            : $"Deskbar cannot read GitHub for {blind.Count} repositories since {blind[0].Since.ToLocalTime():HH:mm}; their sessions watch their own pull requests.";
+
+    UIElement WatchBlindRow(IReadOnlyList<(string Repository, DateTimeOffset Since)> blind) =>
+        new TextBlock
+        {
+            Tag = "task-watch-blind",
+            Text = WatchBlindLine(blind),
+            ToolTip = string.Join("\n", blind.Select(b => $"{b.Repository}: every look since {b.Since.ToLocalTime():HH:mm} failed (gh signed out, offline or failing; the trace log has its words)")),
+            Foreground = TaskOrange,
+            FontSize = Text(9),
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            Margin = new Thickness(3, 1, 0, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
 
     // The failed-load line: the words, the store's reason as the tooltip, and a ✕ that dismisses it.
     UIElement LoadProblemRow(string reason)

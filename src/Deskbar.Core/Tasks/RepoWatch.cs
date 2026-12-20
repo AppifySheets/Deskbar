@@ -1113,6 +1113,19 @@ public sealed record RepoWatchState(
     /// </summary>
     public IReadOnlyDictionary<string, string> BlockSeen { get; init; } = new Dictionary<string, string>();
 
+    /// <summary>
+    /// Per "owner/repo" lower case, when its current run of failed looks began (Deskbar task a009b01f, RepoWatch.Blind.cs):
+    /// set by the first failed look, gone with the next successful one. In memory only: a restart starts every repository
+    /// afresh, and the first look after it settles whether the run goes on.
+    /// </summary>
+    public IReadOnlyDictionary<string, DateTimeOffset> FailingSince { get; init; } = new Dictionary<string, DateTimeOffset>();
+
+    /// <summary>
+    /// Per "owner/repo" lower case, the tasks told in the current blind spell to watch their pull requests themselves
+    /// (RepoWatch.Failed), so none is told twice; the successful look that ends the spell tells them the watch is back.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<Guid>> BlindTold { get; init; } = new Dictionary<string, IReadOnlyList<Guid>>();
+
     public static readonly RepoWatchState Empty = new(
         new Dictionary<string, PullRequestState>(), new Dictionary<string, string>(), [], new Dictionary<string, DateTimeOffset>());
 }
