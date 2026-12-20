@@ -110,6 +110,37 @@ public class InboxProjectsTests
         Assert.Equal([pinned.Id, gph.Id, ecom.Id, services.Id, loose.Id], arranged.Select(l => l.Id));
     }
 
+    // Deskbar task 7ed2b114: a sleeping project's block (tasks it did not put to sleep) goes to the bottom, after the
+    // blocks in no project; the pinned lines and the awake projects keep their places.
+    [Fact]
+    public void A_sleeping_projects_block_goes_to_the_bottom()
+    {
+        var pinned = Line(InboxSection.Pinned, Loose);
+        var loose = Line(InboxSection.Questions, Loose);
+        var services = Line(InboxSection.Questions, Services);
+        var gph = Line(InboxSection.Idle, Gph);
+        var ecom = Line(InboxSection.Questions, Ecom);
+
+        var arranged = InboxProjects.Arrange([pinned, loose, services, gph, ecom], TaskProjects.ProjectOf(Projects), Projects,
+            new HashSet<Guid> { Gepha.Id });
+
+        Assert.Equal([pinned.Id, services.Id, loose.Id, gph.Id, ecom.Id], arranged.Select(l => l.Id));
+    }
+
+    // Two asleep: both at the bottom, in the projects' order.
+    [Fact]
+    public void Sleeping_projects_keep_the_projects_order_at_the_bottom()
+    {
+        var loose = Line(InboxSection.Questions, Loose);
+        var services = Line(InboxSection.Questions, Services);
+        var gph = Line(InboxSection.Idle, Gph);
+
+        var arranged = InboxProjects.Arrange([services, loose, gph], TaskProjects.ProjectOf(Projects), Projects,
+            new HashSet<Guid> { Gepha.Id, EuroCredit.Id });
+
+        Assert.Equal([loose.Id, gph.Id, services.Id], arranged.Select(l => l.Id));
+    }
+
     [Fact]
     public void Ungrouped_lines_are_left_as_they_were()
     {

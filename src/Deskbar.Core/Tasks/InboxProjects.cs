@@ -40,18 +40,36 @@ public static class InboxProjects
     /// The lines with every project's blocks first, right under the pinned lines, in the projects' order, each block keeping
     /// the place InboxWorkspaceGroups.Arrange gave it inside its project; the blocks in no project after them, as they were.
     /// Lines with no Group (pinned lines, or lines not grouped at all) keep their place on top. The lines must be as
-    /// InboxWorkspaceGroups.Arrange left them.
+    /// InboxWorkspaceGroups.Arrange left them. A project in <paramref name="asleep"/> goes to the bottom instead, after the
+    /// blocks in no project (Deskbar task 7ed2b114).
     /// </summary>
     /// <param name="projectOf">A workspace's project (TaskProjects.ProjectOf).</param>
     /// <param name="projects">The projects, in the order their lines are drawn.</param>
-    public static IReadOnlyList<InboxLine> Arrange(IReadOnlyList<InboxLine> lines, Func<Guid, Maybe<Guid>> projectOf, IReadOnlyList<TaskProject> projects)
+    /// <param name="asleep">
+    /// The projects asleep now (ProjectSnoozes.SleepsUntil). None given, none sleeps.
+    /// </param>
+    // SNOOZED AT THE BOTTOM (Deskbar task 7ed2b114, Petre: "move snoozed at the bottom of the list", with a screenshot of
+    // Gepha's and EuroCredit's lines, both asleep for the weekend, at the top of the Inbox). A sleeping project's tasks are
+    // asleep with it, but not all of them: one he woke by hand, a recurring one, or one that slept on its own to a later
+    // time keeps its line, so the project still has a block and its line (its Snooze button reading "Snoozed") would stand
+    // first. He put the org away, so it goes last, below every awake project and below the blocks in no project, right
+    // above the sleeping projects' quiet lines (TasksWindow.DrawSleepingProjects draws one for every sleeping project,
+    // this one included). Among the sleeping ones the projects' own order stands.
+    public static IReadOnlyList<InboxLine> Arrange(IReadOnlyList<InboxLine> lines, Func<Guid, Maybe<Guid>> projectOf, IReadOnlyList<TaskProject> projects,
+        IReadOnlySet<Guid>? asleep = null)
     {
         var rank = projects.Select((p, i) => (p.Id, i)).ToDictionary(x => x.Id, x => x.i);
-        // Ungrouped lines (pinned) -1, so they stay first; a block in a project by its project's place; any other block
-        // after every project. OrderBy is stable, so inside each rank the order Arrange gave stands.
+        var awakeCount = projects.Count;
+        // Ungrouped lines (pinned) -1, so they stay first; a block in an awake project by its project's place; any block in
+        // no project after every awake project (awakeCount); a block in a sleeping project after those, by its project's
+        // place. OrderBy is stable, so inside each rank the order Arrange gave stands.
+        int ProjectRank(Guid project) =>
+            !rank.TryGetValue(project, out var r) ? awakeCount
+            : asleep is not null && asleep.Contains(project) ? awakeCount + 1 + r
+            : r;
         int RankOf(InboxLine line) =>
             line.Group is not { } group ? -1
-            : group.Bind(projectOf).Map(p => rank.TryGetValue(p, out var r) ? r : int.MaxValue).GetValueOrDefault(int.MaxValue);
+            : group.Bind(projectOf).Map(ProjectRank).GetValueOrDefault(awakeCount);
         return lines.OrderBy(RankOf).ToArray();
     }
 
