@@ -45,12 +45,16 @@ public partial class TasksWindow
 
     // The runs of the page on show, as the signature reads them: which task, and which runs it has.
     string PageRunsSignature =>
-        inboxPage is { } page ? $"{page}:{string.Join(",", PageRuns.Shared.Of(page).Select(r => r.GetHashCode()))}" : "";
+        RunsPage is { } page ? $"{page}:{string.Join(",", PageRuns.Shared.Of(page).Select(r => r.GetHashCode()))}" : "";
+
+    // The page whose runs show: a task's page, or the assistant's (Deskbar task e9aff00f: its merge loop runs with Run
+    // here, keyed by ManagerSession.PageId), which shows while no task page is open.
+    Guid? RunsPage => inboxPage ?? (managerPage ? ManagerSession.PageId : null);
 
     // Wired once, in the constructor: a run starting or closing on the page on show presents the view again, which draws
     // it, since PageRunsSignature changed, once any press has been released.
     IDisposable WatchPageRuns() =>
-        PageRuns.Shared.Changed.Where(task => task == inboxPage).Subscribe(_ =>
+        PageRuns.Shared.Changed.Where(task => task == RunsPage).Subscribe(_ =>
         {
             if (latest is not null) Present(latest);
         });

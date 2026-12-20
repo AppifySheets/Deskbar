@@ -406,14 +406,17 @@ public partial class TasksWindow
         TraceLine("manager page: " + line);
     }
 
-    // One page message as the user's comment in the chat (TasksBoard.CommentView's shape, for "you").
+    // One page message as the user's comment in the chat (TasksBoard.CommentView's shape, for "you"). One Deskbar wrote
+    // (Deskbar task e9aff00f: the merge loop's card and its run's reply) is Deskbar's bubble: Asks keeps it a bubble,
+    // not a centred event line, so its command block has room for Run here.
     TaskCommentView ViewOf(ManagerMessage message)
     {
         var at = message.At.ToLocalTime();
         var today = Now().ToLocalTime().Date;
-        return new TaskCommentView(message.Id, "you", false, today == at.Date ? at.ToString("HH:mm") : at.ToString("d MMM HH:mm"), message.Text)
+        return new TaskCommentView(message.Id, message.FromDeskbar ? "Deskbar" : "you", false, today == at.Date ? at.ToString("HH:mm") : at.ToString("d MMM HH:mm"), message.Text)
         {
-            Who = CommentAuthor.You,
+            Who = message.FromDeskbar ? CommentAuthor.Deskbar : CommentAuthor.You,
+            Asks = message.FromDeskbar,
             Time = at.ToString("HH:mm"),
             Day = at.Date == today ? "Today" : at.Date == today.AddDays(-1) ? "Yesterday" : at.ToString("d MMM"),
             FullWhen = at.ToString("d MMM yyyy HH:mm"),
@@ -438,6 +441,8 @@ public partial class TasksWindow
         var area = new StackPanel { Tag = DockedAreaTag };
         if (PermissionCards(ManagerSession.PageId) is { } cards) area.Children.Add(cards);
         if (ProgressFor(ManagerSession.PageId) is { } progress) area.Children.Add(progress);
+        // The merge loop's Run here run (Deskbar task e9aff00f), above the box as a task page's runs are (DockBottom).
+        if (PageRunsFor(ManagerSession.PageId) is { } pageRuns) area.Children.Add(pageRuns);
         if (Actions?.SendToManager is not null)
         {
             var box = WithClaudeButton(ManagerClaude(), CommentBox(ManagerSession.PageId));

@@ -18,6 +18,9 @@ namespace Deskbar.Core.Control;
 //                                 line; the button became the user's merge-commands skill on 2026-12-16 (which reads
 //                                 `task merge-commands --repo`, per repo), and this stays for the manager's merge-loop
 //                                 task (ManagerSession.Briefing), which starts from a project's list
+//   merge-loop <name>             the twin of the Merge loop button on the project's line (Deskbar task e9aff00f,
+//                                 Tasks/MergeLoop.cs): prints the card the button posts on the assistant's page, the
+//                                 loop over every open pull request that is not a draft. Prints it; merges nothing
 //   snooze <name> <when>          the Snooze menu on a project's line (Deskbar task c6dc34b6, Tasks/ProjectSnoozes.cs):
 //   snooze <name> --weekends on|off   the project and every open task under it sleep until <when> (1h, 3h, tomorrow,
 //   snooze <name> --wake              monday, or a time), or every weekend from Saturday 00:00 to Monday 09:00; --wake
@@ -36,6 +39,7 @@ public sealed partial class RemoteControl
         ["open", var name] => ProjectOpen(name, true),
         ["fold", var name] => ProjectOpen(name, false),
         ["merge-commands", var name] => ProjectMergeCommands(name),
+        ["merge-loop", var name] => ProjectMergeLoop(name),
         ["snooze", var name, "--wake"] => ProjectSnooze(name, (s, now) => ProjectSnoozes.Woken(s, now, TimeZoneInfo.Local.GetUtcOffset)),
         ["snooze", var name, "--weekends", "on"] => ProjectSnooze(name, (s, _) => s with { Weekends = true }),
         ["snooze", var name, "--weekends", "off"] => ProjectSnooze(name, (s, _) => s with { Weekends = false }),
@@ -54,6 +58,15 @@ public sealed partial class RemoteControl
 
     ControlReply SaveProjects(Result<IReadOnlyList<TaskProject>> projects) =>
         projects.Bind(list => manager.SaveProjects(list)).Match(() => Success(ProjectsAsJson()), ControlReply.Fail);
+
+    // The merge loop's card for a project (MergeLoop.Message), over the repositories its tasks have pull requests in.
+    ControlReply ProjectMergeLoop(string name) =>
+        tasks is not { } service ? ControlReply.Fail("Tasks are not available")
+        : TaskProjects.Named(manager.State.Projects, name).ToResult($"There is no project named '{name}'. `project list` lists them.")
+            .Bind(project => MergeLoop.Repositories(TaskProjects.Scope(service.Board, project).Tasks) is { Count: > 0 } repositories
+                ? Result.Success(MergeLoop.Message(project.Name, repositories))
+                : Result.Failure<string>(MergeLoop.NoRepositories(project.Name)))
+            .Match(text => new ControlReply(ControlReply.Ok, text), ControlReply.Fail);
 
     ControlReply ProjectOpen(string name, bool open) =>
         TaskProjects.Named(manager.State.Projects, name).ToResult($"There is no project named '{name}'. `project list` lists them.")

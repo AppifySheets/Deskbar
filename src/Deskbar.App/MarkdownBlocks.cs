@@ -691,8 +691,11 @@ internal static class MarkdownBlocks
     // the story). Both reply to the session the same way when the run ends. Run here is drawn only where the page can show
     // the run (the runner says so, CommandRunner.InPage: the task's own page) and never for a private command: its output
     // is kept nowhere, so the page would show only an exit code, and its point is the window that shows the secret once.
+    // A HereOnly runner (the assistant's page, Deskbar task e9aff00f) draws Run here alone, and nothing for a private command.
     static Inline[] RunButtons(CommandToRun run, CommandRunner runner, Copier note) =>
-        runner.InPage && !run.Private
+        runner.HereOnly
+            ? run.Private ? [] : [new Run(" "), RunButton(run with { InPage = true }, runner, note, RunHereText, RunHereButtonTag, RunHereStartedNote)]
+        : runner.InPage && !run.Private
             ? [new Run(" "), RunButton(run, runner, note), new Run(" "),
                 RunButton(run with { InPage = true }, runner, note, RunHereText, RunHereButtonTag, RunHereStartedNote)]
             : [new Run(" "), RunButton(run, runner, note)];
@@ -1091,4 +1094,6 @@ internal static class MarkdownBlocks
 /// </summary>
 /// <paramref name="InPage"/>: the text is on the task's own page, which shows a run there (PageRuns), so a command also gets
 /// "Run here" beside Run (Deskbar task 385a564c).
-internal sealed record CommandRunner(Action<CommandToRun> Run, Func<CommandToRun, string> Describe, bool InPage = false);
+/// <param name="HereOnly">Deskbar task e9aff00f: Run here alone, no Run. The assistant's page (its merge loop card) has no
+/// task whose workspace a terminal could open on, so only the run on the page is offered there.</param>
+internal sealed record CommandRunner(Action<CommandToRun> Run, Func<CommandToRun, string> Describe, bool InPage = false, bool HereOnly = false);

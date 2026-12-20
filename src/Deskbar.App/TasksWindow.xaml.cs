@@ -2348,8 +2348,14 @@ public partial class TasksWindow : Window
     // The Run button beside a command in one task's text (Deskbar task 5b367f87, MarkdownBlocks.RunButton): the command
     // runs for that task, in its session's folder, and its output comes back to the task as a reply. Null without a
     // controller, so commands have no button, and on the manager's page, which is no task to run for or reply to.
+    // The assistant's page (Deskbar task e9aff00f) gets Run here alone: its merge loop card runs on the page and the
+    // reply goes to the assistant shown (TasksWindowActions.RunOnAssistant).
     CommandRunner? RunnerOf(Guid taskId) =>
-        Actions?.RunCommand is { } run && taskId != ManagerSession.PageId
+        taskId == ManagerSession.PageId
+            ? Actions?.RunOnAssistant is { } here
+                ? new CommandRunner(here, _ => "Run here, with its output on this page; when it ends the output goes to this assistant", InPage: true, HereOnly: true)
+                : null
+        : Actions?.RunCommand is { } run
             // Run here beside Run only on the task's own page, the one place that shows such a run (PageRunsFor).
             ? new CommandRunner(command => run(taskId, command), command => Actions?.DescribeRun?.Invoke(taskId, command) ?? "",
                 InPage: inboxPage == taskId)

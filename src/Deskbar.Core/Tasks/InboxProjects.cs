@@ -129,6 +129,8 @@ public static class InboxProjects
                 [
                     new ProjectAction(ProjectActionKind.Assistant, "Assistant", 0),
                     new ProjectAction(ProjectActionKind.WhatElse, "What else do I need to do here", 0),
+                    // Deskbar task e9aff00f: the assistant's page with a merge loop over every open pull request (MergeLoop).
+                    new ProjectAction(ProjectActionKind.MergeLoop, MergeLoop.Label, 0),
                     // Deskbar task d1e06aa0: closes the project's finished tasks in one press; its count is how many.
                     new ProjectAction(ProjectActionKind.CloseFinished, CloseFinishedLabel, toClose.Length),
                 ],
@@ -271,6 +273,12 @@ public enum ProjectActionKind
     /// (InboxProjects.ClosesWithFinished), each with the usual undo window. Its count is how many it would close.
     /// </summary>
     CloseFinished,
+
+    /// <summary>
+    /// Deskbar task e9aff00f: opens the project's assistant with Deskbar's merge loop card on its page (MergeLoop), a script
+    /// over every open pull request that is not a draft, with a Run here button; no model turn writes it.
+    /// </summary>
+    MergeLoop,
 }
 
 /// <summary>An action on a project's line: what it does, its label, and the count shown beside it (0 draws it quiet).</summary>

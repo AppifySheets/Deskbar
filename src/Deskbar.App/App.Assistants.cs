@@ -1,3 +1,4 @@
+using System.Reactive.Linq;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 using WindowHandle = Deskbar.Core.Domain.WindowHandle;
@@ -88,6 +89,45 @@ public partial class App
         assistants.TryGetValue(project, out var assistant)
             ? assistant.Send(WhatElseMessage, Maybe<TaskItem>.None)
             : Result.Failure(ClaudeActionsNotReady);
+
+    /// <summary>
+    /// Deskbar task e9aff00f: the project line's Merge loop. The project's assistant opens (OpenAssistant) with Deskbar's
+    /// card on its page: MergeLoop.Message over the repositories the project's tasks have pull requests in, written here
+    /// with no model turn (ManagerActions.Post), its bash block drawn with Run here alone (TasksWindow.RunnerOf).
+    /// </summary>
+    Result MergeLoop(Guid project)
+    {
+        if (!assistants.TryGetValue(project, out var assistant) || tasks is not { } service || manager is null)
+            return Result.Failure(ClaudeActionsNotReady);
+        if (manager.State.Projects.FirstOrDefault(p => p.Id == project) is not { } found) return Result.Failure("That project is gone.");
+        var repositories = Core.Tasks.MergeLoop.Repositories(TaskProjects.Scope(service.Board, found).Tasks);
+        if (repositories.Count == 0) return Result.Failure(Core.Tasks.MergeLoop.NoRepositories(found.Name));
+        // The card first, so the page OpenAssistant shows already has it.
+        return assistant.Post(Core.Tasks.MergeLoop.Message(found.Name, repositories)).Bind(() => OpenAssistant(project));
+    }
+
+    /// <summary>
+    /// Deskbar task e9aff00f: Run here on the assistant's page. The command runs headless in the shown assistant's folder,
+    /// its output on the page (ClaudeTaskActions.RunOnPage), and when it ends the reply goes to THAT assistant (the one
+    /// shown at the click, even if another is shown by then), with MergeLoop.HandOff naming, for each pull request that
+    /// failed, the task that owns it, so the assistant hands it there.
+    /// </summary>
+    Result RunOnAssistant(Core.Tasks.CommandToRun run)
+    {
+        if (ShownAssistant is not { } assistant || claudeActions is not { } actions) return Result.Failure(NoAssistantShown);
+        actions.RunOnPage(ManagerSession.PageId, assistant.Folder, run)
+            .ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
+            .Subscribe(
+                reply =>
+                {
+                    var owners = tasks is { } service ? service.Board.Tasks : [];
+                    var handOff = Core.Tasks.MergeLoop.HandOff(reply, owners);
+                    assistant.Send(handOff.Length == 0 ? reply : $"{reply}\n\n{handOff}", Maybe<TaskItem>.None, fromDeskbar: true)
+                        .TapError(e => ClickTrace.Write($"assistant run: the reply did not reach the assistant: {e}"));
+                },
+                e => ClickTrace.Write($"assistant run ended without a reply: {e.Message}"));
+        return Result.Success();
+    }
 
     /// <summary>The words the project line's "What else do I need to do here" sends.</summary>
     public const string WhatElseMessage = "What else do I need to do here? Update the do-next list with task project-next -, then answer in one line.";

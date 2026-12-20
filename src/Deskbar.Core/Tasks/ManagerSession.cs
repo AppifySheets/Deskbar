@@ -120,7 +120,9 @@ public sealed record ManagerRecord(string SessionId, DateOnly Day, DateTimeOffse
 /// as the user's bubble: a message delivered through the manager's waiter is a "task-notification" line in the transcript,
 /// which the chat never shows, so the transcript alone would lose it.
 /// </summary>
-public sealed record ManagerMessage(Guid Id, DateTimeOffset At, string Text);
+/// <param name="FromDeskbar">Deskbar task e9aff00f: written by Deskbar, not the user (the merge loop's card, MergeLoop, and
+/// the reply its Run here run makes): the page draws it as Deskbar's bubble, never as the user's.</param>
+public sealed record ManagerMessage(Guid Id, DateTimeOffset At, string Text, bool FromDeskbar = false);
 
 /// <summary>What a click on the manager button should do.</summary>
 public abstract record ManagerStep
