@@ -315,6 +315,36 @@ public sealed partial class ClaudeSessions
             .Select(pair => (pair.Task, pair.Session.Value))
             .ToList();
 
+    /// <summary>
+    /// Whether a message of Deskbar's for the task waits in CommentWaker for one of this PC's slots, and only for that
+    /// (CommentWaker.HeldForSlot, set by the App once both exist; Deskbar task b34d2279). Null: nothing moves for a slot.
+    /// </summary>
+    public Func<Guid, bool>? HeldForSlot { get; set; }
+
+    /// <summary>
+    /// THE WAKES THIS PC'S CAP HOLDS (Deskbar task b34d2279, Core's BusyMove header): the open tasks with a message of
+    /// Deskbar's waiting in CommentWaker for a free slot and not yet let go (HeldForSlot, CommentWaker.HeldForSlot), with
+    /// their latest session, while this PC has no slot for Deskbar's messages. SessionMover moves one where placement finds
+    /// room. Left out:
+    ///   * one the usage holds (WakeWaitsForUsage): a server spends the same account, so moving it frees nothing;
+    ///   * one he held by hand (HeldByYou): he wants it to wait;
+    ///   * a session on a server already: its wake never waits for this PC's cap (CommentWaker.StartsTurn);
+    ///   * a helper, one inside a keep-warm round, and one with a Deskbar terminal open on its task, as WaitingOutBusy.
+    /// Whether it is in a turn after all, and whether its work can leave, is SessionMover's own check.
+    /// </summary>
+    internal IReadOnlyList<(TaskItem Task, TaskSession Session)> WaitingForSlot() =>
+        HeldForSlot is null ? [] :
+        FreeSlotsForMessages() > 0
+            ? []
+            : tasks.Board.Tasks
+                .Where(task => task.IsClaudes && task.IsOpen && !task.IsHelper && HeldForSlot?.Invoke(task.Id) == true
+                    && !tasks.WakeWaitsForUsage(task.Id) && !HeldByYou(task.Id))
+                .Select(task => (Task: task, Session: LatestSession(task)))
+                .Where(pair => pair.Session.HasValue && !pair.Session.Value.Hosted
+                    && !InKeepWarm(pair.Session.Value.Id) && !WindowOpenOn(pair.Task.Id))
+                .Select(pair => (pair.Task, pair.Session.Value))
+                .ToList();
+
     // The open task whose latest session this is, if any.
     Maybe<TaskItem> LatestOfOpenTask(string sessionId) =>
         tasks.Board.Tasks.TryFirst(task => task.IsOpen && LatestSession(task).Map(session => session.Id == sessionId).GetValueOrDefault(false));

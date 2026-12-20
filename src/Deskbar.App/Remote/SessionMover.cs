@@ -121,10 +121,11 @@ public sealed class SessionMover : IDisposable
         }
     }
 
-    // ---- a session waiting out a busy machine moves where there is room (Deskbar task 06a12c6c, Core's BusyMove) ----
+    // ---- a session waiting out a busy machine, or a wake waiting for a slot, moves where there is room ----
+    // ---- (Deskbar tasks 06a12c6c and b34d2279, Core's BusyMove) ----
     //
-    // Every BusyMove.Poll: the sessions that ended their turn to wait out a busy machine (ClaudeSessions.WaitingOutBusy) are
-    // looked at, and the first one with somewhere to go (HostedStarts.RoomFor: placement's answer with its own machine
+    // Every BusyMove.Poll: the sessions that ended their turn to wait out a busy machine (ClaudeSessions.WaitingOutBusy),
+    // and the tasks on this PC whose wake waits for a free slot (ClaudeSessions.WaitingForSlot), are looked at, and the first one with somewhere to go (HostedStarts.RoomFor: placement's answer with its own machine
     // skipped) is moved there through the same steps as "Restart on", with three differences (`auto` below): the task is
     // not pinned to the target, a refusal before anything was stopped only goes to the trace (the session keeps waiting
     // where it is, as before this existed), and the resumed session is told it may carry on. One automatic move at a time,
@@ -142,16 +143,23 @@ public sealed class SessionMover : IDisposable
         var now = ui.Now;
         // Forgotten once the cooldown is over, so the memory does not grow.
         busyTried = busyTried.Where(pair => !BusyMove.Due(pair.Value, now)).ToImmutableDictionary();
-        var next = sessions.WaitingOutBusy()
-            .Where(pair => !busyTried.ContainsKey(pair.Task.Id) && !Moving(pair.Task.Id))
-            .Select(pair => (pair.Task, pair.Session, Target: starts.RoomFor(pair.Task, pair.Session)))
+        // The sessions waiting out a busy machine first (they were told to stop mid-work), then the tasks whose wake waits
+        // for a free slot on this PC (Deskbar task b34d2279, BusyMove's header): the same rules and cooldown for both, one
+        // task once even if it is in both lists.
+        var next = sessions.WaitingOutBusy().Select(pair => (pair.Task, pair.Session, Why: BusyMove.Why.Busy))
+            .Concat(sessions.WaitingForSlot().Select(pair => (pair.Task, pair.Session, Why: BusyMove.Why.Slot)))
+            .DistinctBy(item => item.Task.Id)
+            .Where(item => !busyTried.ContainsKey(item.Task.Id) && !Moving(item.Task.Id))
+            .Select(item => (item.Task, item.Session, item.Why, Target: starts.RoomFor(item.Task, item.Session)))
             .TryFirst(item => item.Target.HasValue);
         if (next.HasNoValue) return;
-        var (task, session, target) = next.Value;
+        var (task, session, why, target) = next.Value;
         busyTried = busyTried.SetItem(task.Id, now);
-        trace($"session mover: {task.Id} waits out a busy {MachineOf(session)}; {target.Value.Label} has room, so it moves there");
+        trace(why == BusyMove.Why.Slot
+            ? $"session mover: {task.Id}'s wake waits for a free slot on {MachineOf(session)}; {target.Value.Label} has room, so it moves there"
+            : $"session mover: {task.Id} waits out a busy {MachineOf(session)}; {target.Value.Label} has room, so it moves there");
         // The target by id, or "here": Resolve takes both, and an id cannot mean another server.
-        var begun = Begin(task, target.Value.Server.Match(id => id.ToString(), () => SessionHosting.Here), auto: true);
+        var begun = Begin(task, target.Value.Server.Match(id => id.ToString(), () => SessionHosting.Here), auto: why);
         if (begun.IsFailure)
         {
             trace($"session mover: {task.Id} stays on {MachineOf(session)}: {begun.Error}");
@@ -342,8 +350,9 @@ public sealed class SessionMover : IDisposable
     // Done completes once the move ended, either way.
     sealed record Begun(string Answer, Task<Result> Checked, Task Done);
 
-    // auto: a move off a busy machine (DueBusyMoves), not his click or a session's own restart.
-    Result<Begun> Begin(TaskItem task, string where, bool auto = false)
+    // auto: why Deskbar moves it by itself (DueBusyMoves: off a busy machine, or a wake waiting for a slot here); null for his
+    // click or a session's own restart.
+    Result<Begun> Begin(TaskItem task, string where, BusyMove.Why? auto = null)
     {
         if (moving.Contains(task.Id)) return Result.Failure<Begun>("A move of this task's session is under way already.");
         // A start or a restart on its way to a server (review of PR 3b, finding 3): a second restart now would put the
@@ -375,7 +384,7 @@ public sealed class SessionMover : IDisposable
         moving = moving.Add(task.Id);
         // The line BusyPause reads as waiting goes at once (Deskbar task 06a12c6c): while it stood, a spell ending during the
         // move would send the session a carry-on on the machine it is leaving. A refusal before anything stopped puts it back.
-        if (auto)
+        if (auto.HasValue)
             tasks.SetStatusLine(task.Id, BusyMove.MovingLine(target.Value.Label))
                 .TapError(e => trace($"session mover: no status line on {task.Id}: {e}"));
         Noted(task.Id, session.Id, MachineOf(session), target.Value.Label, under: true);
@@ -388,7 +397,7 @@ public sealed class SessionMover : IDisposable
     }
 
     // line: the task's status line before an automatic move, put back when the move is refused before anything stopped.
-    async Task Move(Guid taskId, TaskSession session, MoveTarget target, TaskCompletionSource<Result> checks, bool auto = false, string line = "")
+    async Task Move(Guid taskId, TaskSession session, MoveTarget target, TaskCompletionSource<Result> checks, BusyMove.Why? auto = null, string line = "")
     {
         var from = MachineOf(session);
         try
@@ -425,15 +434,15 @@ public sealed class SessionMover : IDisposable
     // write the same refusal into the thread. Past that point the thread is told, as for any move, and a failed automatic
     // move's line says so in place of "Moving to". Either line only replaces "Moving to": one written meanwhile (his hold,
     // the resume's own "Waits for") stays.
-    void Settle(Guid taskId, MoveTarget target, TaskCompletionSource<Result> checks, bool auto, string line, Result<string> moved, string said)
+    void Settle(Guid taskId, MoveTarget target, TaskCompletionSource<Result> checks, BusyMove.Why? auto, string line, Result<string> moved, string said)
     {
-        if (auto && moved.IsFailure && !checks.Task.IsCompleted)
+        if (auto.HasValue && moved.IsFailure && !checks.Task.IsCompleted)
         {
             StillMoving(taskId, target.Label, line);
             return;
         }
         Say(taskId, said);
-        if (auto && moved.IsFailure) StillMoving(taskId, target.Label, $"Move to {target.Label} failed; see the thread");
+        if (auto.HasValue && moved.IsFailure) StillMoving(taskId, target.Label, $"Move to {target.Label} failed; see the thread");
     }
 
     // The task's line becomes `line` only while it still says the automatic move to `to` is under way.
@@ -445,7 +454,7 @@ public sealed class SessionMover : IDisposable
 
     // ---- from this PC ----
 
-    async Task<Result<string>> FromHere(Guid taskId, TaskSession session, MoveTarget target, TaskCompletionSource<Result> checks, bool auto)
+    async Task<Result<string>> FromHere(Guid taskId, TaskSession session, MoveTarget target, TaskCompletionSource<Result> checks, BusyMove.Why? auto)
     {
         if (sessions.TranscriptOf(session) is not { HasValue: true } transcript)
             return Result.Failure<string>("its transcript is not on this PC, so there is no conversation to carry over.");
@@ -504,7 +513,7 @@ public sealed class SessionMover : IDisposable
         // Past every refusal that leaves the session as it was: from here on it is ended here, so `task restart` answers now.
         // An automatic move answers only once the end went (Deskbar task 06a12c6c): a session that could not be ended is
         // still here and waiting, which is Move's quiet refusal, not a failed move.
-        if (!auto) checks.TrySetResult(Result.Success());
+        if (!auto.HasValue) checks.TrySetResult(Result.Success());
         if (session.IsLive)
         {
             var ended = await sessions.EndSession(taskId, session);
@@ -529,7 +538,7 @@ public sealed class SessionMover : IDisposable
 
     // ---- from a server ----
 
-    async Task<Result<string>> FromServer(Guid taskId, TaskSession session, MoveTarget target, TaskCompletionSource<Result> checks, bool auto)
+    async Task<Result<string>> FromServer(Guid taskId, TaskSession session, MoveTarget target, TaskCompletionSource<Result> checks, BusyMove.Why? auto)
     {
         var from = MachineOf(session);
         var server = session.Host.Value;
@@ -560,7 +569,7 @@ public sealed class SessionMover : IDisposable
         // LeaveWithin and leaves the session running when it refuses, so `task restart` answers before it. Not for an
         // automatic move (Deskbar task 06a12c6c): nobody waits on its answer, and the server's refusal must still count as
         // one that left the session as it was (Move's quiet refusal), so Checked is answered once the server let it go.
-        if (!auto) checks.TrySetResult(Result.Success());
+        if (!auto.HasValue) checks.TrySetResult(Result.Success());
         // The server checks every folder the session worked in and ends it (the leave act), or says why not. Sent for an
         // ended session too: its folder may still hold work nobody pushed.
         var carry = Carries(server) && (target.Here || Carries(target.Server.Value));
@@ -570,7 +579,7 @@ public sealed class SessionMover : IDisposable
             // To this PC the session comes anyway over the server's refusal to leave work behind (Deskbar-reports #104,
             // HereAnyway). Any other failure (no answer, the link down) may leave it running there, so it still refuses.
             // Never for an automatic move: work left behind is his call, so that session waits where it is.
-            return target.Here && SessionMove.IsWorkRefusal(left.Error) && !auto
+            return target.Here && SessionMove.IsWorkRefusal(left.Error) && !auto.HasValue
                 ? await HereAnyway(taskId, session, from, left.Error)
                 : Result.Failure<string>($"{from} did not let it go: {left.Error}");
         // A copy of the words that still waited for it on the server (HostedActDone.Unread, Deskbar-reports #140) goes into
@@ -790,7 +799,7 @@ public sealed class SessionMover : IDisposable
     // auto: a move off a busy machine (Deskbar task 06a12c6c): the task keeps its StartOn (HostedStarts places a resume on
     // its target whatever the pin says), and the session is told the move was Deskbar's and its wait is over.
     async Task<Result<string>> ToServer(Guid taskId, TaskSession session, MoveTarget target, string transcript, HostedFolder hosted, string folder, string from,
-        Maybe<(string Package, CarriedWork Work)> carried = default, bool auto = false, Maybe<string> unread = default)
+        Maybe<(string Package, CarriedWork Work)> carried = default, BusyMove.Why? auto = null, Maybe<string> unread = default)
     {
         var server = target.Server.Value;
         var sent = await Upload(server, taskId, session.Id, transcript);
@@ -809,7 +818,7 @@ public sealed class SessionMover : IDisposable
         // left can no longer take it back or end it, and the target's first calls are known as this task's.
         // StartOn takes the target's pin (SessionMove.PinFor): its name, or its id when the name could mean another server.
         return tasks.MovedTo(taskId, session.Id, server)
-            .Bind(() => auto ? Result.Success() : tasks.SetStartOn(taskId, target.Word))
+            .Bind(() => auto.HasValue ? Result.Success() : tasks.SetStartOn(taskId, target.Word))
             .Map(() => tasks.Board.Tasks.First(t => t.Id == taskId))
             .Tap(pinned => starts.Resume(pinned, folder, hosted,
                 session.Id, SessionMove.ResumeArguments(session.Id, SessionMove.ResumeWithUnread(SessionMove.ResumeMessage(taskId, from, target.Label,
@@ -817,8 +826,8 @@ public sealed class SessionMover : IDisposable
                     How(auto, from, target.Label)), taskId, from, unread), model()), server,
                 session.Host, carriesWork: carried.HasValue))
             .Tap(_ => MovedLine(auto, taskId, target.Label))
-            .Map(_ => auto
-                ? BusyMove.MovedNote(Short(session.Id), from, target.Label) + carried.Match(c => $" Its work came along ({c.Work.Summary}).", () => "")
+            .Map(_ => auto.HasValue
+                ? BusyMove.MovedNote(Short(session.Id), from, target.Label, auto.Value) + carried.Match(c => $" Its work came along ({c.Work.Summary}).", () => "")
                 : $"Session {Short(session.Id)} left {from} and is restarting on {target.Label} with its conversation" +
                   carried.Match(c => $" and its work ({c.Work.Summary})", () => "") + ". " +
                   carried.Match(c => c.Work.Stayed.Length > 0 ? c.Work.Stayed + " " : "", () => "") +
@@ -873,7 +882,7 @@ public sealed class SessionMover : IDisposable
     // `pin`: whether the task's later sessions start here (his Restart on); ContinueHere's comment for an away server does
     // not pin (Deskbar task b7135fd2), and is resumed as his comment, the wake it carries.
     async Task<Result<string>> ToHere(Guid taskId, TaskSession session, string mirrored, string from, string? message = null,
-        Maybe<(string Package, CarriedWork Work)> carried = default, bool auto = false, bool pin = true, Maybe<string> unread = default)
+        Maybe<(string Package, CarriedWork Work)> carried = default, BusyMove.Why? auto = null, bool pin = true, Maybe<string> unread = default)
     {
         var folder = session.Folder;
         // The work came by origin: fetched here, so the session can bring its branch up to date (its message says how). A
@@ -915,7 +924,7 @@ public sealed class SessionMover : IDisposable
         var here = tasks.NewSession(session.Id, folder) with { Host = Maybe<Guid>.None };
         // An automatic move (Deskbar task 06a12c6c) leaves the task unpinned: its later sessions are placed afresh.
         var joined = tasks.MovedHere(taskId, session.Id)
-            .Bind(() => auto || !pin ? Result.Success() : tasks.SetStartOn(taskId, SessionHosting.Here))
+            .Bind(() => auto.HasValue || !pin ? Result.Success() : tasks.SetStartOn(taskId, SessionHosting.Here))
             .Bind(() => tasks.Join(taskId, here));
         if (joined.IsFailure) return Result.Failure<string>(joined.Error);
         // THE SERVER'S ACCOUNT (Deskbar task ca4f20b4): a session started on a server belongs to the account signed in
@@ -929,12 +938,12 @@ public sealed class SessionMover : IDisposable
         var resumed = await sessions.ResumeWith(taskId, here,
             SessionMove.ResumeWithUnread(message ?? SessionMove.ResumeMessage(taskId, from, "this PC", startsFrom, applied.GetValueOrDefault(), How(auto, from, "this PC")),
                 taskId, from, unread),
-            reason: auto ? WakeReason.MachineBusyResume : pin ? WakeReason.UserStart : WakeReason.UserComment);
+            reason: auto.HasValue ? WakeReason.MachineBusyResume : pin ? WakeReason.UserStart : WakeReason.UserComment);
         if (resumed.IsSuccess) MovedLine(auto, taskId, "this PC");
         return resumed.IsFailure
             ? Result.Failure<string>($"its transcript is here, but the resume failed: {resumed.Error}. Open it to try again.")
-            : auto
-            ? BusyMove.MovedNote(Short(session.Id), from, "this PC") + applied.Match(w => $" Its work came along ({w.Summary}).", () => "")
+            : auto.HasValue
+            ? BusyMove.MovedNote(Short(session.Id), from, "this PC", auto.Value) + applied.Match(w => $" Its work came along ({w.Summary}).", () => "")
             : $"Session {Short(session.Id)} left {from} and runs on this PC again, with its conversation" +
               applied.Match(w => $" and its work ({w.Summary}) in {folder}", () => "") + ". " +
               applied.Match(w => w.Stayed.Length > 0 ? w.Stayed + " " : "", () => "") +
@@ -965,13 +974,13 @@ public sealed class SessionMover : IDisposable
     static string Short(string sessionId) => sessionId[..Math.Min(8, sessionId.Length)];
 
     // How the resume message names the move: his "Restart on", or Deskbar's own off a busy machine.
-    static string How(bool auto, string from, string to) => auto ? BusyMove.How(from, to) : "(Restart on)";
+    static string How(BusyMove.Why? auto, string from, string to) => auto is { } why ? BusyMove.How(from, to, why) : "(Restart on)";
 
     // The task's line once an automatic move handed its session over (the session writes its own from its next turn on).
     // Only over "Moving to": a resume still waiting for its target has written its own "Waits for" line, which is truer.
-    void MovedLine(bool auto, Guid taskId, string to)
+    void MovedLine(BusyMove.Why? auto, Guid taskId, string to)
     {
-        if (auto) StillMoving(taskId, to, BusyMove.MovedLine(to));
+        if (auto.HasValue) StillMoving(taskId, to, BusyMove.MovedLine(to));
     }
 
     void Say(Guid taskId, string line) =>

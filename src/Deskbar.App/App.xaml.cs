@@ -3629,6 +3629,9 @@ public partial class App : Application
             // turn starts, and the task says what the screen waits on when none does (ClaudeSessions.Landing.cs).
             HandedOver = (taskId, sessionId, since) => claudeSessions.ExpectTurn(taskId, sessionId, since, LandingRoad.Handover),
         };
+        // Deskbar task b34d2279: a task whose wake waits for one of this PC's slots moves to a server with room
+        // (SessionMover.DueBusyMoves, ClaudeSessions.WaitingForSlot), judged by what the queue holds for a slot right now.
+        claudeSessions.HeldForSlot = taskId => commentWaker?.HeldForSlot(taskId) ?? false;
         // The same for a message a paired server delivered to a hosted session: the hooks reach this PC, the screen is read
         // there (HostedActKind.Screen), and the rows say whether the session is stuck.
         if (hostedActs is { } actsForLanding && hostedStarts is { } startsForLanding)

@@ -93,4 +93,15 @@ public sealed class BusyMoveTests
         Assert.False(BusyMove.Waiting(BusyMove.MovedLine("IT-PC094")));
         Assert.False(BusyPause.Marked(BusyMove.MovingLine("IT-PC094")));
     }
+
+    // Deskbar task b34d2279: a wake waiting for a free slot moves by the same rules, and only the words say why.
+    [Fact]
+    public void A_slot_move_says_the_slots_were_taken_and_a_busy_move_keeps_its_words()
+    {
+        Assert.Contains("free session slot on this PC", BusyMove.How("this PC", "IT-PC094", BusyMove.Why.Slot));
+        Assert.Contains("calm down", BusyMove.How("this PC", "IT-PC094"));
+        Assert.StartsWith("Every session slot on this PC was taken and IT-PC094 has room", BusyMove.MovedNote("3b31a148", "this PC", "IT-PC094", BusyMove.Why.Slot));
+        Assert.StartsWith("this PC was busy", BusyMove.MovedNote("3b31a148", "this PC", "IT-PC094"));
+        Assert.EndsWith("its later sessions start wherever there is room.", BusyMove.MovedNote("3b31a148", "this PC", "IT-PC094", BusyMove.Why.Slot));
+    }
 }

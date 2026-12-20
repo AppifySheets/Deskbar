@@ -29,9 +29,29 @@ namespace Deskbar.Core.Remote;
 //     went or was refused (SessionMover.DueBusyMoves). A session with work not on origin is refused by the move's own
 //     check, quietly (the thread is not told every Cooldown), and waits out the busy machine as before.
 //
+// A WAKE WAITING FOR A SLOT MOVES TOO (Deskbar task b34d2279, 2026-12-20). Petre's screenshot showed ten tasks under
+// "Waiting for a slot" with the note "when there's plenty of resources, including on the remote". A new start already
+// overflowed to a server with room, and a session waiting out a busy machine moved (above), but a WAKE of a session that
+// already ran here (a merge's news, a carry-on, a stall ask) waited for one of this PC's slots under the cap on running
+// sessions, however idle the server was: CommentWaker holds it, and nothing asked placement. Now a task whose wake waits
+// for a free slot (TaskService.WaitsForSlot, ClaudeSessions.WaitingForSlot) moves the same way, by the same rules, with
+// Why.Slot instead of Why.Busy for the words. Only from THIS PC (a hosted session's wake never waits for this PC's cap,
+// CommentWaker.StartsTurn), never one the usage holds (a server spends the same account, so moving it frees nothing), and
+// never one he held by hand.
+//
 // A PURE CLASS: the App's SessionMover asks it, HostedStarts.RoomFor feeds it placement's answer.
 public static class BusyMove
 {
+    /// <summary>
+    /// Why an automatic move happens: the session waits out a busy machine (BusyPause), or its wake waits for a free slot
+    /// under this PC's cap on running sessions (Deskbar task b34d2279). Only the words differ.
+    /// </summary>
+    public enum Why
+    {
+        Busy,
+        Slot,
+    }
+
     /// <summary>How long after an automatic move of a task (made or refused) the next one may be tried.</summary>
     public static readonly TimeSpan Cooldown = TimeSpan.FromMinutes(30);
 
@@ -80,11 +100,15 @@ public static class BusyMove
     public static string MovedLine(string to) => $"Moved to {to}, which had room";
 
     /// <summary>How the resume message names the move (SessionMove.ResumeMessage's <c>how</c>).</summary>
-    public static string How(string from, string to) =>
-        $"by itself: you were waiting for {from} to calm down, and {to} has room, so you do not need to wait any more";
+    public static string How(string from, string to, Why why = Why.Busy) =>
+        why == Why.Slot
+            ? $"by itself: a message for you was waiting for a free session slot on {from}, and {to} has room, so you do not need to wait any more"
+            : $"by itself: you were waiting for {from} to calm down, and {to} has room, so you do not need to wait any more";
 
     /// <summary>The thread line once the session was handed to the target.</summary>
-    public static string MovedNote(string session, string from, string to) =>
-        $"{from} was busy and {to} has room, so Deskbar moved session {session} there with its conversation, and it carries on. " +
+    public static string MovedNote(string session, string from, string to, Why why = Why.Busy) =>
+        (why == Why.Slot
+            ? $"Every session slot on {from} was taken and {to} has room, so Deskbar moved session {session} there with its conversation, and it carries on. "
+            : $"{from} was busy and {to} has room, so Deskbar moved session {session} there with its conversation, and it carries on. ") +
         "The task is not pinned to it: its later sessions start wherever there is room.";
 }
