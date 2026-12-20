@@ -483,6 +483,22 @@ public class InboxProjectsTests
         Assert.True(credit[0].OwnerTitle.HasNoValue);
     }
 
+    // The Inbox repaints for a red main's new run and for its repository's watch turning fresh or stale (review finding).
+    [Fact]
+    public void Red_main_keys_change_with_a_new_run_and_with_freshness()
+    {
+        var watch = RepoWatchState.Empty with
+        {
+            RedMains = new Dictionary<string, RedMain> { ["appifysheets/deskbar"] = Red() },
+            LastSuccess = new Dictionary<string, DateTimeOffset> { ["appifysheets/deskbar"] = At },
+        };
+        var newRun = watch with { RedMains = new Dictionary<string, RedMain> { ["appifysheets/deskbar"] = Red("https://github.com/AppifySheets/Deskbar/actions/runs/2") } };
+
+        Assert.Equal(InboxProjects.RedMainKeys(watch, At), InboxProjects.RedMainKeys(watch with { }, At));
+        Assert.NotEqual(InboxProjects.RedMainKeys(watch, At), InboxProjects.RedMainKeys(newRun, At));
+        Assert.NotEqual(InboxProjects.RedMainKeys(watch, At), InboxProjects.RedMainKeys(watch, At.AddHours(2)));
+    }
+
     [Fact]
     public void A_line_is_old_once_it_has_waited_more_than_a_day()
     {

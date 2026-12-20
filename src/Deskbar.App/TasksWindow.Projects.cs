@@ -421,6 +421,8 @@ public partial class TasksWindow
         + $"[{string.Join(';', project.DoNext.Select(l => $"{l.Id}{l.Section}{l.Mark}"))}]"
         // The lines a pressed merge chip lists for their green pull request (Deskbar task 626a3527).
         + $"[{string.Join(';', project.WithGreenPull.Order())}]"
+        // The red main chips (Deskbar task f4561130): what each says, its tooltip and where its click goes.
+        + $"[{string.Join(';', project.RedMains.Select(r => $"{r.Repository}{r.Red.Branch}{r.Red.Url}{r.Red.At:O}{string.Join(',', r.Red.Checks)}{r.OwnerTitle.GetValueOrDefault("")}{r.Anchor}"))}]"
         + project.Next.Map(n => $"[{n.At:O}{n.Text}]").GetValueOrDefault("")
         + $"[{project.AssistantSays.GetValueOrDefault("")}{project.AssistantAsks}{project.AssistantUnread}]"
         // Close finished's count and its Undo (Deskbar task d1e06aa0).
