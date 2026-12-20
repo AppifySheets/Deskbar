@@ -30,6 +30,47 @@ public class MergeLoopTests
         Assert.Equal(["appifysheets/deskbar", "appifysheets/iam.ge", "appifysheets/stacks"], MergeLoop.Repositories(tasks));
     }
 
+    // Deskbar task 20813a7f: the iam.ge loop merged Deskbar's pull requests because one iam.ge task once had a Deskbar pull
+    // request. A repository goes to the project whose tasks have the most pull requests in it, counted per task; one only
+    // this project works in stays its own.
+    [Fact]
+    public void A_project_loops_only_over_the_repositories_it_owns()
+    {
+        var deskbarSpace = Guid.NewGuid();
+        var iamSpace = Guid.NewGuid();
+        var deskbar = new TaskProject(Guid.NewGuid(), "Deskbar", [deskbarSpace]);
+        var iam = new TaskProject(Guid.NewGuid(), "iam.ge", [iamSpace]);
+        TaskItem In(Guid space, string title, params PullRequestLink[] prs) => Task(title, prs) with { WorkspaceId = space };
+        var board = new TaskBoard(
+        [
+            In(deskbarSpace, "bar 1", new PullRequestLink("AppifySheets", "Deskbar", 1)),
+            In(deskbarSpace, "bar 2", new PullRequestLink("AppifySheets", "Deskbar", 2)),
+            // Many pull requests in one task count once: this task alone does not outweigh the two Deskbar tasks above.
+            In(iamSpace, "connector", new PullRequestLink("AppifySheets", "Deskbar", 3), new PullRequestLink("AppifySheets", "Deskbar", 4),
+                new PullRequestLink("AppifySheets", "Deskbar", 5), new PullRequestLink("AppifySheets", "iam.ge", 6)),
+            In(iamSpace, "portal", new PullRequestLink("AppifySheets", "personalized-health", 7)),
+        ]);
+
+        Assert.Equal(["appifysheets/iam.ge", "appifysheets/personalized-health"], MergeLoop.Repositories(board, [deskbar, iam], iam));
+        Assert.Equal(["appifysheets/deskbar"], MergeLoop.Repositories(board, [deskbar, iam], deskbar));
+    }
+
+    // A tie keeps the repository in every tied project: neither loses a repository it works in as much as the other.
+    [Fact]
+    public void A_tie_keeps_the_repository_in_both_projects()
+    {
+        var a = new TaskProject(Guid.NewGuid(), "A", [Guid.NewGuid()]);
+        var b = new TaskProject(Guid.NewGuid(), "B", [Guid.NewGuid()]);
+        var board = new TaskBoard(
+        [
+            Task("a", new PullRequestLink("AppifySheets", "shared", 1)) with { WorkspaceId = a.Workspaces[0] },
+            Task("b", new PullRequestLink("AppifySheets", "shared", 2)) with { WorkspaceId = b.Workspaces[0] },
+        ]);
+
+        Assert.Equal(["appifysheets/shared"], MergeLoop.Repositories(board, [a, b], a));
+        Assert.Equal(["appifysheets/shared"], MergeLoop.Repositories(board, [a, b], b));
+    }
+
     // Nothing a task stored can put shell syntax into the script the user runs.
     [Fact]
     public void A_repository_that_is_not_owner_and_name_is_left_out()

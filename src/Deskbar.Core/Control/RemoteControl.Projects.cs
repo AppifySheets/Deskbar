@@ -59,11 +59,12 @@ public sealed partial class RemoteControl
     ControlReply SaveProjects(Result<IReadOnlyList<TaskProject>> projects) =>
         projects.Bind(list => manager.SaveProjects(list)).Match(() => Success(ProjectsAsJson()), ControlReply.Fail);
 
-    // The merge loop's card for a project (MergeLoop.Message), over the repositories its tasks have pull requests in.
+    // The merge loop's card for a project (MergeLoop.Message), over the repositories the project owns: those its tasks have
+    // pull requests in that no other project's tasks have more in (Deskbar task 20813a7f).
     ControlReply ProjectMergeLoop(string name) =>
         tasks is not { } service ? ControlReply.Fail("Tasks are not available")
         : TaskProjects.Named(manager.State.Projects, name).ToResult($"There is no project named '{name}'. `project list` lists them.")
-            .Bind(project => MergeLoop.Repositories(TaskProjects.Scope(service.Board, project).Tasks) is { Count: > 0 } repositories
+            .Bind(project => MergeLoop.Repositories(service.Board, manager.State.Projects, project) is { Count: > 0 } repositories
                 ? Result.Success(MergeLoop.Message(project.Name, repositories))
                 : Result.Failure<string>(MergeLoop.NoRepositories(project.Name)))
             .Match(text => new ControlReply(ControlReply.Ok, text), ControlReply.Fail);
