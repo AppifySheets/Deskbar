@@ -462,18 +462,79 @@ internal static class MarkdownBlocks
             Padding = new Thickness(6, 4, 6, 4),
             Margin = new Thickness(0, 2, 0, 6),
         };
-        body.Select((line, i) => (line, i)).ToList().ForEach(x =>
+        // A block in a shell's language, or in none, is a command: the Run button after its last line (Deskbar task
+        // 5b367f87, CommandRun.OfFence). A block of json, C# or any other language is not, and has none. The run is
+        // worked out once from the WHOLE body, so a folded block (below) runs and copies everything it holds.
+        var run = open.Runner is { } runner ? CommandRun.OfFence(lines[0], body).Map(r => (Run: r, Runner: runner)) : Maybe<(CommandToRun Run, CommandRunner Runner)>.None;
+        // A long block shows its first FoldedCodeLines lines and "Show all" (see FoldedCodeLines); a short one all of them.
+        FillCode(code, body, body.Length > FoldedCodeLines + 1, run, open.LinkCopy);
+        // The whole block copies, its lines joined as Windows joins lines, so a script pastes as it was written.
+        if (open.Copy is { } copy && body.Length > 0) Copyable(code, string.Join(Environment.NewLine, body), copy);
+        return (code, body.Length + (closed ? 2 : 1));
+    }
+
+    // A LONG CODE BLOCK IS FOLDED (Deskbar task 8c355016, Petre, of the merge loop card on a project assistant's page, a
+    // 30-line script under its Run here: "show only first 5 lines and hide the rest under show all, i don't actually need
+    // to see the script"). Any fenced block longer than FoldedCodeLines + 1 lines shows its first FoldedCodeLines, then a
+    // "Show all (N more lines)" toggle on the next line, with the Run buttons after it, so they stay one glance from the
+    // top. A block one line over the limit shows whole: hiding one line behind a line-tall toggle saves nothing.
+    //   The rule is for every block, not only the merge loop's, because the reason holds for all of them: what a script
+    //   says is read on the Run button's hover text (RunHover, the whole command) or after "Show all", and a press on the
+    //   block still copies all of it. Folding changes only what is drawn.
+    //   "Show all" opens the block in place, for as long as the page is not drawn again: a redraw builds the document anew
+    //   and the block comes back folded, which is the state Petre asked for. (A bubble's own 40-line guard, FullBubble,
+    //   remembers its opening across redraws; a code block inside it has no id of its own to remember by.)
+    //   The toggle takes its press, so the block's copy-on-press does not copy as well.
+
+    /// <summary>How many lines of a long fenced block show until "Show all" is pressed (Deskbar task 8c355016).</summary>
+    internal const int FoldedCodeLines = 5;
+
+    /// <summary>The Tag of a folded code block's "Show all" toggle, for the tests to find it.</summary>
+    internal const string ShowAllCodeTag = "show-all-code";
+
+    // The block's lines (all, or the first FoldedCodeLines and the toggle when folded), then its Run buttons, if any.
+    static void FillCode(Paragraph code, IReadOnlyList<string> body, bool folded,
+        Maybe<(CommandToRun Run, CommandRunner Runner)> run, Copier note)
+    {
+        code.Inlines.Clear();
+        var shown = folded ? body.Take(FoldedCodeLines).ToArray() : body;
+        shown.Select((line, i) => (line, i)).ToList().ForEach(x =>
         {
             if (x.i > 0) code.Inlines.Add(new LineBreak());
             code.Inlines.Add(new Run(x.line));
         });
-        // The whole block copies, its lines joined as Windows joins lines, so a script pastes as it was written.
-        if (open.Copy is { } copy && body.Length > 0) Copyable(code, string.Join(Environment.NewLine, body), copy);
-        // A block in a shell's language, or in none, is a command: the Run button after its last line (Deskbar task
-        // 5b367f87, CommandRun.OfFence). A block of json, C# or any other language is not, and has none.
-        if (open.Runner is { } runner)
-            CommandRun.OfFence(lines[0], body).Tap(run => code.Inlines.AddRange(RunButtons(run, runner, open.LinkCopy)));
-        return (code, body.Length + (closed ? 2 : 1));
+        if (folded)
+        {
+            code.Inlines.Add(new LineBreak());
+            code.Inlines.Add(ShowAllCode(body.Count - FoldedCodeLines, () => FillCode(code, body, false, run, note)));
+        }
+        run.Tap(r => code.Inlines.AddRange(RunButtons(r.Run, r.Runner, note)));
+    }
+
+    // The "Show all (N more lines)" toggle under a folded block: link-coloured words in the text font, opening the block on a press.
+    static InlineUIContainer ShowAllCode(int hidden, Action open)
+    {
+        var words = new System.Windows.Controls.TextBlock
+        {
+            Tag = ShowAllCodeTag,
+            Text = $"Show all ({hidden} more line{(hidden == 1 ? "" : "s")})",
+            Foreground = LinkInk,
+            FontFamily = TextFont,
+            FontSize = 11.5,
+            Cursor = System.Windows.Input.Cursors.Hand,
+            Focusable = false,
+            ToolTip = "Show the whole block",
+        };
+        words.MouseEnter += (_, _) => words.TextDecorations = TextDecorations.Underline;
+        words.MouseLeave += (_, _) => words.TextDecorations = null;
+        words.MouseLeftButtonDown += (_, e) =>
+        {
+            // Taken, so the block's copy-on-press (Copyable) and the box's selection do not see it.
+            e.Handled = true;
+            ClickTrace.Write("Show all (code block): opened");
+            open();
+        };
+        return new InlineUIContainer(words) { BaselineAlignment = BaselineAlignment.Center };
     }
 
     // Consecutive items of one kind of list. An indented line that is not an item continues the item above it, after
