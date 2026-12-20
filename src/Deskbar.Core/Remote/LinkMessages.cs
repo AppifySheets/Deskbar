@@ -361,6 +361,16 @@ public sealed record HostedAct(Guid Id, Guid TaskId, string SessionId, string Ki
     // message for the turn's next tool call or its end. A server older than this field ignores it and takes the usual
     // road, which the client then says on the task (HostedActSender.Answered).
     public bool StopsTurn { get; init; }
+
+    // The wake a Comment starts in the session, by its ledger name (WakeLedger.Name: "user-comment", "watch-nudge",
+    // "stall-ask" and the rest), from the client's PendingAct.Reason; null for every other kind. After report
+    // Deskbar-reports #166, which moved the Stop nudge's wake (ProxyReply.Wake): the client records each delivered comment in
+    // ITS ledger once HostedActDone comes back, but the session's transcript is written on the server, whose usage digest,
+    // audit and alarm read that server's transcripts against that server's ledger, so they took every such turn for typing.
+    // The server records this wake for the session and task when it delivers the act (RemoteHosting.Act), stamped on its
+    // own clock as the act arrives, before the turn it starts. A name, not the enum, and an init property: an act from an
+    // older client reads as none, and a name the server does not know is skipped with a trace line.
+    public string? Wake { get; init; }
 }
 
 // Server to client: what became of a HostedAct. Road is one of HostedActRoad when it was carried out; Error says why not,

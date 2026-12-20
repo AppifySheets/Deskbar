@@ -640,6 +640,8 @@ public sealed class RemoteHosting : IDisposable
                 await Answer(answer).ConfigureAwait(false);
                 return;
         }
+        // Stamped before the act is carried out (see RecordWake): a resume begins the session's turn inside Carry.
+        var arrived = DateTimeOffset.UtcNow;
         var known = Known(request.TaskId, request.SessionId);
         var done = known.HasNoValue
             ? Result.Failure<HostedActOutcome>("the server has no record of this session any more")
@@ -660,6 +662,7 @@ public sealed class RemoteHosting : IDisposable
                     WaitsAtStart: lastWaiting.Contains(known.Value.SessionId ?? request.SessionId))).ConfigureAwait(false)
                 : Result.Failure<HostedActOutcome>($"this server does not know the act {request.Kind}");
         trace($"remote hosting: {request.Kind} {request.Id:N} for {request.SessionId} of task {request.TaskId}: {(done.IsSuccess ? done.Value.Road : done.Error)}");
+        if (done.IsSuccess) RecordWake(request, known.Value.SessionId ?? request.SessionId, arrived);
         // An End or a Leave that worked ends the record now (Deskbar task e88e67d0, bug 2). It used to stay Running until
         // the session had been missing from `claude agents` for ListLag (two minutes): meanwhile WantsStart refused every
         // new start of the task, and the client, seeing the row still running, joined the ended session again as live.
@@ -682,6 +685,30 @@ public sealed class RemoteHosting : IDisposable
         // the person on the client, and rows first would make the client take it for a silent end and ask where to start
         // it again.
         if (endedRecord) await SendRows().ConfigureAwait(false);
+    }
+
+    // A DELIVERED COMMENT'S WAKE (after report Deskbar-reports #166, which did the same for the Stop nudge's, ProxyReply.Wake).
+    // Every other wake the client sends a hosted session goes as a HostedAct Comment: the user's and the manager's comments,
+    // stall asks, watch nudges, deploy checks. The client records each in ITS ledger when HostedActDone comes back, but the
+    // session's transcript is written here, and this PC's usage digest, audit and alarm read this PC's transcripts against
+    // this PC's ledger (WakeLedger.Attribute), so without this entry they read every such turn as typed.
+    //
+    // Recorded only once the act was carried out (a refused one woke nothing, and would be blamed for the next typed turn),
+    // but stamped as it arrived, before Carry: a resume begins the turn inside Carry, and WakeLedger gives a turn the last
+    // entry recorded no later than it began. A comment left in the inbox of a session already in a turn is stamped during
+    // that turn and so goes to the next one, as the ledger intends. NOT CLOSED: two acts delivered together to a session
+    // this PC is still RESUMING (a burst sent on reconnect: one resumes, the next goes to the inbox while it settles) are
+    // both stamped before the resumed turn begins, so that turn takes the later one and the turn the inbox one starts reads
+    // as typed. The client's own ledger misreads the same burst; stamping an inbox delivery when its waiter hands it over
+    // would close it. A comment into the running turn (TurnAgeMs) is marked IntoTurn, as the
+    // client marks its own. A repeat of the act is answered from HostedActLedger before it gets here, so it is never
+    // recorded twice. The session id is this PC's (the book's), the one its transcript carries.
+    void RecordWake(HostedAct request, string sessionId, DateTimeOffset arrived)
+    {
+        if (request.Kind != HostedActKind.Comment || request.Wake is not { } name) return;
+        WakeLedger.ReasonNamed(name).Match(
+            reason => recordWake(new WakeEntry(arrived, sessionId, Maybe.From(request.TaskId), reason, IntoTurn: request.TurnAgeMs.HasValue)),
+            () => trace($"remote hosting: act {request.Id:N} names a wake this build does not know, {name}; not recorded"));
     }
 
     // The record the act ended, marked Ended from now (HostedBook.EndedByAct), saved; only while it is still that running
