@@ -28,3 +28,9 @@ switch turned it on. An empty log, or one with no `--- trace on` line, was not r
 
 The last three write only when their output CHANGES (the strips' event lines are one per
 event), so the log stays readable with tracing on all day. Leave them in; this is the third visit to two of these bugs.
+
+The tasks board also writes one line a minute while background pulses asked it to redraw
+(`TasksBoard.TraceCoalesced`, Deskbar task 2241c4ac): `tasks board: N background pulses asked
+for a redraw, M queued redraws drawn`. N minus M is the number of full `TasksBoard.View` builds
+the coalescing saved in that minute. M can be lower than the queued count, since a redraw the
+board started itself (a click, a filter) takes a queued one with it.

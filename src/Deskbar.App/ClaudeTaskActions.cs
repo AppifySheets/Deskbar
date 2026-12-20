@@ -368,7 +368,7 @@ public sealed class ClaudeTaskActions : IDisposable
     Maybe<TaskSession> GoesTo(TaskItem task) =>
         Latest is { HasValue: true } listed
             // A session waiting on a question at its start can be opened too (Open attaches to it, Deskbar-reports #32).
-            ? TaskViews.SessionToGoTo(task, s => s.Hosted ? HostedOpens(s) : ClaudeAgents.Runs(listed.Value, s.Id) || WaitingAtStart.Waits(s, listed.Value, seams.Unbegun, scheduler.Now) || seams.TranscriptExists(s))
+            ? TaskViews.SessionToGoTo(task, s => Opens(s, listed.Value))
             : TaskViews.SessionToGoTo(task);
 
     /// <summary>The thread's Open on one session and `task open-session`: what going to that session does.</summary>
@@ -466,19 +466,30 @@ public sealed class ClaudeTaskActions : IDisposable
     // on this. But the line's orange Claude icon and both lines' "Open Claude" menu items went by IsClaudes alone, so they
     // still offered Open Claude, whose click only wrote a trace line. Every place now asks this instead, and a task whose
     // session cannot come back offers Start Claude on this there, as its thread does.
+    //
+    // ONE PASS OVER THE SESSIONS (Deskbar task 2241c4ac). The board asks this for every Claude task's line on every redraw,
+    // and the 2.6.278 trace put it high in TasksBoard.View. It used to pick the session through GoesTo (sorting the
+    // sessions by the thread's last word and trying `Opens` on each until one passed) and then ask `Opens` again of the one
+    // picked. With a list the two questions are the same one: GoesTo picks the first session `Opens` passes, falling back
+    // to one it did not pass, so the session picked opens exactly when ANY of the task's sessions does. Any needs no
+    // order, so neither the sort nor the second ask happen. Without a list GoesTo picks by the hooks' order alone and only
+    // a hosted session is judged (by its server), as before.
     public bool CanOpen(TaskItem task) =>
-        GoesTo(task).Map(session =>
-                // A hosted session only by its server (OpenHosted): its transcript here is the mirror, which says nothing
-                // about whether there is a session to attach to.
-                session.Hosted ? HostedOpens(session)
-                : Latest is not { HasValue: true } listed
-                // Running, not merely listed (task 7e59e27c): Open resumes a row with no process, which needs the transcript,
-                // so such a row answers through TranscriptExists like an unlisted session.
-                || ClaudeAgents.Runs(listed.Value, session.Id)
-                // One waiting on a question at its start opens too (Deskbar-reports #32): Open attaches a window to it.
-                || WaitingAtStart.Waits(session, listed.Value, seams.Unbegun, scheduler.Now)
-                || seams.TranscriptExists(session))
-            .GetValueOrDefault(false);
+        Latest is { HasValue: true } listed
+            ? task.Sessions.Where(s => !s.Moved).Any(s => Opens(s, listed.Value))
+            // A hosted session only by its server (OpenHosted): its transcript here is the mirror, which says nothing
+            // about whether there is a session to attach to.
+            : TaskViews.SessionToGoTo(task).Map(s => !s.Hosted || HostedOpens(s)).GetValueOrDefault(false);
+
+    // Whether Open Claude can open this one session, judged by the latest list: a hosted one by its server; any other one
+    // when it runs (task 7e59e27c: running, not merely listed, since Open resumes a row with no process, which needs the
+    // transcript), waits on a question at its start (Deskbar-reports #32: Open attaches a window to it), or has its
+    // transcript on disk to resume from. GoesTo and CanOpen both go by it, so they never disagree.
+    bool Opens(TaskSession session, IReadOnlyCollection<ClaudeAgent> listed) =>
+        session.Hosted ? HostedOpens(session)
+        : ClaudeAgents.Runs(listed, session.Id)
+          || WaitingAtStart.Waits(session, listed, seams.Unbegun, scheduler.Now)
+          || seams.TranscriptExists(session);
 
     // A session on the paired server that Open Claude can attach to over SSH (OpenHosted): its server is paired and its
     // rows still list it running.

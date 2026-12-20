@@ -3423,7 +3423,8 @@ public partial class App : Application
             .Subscribe(_ =>
             {
                 floatingBar?.RepaintHosted();
-                if (tasksBoard is { IsOpen: true } board) board.Refresh();
+                // Coalesced with the board's other background pulses (TasksBoard.Coalesce.cs).
+                if (tasksBoard is { IsOpen: true } board) board.RefreshSoon();
             });
 
         // Petre's comment on a task reaches its Claude session, waking it if idle (CommentWaker; plan
@@ -4788,6 +4789,10 @@ public partial class App : Application
                 mcpPick: (id, ticked) => mcpQuestions?.Pick(id, ticked) ?? Result.Failure(Core.Tasks.McpQuestion.NoLongerWaits),
                 // One usage pace per redraw instead of one per row (Deskbar task 2a1368dd, ClaudeSessions.DrawPass).
                 drawPass: () => claudeSessions?.DrawPass() ?? System.Reactive.Disposables.Disposable.Empty,
+                // One redraw per burst of background pulses (Deskbar task 2241c4ac, TasksBoard.Coalesce.cs): queued at
+                // DataBind, below the Normal-priority pulses already queued (so they join it) and above Render (so the
+                // change still lands in the frame it happened in).
+                redrawLater: redraw => Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.DataBind, redraw),
                 // The comment boxes' "/" list of skills (task 29bdd158): the skills where the task's session runs.
                 taskSkills: TaskSkillsOf,
                 taskMentions: TaskMentionsOf,
