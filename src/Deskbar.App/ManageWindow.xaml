@@ -342,6 +342,14 @@
                         <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Opacity="0.75"
                                    Text="The bar's amber dot shows them instead."/>
                         <TextBlock x:Name="QuietTaskbarNote" TextWrapping="Wrap" Margin="20,2,0,0" Opacity="0.75" Visibility="Collapsed"/>
+                        <!-- Parking task windows (AppState.ParkTaskWindows, Deskbar task 878ffef8, TaskWindowParking): a task
+                             window whose task does not need you goes to its group's Parked workspace and comes back when
+                             the task asks. On by default; unticked, the parked windows come back within a minute. -->
+                        <CheckBox x:Name="ParkTaskWindowsBox" Margin="0,6,0,0"
+                                  Content="Park task windows that don't need you"
+                                  Checked="OnParkTaskWindowsToggled" Unchecked="OnParkTaskWindowsToggled"/>
+                        <TextBlock TextWrapping="Wrap" Margin="20,2,0,0" Opacity="0.75"
+                                   Text="A task's window left alone for ten minutes, while Claude works or the task is snoozed or done, moves to its group's Parked workspace. It comes back when the task asks you something."/>
                         <!-- Tiling (AppState.TileGap; docs/superpowers/specs/2026-11-08-tiling-design.md). There is no on/off
                              box: tiling is always available and a workspace is tiled with the tile button at the top of the
                              bar (Petre, 2026-11-19: "enable tiling in the settings and remove it as an option; it's enough to

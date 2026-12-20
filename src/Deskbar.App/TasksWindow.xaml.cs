@@ -3742,8 +3742,9 @@ public partial class TasksWindow : Window
         finally { stopAndSend.Remove(id); }
     }
 
-    // Whether Post has anything to post from the box: words, pictures, files or a recording.
-    bool HasSomethingToPost(Guid id) =>
+    // Whether Post has anything to post from the box: words, pictures, files or a recording. Internal for a task window in
+    // the Inbox look, whose page this draws: a window holding an unsent reply never parks (TaskWindowParking, task 878ffef8).
+    internal bool HasSomethingToPost(Guid id) =>
         !string.IsNullOrWhiteSpace(CommentDraft(id)) || PendingImages(id).Count > 0 || PendingFiles(id).Count > 0 || PendingRecordings(id).Count > 0;
 
     // The Stop beside send (task e58a63c4): a white square on a round grey disc, send's size, the stop face chat apps use. Grey

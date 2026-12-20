@@ -130,6 +130,16 @@ public sealed record Workspace(Guid Id, string Name, Guid? DesktopId, string? Co
     // migration.
     public bool Spill { get; init; }
 
+    // A PARKED WORKSPACE (Deskbar task 878ffef8): where the task windows of one workspace group wait while their tasks
+    // do not need Petre (TaskWindowParking, WorkspaceManager.Parking.cs). One per group, in that group; for a workspace
+    // in no group, one right below it, with BrokenOutFrom naming it. Always a throwaway as well (BrokenOut), so it goes
+    // once its last window has gone back, and a rename makes it a proper workspace and clears this too. Left out of the
+    // Win+Ctrl+Tab switcher (ByRecentUse) unless it is in front.
+    //
+    // Persisted, so a parked workspace still counts as one after a restart; an init property defaulting to false, so a
+    // state.json without the key loads unchanged.
+    public bool Parking { get; init; }
+
     // FOLDERS NOT TO OFFER (Deskbar task fe32c1a1, Petre: "offered folders should allow changing, possibly through right
     // click on the workspace"). While the workspace has no Folder, a task on it with no session yet is offered folders
     // GUESSED from earlier sessions and open editors (ClaudeStart.NewTaskFolders), and one stray session in an odd folder

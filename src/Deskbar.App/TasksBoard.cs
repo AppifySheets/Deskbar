@@ -887,7 +887,10 @@ public sealed partial class TasksBoard : IDisposable
             // window's own minute tick only rewrites the times on the lines. Without this, on a quiet machine nothing
             // rebuilt the view after midnight, and yesterday's tasks stayed under "Today". A minute's check of the
             // local date is enough: the redraw is skipped by the window when nothing drawn changed.
-            Observable.Interval(TimeSpan.FromMinutes(1)).Subscribe(_ => OnUiThread(RefreshOnNewDay)));
+            Observable.Interval(TimeSpan.FromMinutes(1)).Subscribe(_ => OnUiThread(RefreshOnNewDay)),
+            // PARKING'S TICK (task 878ffef8, TasksBoard.Parking.cs): a task window untouched for ten minutes whose task
+            // does not need Petre goes to its group's Parked workspace. A minute is fine enough for a ten-minute wait.
+            Observable.Interval(TimeSpan.FromMinutes(1)).Subscribe(_ => OnUiThread(() => ParkWindows(mayPark: true))));
         shownDay = DateOnly.FromDateTime(this.now().LocalDateTime);
     }
 
@@ -1239,6 +1242,9 @@ public sealed partial class TasksBoard : IDisposable
         if (window.IsOpen) window.Present(lastView = Drawn(View()));
         RefreshManagerDock();
         RefreshTaskWindows();
+        // A task that asks again calls its parked window back (TasksBoard.Parking.cs, task 878ffef8); parking itself
+        // waits for the minute's tick.
+        ParkWindows(mayPark: false);
     }
 
     // --- task windows (task dca4ebeb) ---------------------------------------------------------------------------------
@@ -1313,12 +1319,16 @@ public sealed partial class TasksBoard : IDisposable
             var window = shown;
             shown.PlaceChanged = place =>
             {
-                if (!OnTiledWorkspace(window.EnsureHandle())) _ = manager.SaveTaskWindow(place);
+                // Nor while it waits on a Parked workspace (task 878ffef8): a window parked from a tiled workspace keeps
+                // its tile's rectangle there, and that is the grid's choice too.
+                if (!OnTiledWorkspace(window.EnsureHandle()) && !OnParkedWorkspace(window.EnsureHandle())) _ = manager.SaveTaskWindow(place);
                 RememberOpenWindows();
             };
             shown.Leaving = () =>
             {
                 taskWindows.Remove(id);
+                // A closed window is not parked anywhere (task 878ffef8).
+                parkedFrom.Remove(id);
                 if (lastTaskWindow == id) lastTaskWindow = null;
                 // A close from this window waiting on a menu has no window left to close (see CLOSE IN A TASK WINDOW).
                 if (windowCloseWaitsOnMenu == id) windowCloseWaitsOnMenu = null;
@@ -1427,6 +1437,8 @@ public sealed partial class TasksBoard : IDisposable
     public int RestoreWindows()
     {
         var reopened = manager.State.OpenTaskWindows.Where(w => tasks.Board.Tasks.Any(t => t.Id == w.Task)).ToList();
+        // A window left parked goes back where it came from when its task asks (TasksBoard.Parking.cs, task 878ffef8).
+        reopened.Where(w => w.ParkedFrom is not null).ToList().ForEach(w => parkedFrom[w.Task] = w.ParkedFrom!.Value);
         // Not listed again one by one while they open: a window just shown sits on the desktop in front until it is put
         // back (PutTaskWindowBack, a little later), and listing it then would save that desktop's workspace as its own.
         restoring = true;
@@ -1477,9 +1489,11 @@ public sealed partial class TasksBoard : IDisposable
                     var was = before.FirstOrDefault(w => w.Task == pair.Key);
                     var workspace = (WorkspaceOfWindow?.Invoke(pair.Value.EnsureHandle()) ?? Maybe<Guid>.None)
                         .Map(id => (Guid?)id).GetValueOrDefault(was?.Workspace);
+                    // Where a parked window goes back to (task 878ffef8), so a restart keeps it.
+                    var parkedFromHere = parkedFrom.TryGetValue(pair.Key, out var left) ? left : (Guid?)null;
                     return pair.Value.Place() is { } now
-                        ? new OpenTaskWindow(pair.Key, now.Place, workspace, now.Minimized)
-                        : was is null ? null : was with { Workspace = workspace };
+                        ? new OpenTaskWindow(pair.Key, now.Place, workspace, now.Minimized) { ParkedFrom = parkedFromHere }
+                        : was is null ? null : was with { Workspace = workspace, ParkedFrom = parkedFromHere };
                 }).OfType<OpenTaskWindow>().ToList();
                 if (shutDown || restoring) return;
                 _ = manager.SaveOpenTaskWindows(open.Where(w => taskWindows.ContainsKey(w.Task)).ToList());

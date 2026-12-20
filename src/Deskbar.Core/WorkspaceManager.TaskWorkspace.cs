@@ -99,13 +99,16 @@ public sealed partial class WorkspaceManager
     //
     // `from`: the workspace that was in front, recorded as Workspace.BrokenOutFrom so a task added while standing in
     // the throwaway goes there instead (TaskHomeOf, task 81f2c1ae). None for an unnamed desktop.
-    Workspace MarkThrowaway(Workspace made, Maybe<Workspace> from, bool holdsThroughGrace = false)
+    //
+    // `parking`: the workspace is also its group's Parked workspace (Workspace.Parking, task 878ffef8), set in the same
+    // persist so no reader ever sees a parked workspace that is not yet marked one.
+    Workspace MarkThrowaway(Workspace made, Maybe<Workspace> from, bool holdsThroughGrace = false, bool parking = false)
     {
         throwawayGraceUntil[made.Id] = now() + ThrowawayGrace;
         if (holdsThroughGrace) graceHolds.Add(made.Id);
         var origin = OriginOf(from);
-        Persist(State with { Workspaces = State.Workspaces.Select(w => w.Id == made.Id ? w with { BrokenOut = true, BrokenOutFrom = origin } : w).ToList() });
-        return State.Workspaces.FirstOrDefault(w => w.Id == made.Id) ?? made with { BrokenOut = true, BrokenOutFrom = origin };
+        Persist(State with { Workspaces = State.Workspaces.Select(w => w.Id == made.Id ? w with { BrokenOut = true, BrokenOutFrom = origin, Parking = parking } : w).ToList() });
+        return State.Workspaces.FirstOrDefault(w => w.Id == made.Id) ?? made with { BrokenOut = true, BrokenOutFrom = origin, Parking = parking };
     }
 
     // An emptied throwaway's removal (RemoveEmptiedBreakOuts): RemoveWorkspace, then a group of one it had joined is put
