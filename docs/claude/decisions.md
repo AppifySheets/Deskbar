@@ -46,6 +46,13 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
 
 ## Decisions
 
+- **Projects are the bar's groups** (task 715d31b6, 2026-12-20, Petre: "GPH is the project that
+  needs the snooze and other goodies; projects in the settings is not needed, just use the
+  workspace groups"). The first design kept projects as a list of their own in Settings, arguing
+  that a project is about attention and a group about layout; in use it was a second copy of the
+  groups, and GPH, a group already, never got its line. So `AppState.Projects` is worked out from
+  the groups (`TaskProjects.FromGroups`), the project's id is the group's id, and there is no
+  Settings page or `project set` to edit them. Do not bring back a separate list.
 - **A PR never touches the version, and each release is one more than the last** (issue #327,
   then task 32690a7e). Nerdbank.GitVersioning builds the version from `version.json`, which in the
   repository holds only the `major.minor` line, so a local build is `major.minor.<git height>`.

@@ -134,6 +134,7 @@ Each has its reasoning in [decisions](docs/claude/decisions.md) or the code comm
 - **Bar rows**: icons from the left, the name in a fixed 58 DIP gutter on the right, every row
   laid over every known screen in equal lanes with a hairline between. Auto and shared-width
   gutters were tried and rejected.
+- **Projects are the bar's groups** (`TaskProjects.FromGroups`): no separate list in Settings.
 - **Groups** share one colour, caption, lane and bracket. Child workspaces were removed and load
   as groups.
 - **The window list has three places** (`AppState.WindowListPlace`); the screens, a

@@ -3,15 +3,11 @@ using Deskbar.Core.Tasks;
 
 namespace Deskbar.Core.Control;
 
-// `deskbar.cmd project ...`: the remote twin of Settings' Projects block and of the project line in the Inbox (step 1 of
-// the project assistant design, 2026-12-16; Tasks/TaskProjects.cs has the model, Tasks/InboxProjects.cs the Inbox side).
-// Projects take workspace NAMES here and are kept by id, so a workspace renamed later stays in its project.
-//   list                          every project as JSON: name, workspaces, open
-//   set <name> <workspace>...     make the project hold exactly these workspaces (taken out of any other project)
-//   remove <name>                 remove a project; its workspaces go back to the Inbox as before
-//   rename <name> <new name>      rename a project
-//   suggest [--apply]             the first guess from the design (TaskProjects.Suggested), resolved against the bar;
-//                                 --apply adds the ones it can. Nothing is ever seeded without this or Settings' button
+// `deskbar.cmd project ...`: the remote twin of the project line in the Inbox (step 1 of the project assistant design,
+// 2026-12-16; Tasks/TaskProjects.cs has the model, Tasks/InboxProjects.cs the Inbox side). A project is one of the bar's
+// groups (Deskbar task 715d31b6), named by its group's name, so there is nothing here to make, rename or remove one:
+// `set`, `remove`, `rename` and `suggest` went with Settings' Projects page. Group the workspaces on the bar instead.
+//   list                          every project as JSON: name, workspaces, open, snoozedUntil, weekends
 //   open|fold <name>              the click on a project's line in the Inbox: show or hide its tasks
 //   merge-commands <name>         the project's pull requests waiting on his merge, and the gh commands that merge
 //                                 them. Prints them; never merges anything. Once the twin of a button on the project's
@@ -30,12 +26,9 @@ public sealed partial class RemoteControl
     ControlReply Project(string[] rest) => rest switch
     {
         ["list"] => Success(ProjectsAsJson()),
-        ["set", var name, .. var workspaces] when workspaces.Length > 0 => ProjectSet(name, workspaces),
-        ["remove", var name] => SaveProjects(TaskProjects.Remove(manager.State.Projects, name)),
-        ["rename", var name, var newName] => SaveProjects(TaskProjects.Rename(manager.State.Projects, name, newName)),
-        ["suggest"] => Success(Suggestions()),
-        ["suggest", "--apply"] => SaveProjects(Result.Success(TaskProjects.WithSuggested(manager.State.Projects,
-            TaskProjects.Suggest(manager.State.Projects, name => FindWorkspace(name).Map(w => w.Id)), Guid.NewGuid))),
+        // The verbs that edited Settings' list, answered with where projects come from now rather than "wrong arguments".
+        ["set" or "remove" or "rename" or "suggest", ..] => ControlReply.Fail(
+            "Projects are the bar's groups now: group the workspaces on the bar to make one, and rename or ungroup the group to change it."),
         ["open", var name] => ProjectOpen(name, true),
         ["fold", var name] => ProjectOpen(name, false),
         ["merge-commands", var name] => ProjectMergeCommands(name),
@@ -49,15 +42,6 @@ public sealed partial class RemoteControl
                 .Match(until => ProjectSnooze(name, (s, _) => ProjectSnoozes.Snoozed(s, until)), ControlReply.Fail),
         _ => ControlReply.Fail($"Wrong arguments for project.\n{ProjectUsage()}"),
     };
-
-    // Every workspace must exist, or nothing changes (as `move` refuses when one selector does not match).
-    ControlReply ProjectSet(string name, string[] workspaces) =>
-        workspaces.Select(WorkspaceNamed).Combine("\n")
-            .Bind(found => TaskProjects.Set(manager.State.Projects, name, found.Select(w => w.Id).ToArray(), Guid.NewGuid))
-            .Match(projects => SaveProjects(Result.Success(projects)), ControlReply.Fail);
-
-    ControlReply SaveProjects(Result<IReadOnlyList<TaskProject>> projects) =>
-        projects.Bind(list => manager.SaveProjects(list)).Match(() => Success(ProjectsAsJson()), ControlReply.Fail);
 
     // The merge loop's card for a project (MergeLoop.Message), over the repositories the project owns: those its tasks have
     // pull requests in that no other project's tasks have more in (Deskbar task 20813a7f).
@@ -107,14 +91,6 @@ public sealed partial class RemoteControl
         snoozedUntil = ProjectSnoozing.SleepsUntil(manager, p.Id, DateTimeOffset.Now, TimeZoneInfo.Local.GetUtcOffset)
             .Map(u => (DateTimeOffset?)u).GetValueOrDefault(),
         weekends = manager.State.ProjectSnoozes?.GetValueOrDefault(p.Id)?.Weekends ?? false,
-    }).ToArray();
-
-    object Suggestions() => TaskProjects.Suggest(manager.State.Projects, name => FindWorkspace(name).Map(w => w.Id)).Select(s => new
-    {
-        name = s.Name,
-        adds = s.Adds,
-        workspaces = s.Workspaces.Select(id => manager.State.Workspaces.First(w => w.Id == id).Name).ToArray(),
-        skipped = s.Skipped,
     }).ToArray();
 
     static string ProjectUsage() => string.Join("\n", ControlUsage.Sections.SelectMany(s => s.Commands)

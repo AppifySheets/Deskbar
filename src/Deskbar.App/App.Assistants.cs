@@ -7,9 +7,10 @@ namespace Deskbar.App;
 
 // THE PROJECT ASSISTANTS IN THE APP (step 2 of the project assistant design, approved on 2026-12-16; plan
 // docs/superpowers/plans/2026-12-16-project-assistants.md). The single manager is retired: each project
-// (AppState.Projects) gets its own assistant, a ManagerActions built for that project, kept in step with the list (a
-// project added gets one, a project removed has its instance disposed; its record went with the project,
-// WorkspaceManager.SaveProjects). They sleep: each wakes itself only when its project's tasks newly need the user
+// (AppState.Projects, which since Deskbar task 715d31b6 are the bar's groups) gets its own assistant, a ManagerActions
+// built for that project, kept in step with the list on every state change (a group made on the bar gets one, a group
+// removed or emptied has its instance disposed; its record stays in AppState.Assistants under the group's id, read again
+// if the group comes back). They sleep: each wakes itself only when its project's tasks newly need the user
 // (ManagerActions.AssistantTick), or when he writes to it from its page or the project line's actions.
 //
 // THE ONE SHOWN: the manager page and its dock show one assistant at a time, the one last opened from a project's line

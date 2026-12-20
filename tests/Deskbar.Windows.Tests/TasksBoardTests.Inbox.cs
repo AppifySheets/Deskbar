@@ -3090,8 +3090,8 @@ public partial class TasksBoardTests
         using var t = Build();
         var gepha = t.Tasks.AddNote("GEPHA one", t.Gepha).Value.Id;
         var sparrow = t.Tasks.AddNote("Sparrow one", t.Sparrow).Value.Id;
-        var project = Guid.NewGuid();
-        Assert.True(t.Harness.Manager.SaveProjects([new TaskProject(project, "Org", [t.Gepha])]).IsSuccess);
+        // A project is a bar group now: "Org" starts with GEPHA, and Sparrow joins it below.
+        var project = t.Harness.Manager.CreateGroup("Org", t.Gepha).Value.Id;
         t.Controller.Show();
         ChooseInbox(t);
         t.Window.ChooseInboxTab(InboxTab.Notes);
@@ -3099,7 +3099,7 @@ public partial class TasksBoardTests
         Assert.False(Drawn(gepha));
         Assert.True(Drawn(sparrow));
 
-        Assert.True(t.Harness.Manager.SaveProjects([new TaskProject(project, "Org", [t.Gepha, t.Sparrow])]).IsSuccess);
+        Assert.True(t.Harness.Manager.MoveIntoGroup(t.Sparrow, project).IsSuccess);
 
         Assert.False(Drawn(sparrow));
     });

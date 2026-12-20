@@ -158,10 +158,13 @@ public class ManagerActionsTests
         /// <param name="wakes">Wire the event wakes (the board and the inbox), as the App does.</param>
         /// <param name="board">The tasks the board starts with.</param>
         /// <param name="recordWake">Where the wake ledger's entries go.</param>
-        /// <param name="project">Build the manager as this project's assistant (ManagerActions' `project`).</param>
-        public Rig(bool wakes = false, TaskBoard? board = null, Action<WakeEntry>? recordWake = null, Guid? project = null)
+        /// <param name="project">Build the manager as the assistant of project "P", the bar group of GEPHA made here (a project is a group, so its id exists only once the group does; ManagerActions' `project`).</param>
+        public Rig(bool wakes = false, TaskBoard? board = null, Action<WakeEntry>? recordWake = null, bool project = false)
         {
             Clock.AdvanceTo(Origin.UtcTicks);
+            // The project's id is its group's id, so the group is made first and the id handed to ManagerActions.
+            Guid? projectId = project ? Harness.Manager.CreateGroup("P", Gepha).Value.Id : null;
+            ProjectP = projectId ?? Guid.Empty;
             Tasks = new TaskService(new MemoryStore(board), () => Clock.Now);
             Tasks.Load();
             Inbox = new CommentInbox(InboxFolder, () => Clock.Now);
@@ -190,9 +193,12 @@ public class ManagerActionsTests
                 Tell = Told.Add,
             }, Clock);
             Manager = wakes
-                ? new ManagerActions(Harness.Manager, Sessions, Actions, StateDir, Shim, Clock, () => Today, tasks: Tasks, inbox: Inbox, recordWake: recordWake, project: project)
-                : new ManagerActions(Harness.Manager, Sessions, Actions, StateDir, Shim, Clock, () => Today, project: project);
+                ? new ManagerActions(Harness.Manager, Sessions, Actions, StateDir, Shim, Clock, () => Today, tasks: Tasks, inbox: Inbox, recordWake: recordWake, project: projectId)
+                : new ManagerActions(Harness.Manager, Sessions, Actions, StateDir, Shim, Clock, () => Today, project: projectId);
         }
+
+        // Project "P"'s id (its group's), when built with `project`.
+        public Guid ProjectP { get; }
 
         public Guid Gepha => Harness.Manager.State.Workspaces.Single(w => w.Name == "GEPHA").Id;
 
@@ -443,14 +449,12 @@ public class ManagerActionsTests
 
     // PROJECT ASSISTANTS (step 2, ManagerActions' `project`). A rig whose ManagerActions is the assistant of one project "P"
     // holding the GEPHA workspace; a second project "Q" holds a workspace the assistant must not watch.
-    static readonly Guid ProjectP = Guid.Parse("0a551a47-0000-0000-0000-00000000000a");
-    static readonly Guid ProjectQ = Guid.Parse("0a551a47-0000-0000-0000-00000000000b");
 
     static Rig AssistantRig(out Guid other)
     {
-        var rig = new Rig(wakes: true, project: ProjectP);
+        var rig = new Rig(wakes: true, project: true);
         var otherWorkspace = rig.Harness.Manager.AddWorkspace("Elsewhere").Value.Id;
-        Assert.True(rig.Harness.Manager.SaveProjects([new TaskProject(ProjectP, "P", [rig.Gepha]), new TaskProject(ProjectQ, "Q", [otherWorkspace])]).IsSuccess);
+        Assert.True(rig.Harness.Manager.CreateGroup("Q", otherWorkspace).IsSuccess);
         other = otherWorkspace;
         return rig;
     }
@@ -469,13 +473,13 @@ public class ManagerActionsTests
     public void An_assistants_click_starts_it_in_its_own_folder_and_stores_the_record_on_the_project()
     {
         using var rig = AssistantRig(out _);
-        var folder = ManagerSession.AssistantFolderIn(rig.StateDir, ProjectP);
+        var folder = ManagerSession.AssistantFolderIn(rig.StateDir, rig.ProjectP);
 
         Assert.True(rig.Manager.Open().IsSuccess);
         rig.Settle();
 
         var start = Assert.Single(rig.Cli.Acts);
-        var name = ManagerSession.AssistantName("P", ProjectP);
+        var name = ManagerSession.AssistantName("P", rig.ProjectP);
         Assert.Equal(folder, start.Folder);
         Assert.StartsWith(rig.Folder, folder);
         Assert.NotEqual(rig.Folder, folder);
@@ -483,7 +487,7 @@ public class ManagerActionsTests
         Assert.Equal(name, start.Arguments[start.Arguments.ToList().IndexOf("--remote-control") + 1]);
         Assert.Equal(ManagerSession.Briefing(rig.ShimForward, "P"), File.ReadAllText(Path.Combine(folder, ManagerSession.BriefingFile)));
         Assert.Null(rig.Harness.Manager.State.Manager);
-        var stored = Assert.Contains(ProjectP, rig.Harness.Manager.State.Assistants!);
+        var stored = Assert.Contains(rig.ProjectP, rig.Harness.Manager.State.Assistants!);
         Assert.Equal(rig.Cli.NextId, stored.SessionId);
         Assert.Equal(Today, stored.Day);
     }
@@ -499,7 +503,7 @@ public class ManagerActionsTests
         rig.Manager.Tick([]);
         rig.Settle();
 
-        var watch = Assert.Contains(ProjectP, rig.Harness.Manager.State.AssistantWatches!);
+        var watch = Assert.Contains(rig.ProjectP, rig.Harness.Manager.State.AssistantWatches!);
         Assert.Single(watch.Seen);
         Assert.Null(watch.LastWake);
         Assert.Empty(rig.Cli.Acts);
@@ -523,13 +527,13 @@ public class ManagerActionsTests
         rig.Settle();
 
         var start = Assert.Single(rig.Cli.Acts);
-        Assert.Equal(ManagerSession.AssistantFolderIn(rig.StateDir, ProjectP), start.Folder);
+        Assert.Equal(ManagerSession.AssistantFolderIn(rig.StateDir, rig.ProjectP), start.Folder);
         var message = start.Arguments[start.Arguments.ToList().IndexOf("--") + 1];
         Assert.StartsWith("Deskbar wake.", message);
         Assert.Contains("Fresh question", message);
         Assert.DoesNotContain("Already asking", message);
-        Assert.NotNull(rig.Harness.Manager.State.AssistantWatches![ProjectP].LastWake);
-        Assert.Contains(ProjectP, rig.Harness.Manager.State.Assistants!);
+        Assert.NotNull(rig.Harness.Manager.State.AssistantWatches![rig.ProjectP].LastWake);
+        Assert.Contains(rig.ProjectP, rig.Harness.Manager.State.Assistants!);
     }
 
     // A question on a task of ANOTHER project's workspace, or of no project's, is not this project's news: nothing wakes.
@@ -548,8 +552,8 @@ public class ManagerActionsTests
         rig.Settle();
 
         Assert.Empty(rig.Cli.Acts);
-        Assert.Null(rig.Harness.Manager.State.AssistantWatches![ProjectP].LastWake);
-        Assert.Empty(rig.Harness.Manager.State.AssistantWatches[ProjectP].Seen);
+        Assert.Null(rig.Harness.Manager.State.AssistantWatches![rig.ProjectP].LastWake);
+        Assert.Empty(rig.Harness.Manager.State.AssistantWatches[rig.ProjectP].Seen);
     }
 
     static void AssertAttachedOnTheWorkspaceInFront(Rig rig, string sessionId)

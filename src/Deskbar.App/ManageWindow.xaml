@@ -416,24 +416,8 @@
                 </DockPanel>
             </TabItem>
             <TabItem Header="Tasks" Style="{StaticResource NavCaption}"/>
-            <!-- PROJECTS has a page of its own, first under Tasks (Petre, on v2.6.264: "where's projects?"; it was first
-                 put at the foot of the GitHub page, where nobody looks for it). -->
-            <TabItem x:Name="ProjectsTabItem" Header="Projects">
-                <DockPanel Margin="16,0,8,8">
-                    <ScrollViewer x:Name="ProjectsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="0,4,8,12">
-                        <!-- PROJECTS (step 1 of the project assistant design, 2026-12-16; ManageWindow.Projects.cs; Core's
-                             TaskProjects and InboxProjects; AppState.Projects). A project is a name and a set of workspaces;
-                             the Inbox folds each project's tasks under one line at the top. The rows are built in code: one per
-                             project (name, workspaces, Save, Remove), a blank one to add, and the suggested projects' button,
-                             which only ever adds what it is asked to. `deskbar.cmd project` is its twin. -->
-                        <TextBlock TextWrapping="Wrap" Opacity="0.75"
-                                   Text="A project groups workspaces. The Inbox shows one line per project at the top, with what waits on you there and the first things to do, and folds the project's tasks under it until you click it. A workspace can be in one project; one in none shows in the Inbox as before. Type the workspaces' names separated by commas."/>
-                        <StackPanel x:Name="ProjectsPanel" Margin="0,6,0,0"/>
-                    </StackPanel>
-                    </ScrollViewer>
-                </DockPanel>
-            </TabItem>
+            <!-- No Projects page since Deskbar task 715d31b6 (2026-12-20, "projects in the settings is not needed, just use
+                 the workspace groups"): the projects are the bar's groups (Core's TaskProjects.FromGroups). -->
             <TabItem x:Name="ClaudeTabItem" Header="Claude Code">
                 <DockPanel Margin="16,0,8,8">
                     <ScrollViewer x:Name="ClaudeScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">

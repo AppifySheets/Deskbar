@@ -923,11 +923,21 @@ public sealed record AppState(
     // so a reload would never equal what was saved. An empty default, so an older file loads with nothing folded.
     public IReadOnlyList<Guid> InboxFoldedWorkspaces { get; init; } = [];
 
-    // The projects (step 1 of the project assistant design, 2026-12-16; Tasks/TaskProjects.cs has the model): each a name
-    // and a set of the bar's workspaces by id, in the order their lines are drawn at the top of the Inbox
-    // (InboxProjects). Set from Settings or `deskbar.cmd project set`; nothing is seeded, so an older file loads with none
-    // and the Inbox is drawn as before.
-    public IReadOnlyList<TaskProject> Projects { get; init; } = [];
+    // The projects (step 1 of the project assistant design, 2026-12-16; Tasks/TaskProjects.cs has the model): since Deskbar
+    // task 715d31b6 (2026-12-20, "just use the workspace groups") they are the bar's groups, worked out on every read
+    // (TaskProjects.FromGroups), in the order their lines are drawn at the top of the Inbox (InboxProjects). Never written
+    // to state.json: a group renamed, made, emptied or removed on the bar is the project renamed, made or gone at once,
+    // with nothing to keep in step. Cheap: a pass over the workspaces (a few dozen).
+    [JsonIgnore]
+    public IReadOnlyList<TaskProject> Projects => TaskProjects.FromGroups(Workspaces, Groups);
+
+    // LEGACY, read once: the projects as Settings kept them before they became the bar's groups (2026-12-16 to
+    // 2026-12-20), under the key "Projects" they were written with. Migrated's ProjectsOntoGroups moves what hung off each
+    // one's id to its group's id and clears this, so it is null in everything this build writes (WhenWritingNull keeps the
+    // key out of new files), as Group.AnchorWorkspaceId is.
+    [JsonPropertyName("Projects")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<TaskProject>? LegacyProjects { get; init; }
 
     // The projects open in the Inbox (InboxProjects): a project's tasks are folded under its line by default, and a click
     // on the line opens it until the next click. The OPEN ones are kept, not the folded ones, so a project starts folded.
@@ -943,8 +953,8 @@ public sealed record AppState(
     // docs/superpowers/plans/2026-12-16-project-assistants.md). Each project has its own assistant, the manager machinery
     // limited to that project, running in its own folder under the manager folder (ManagerSession.AssistantFolderIn).
     // Its day's record is kept here by project id, the same ManagerRecord the single manager kept in Manager above, which
-    // nothing writes once the assistants run. A project removed leaves an entry nothing reads, dropped at the next save of
-    // the projects (WorkspaceManager.SaveProjects). Null in every state.json that predates the assistants: none.
+    // nothing writes once the assistants run. A group removed from the bar leaves an entry nothing reads (small, one per
+    // group there ever was). Null in every state.json that predates the assistants: none.
     public IReadOnlyDictionary<Guid, Tasks.ManagerRecord>? Assistants { get; init; }
 
     // Each project's do-next list as its assistant last wrote it (`task project-next -`, TaskProjects.ProjectNext), by
@@ -1118,14 +1128,51 @@ public sealed record AppState(
         };
     }
 
-    // Brings any state.json, however old, up to the current shape. Two steps, each a no-op when it has
+    // Brings any state.json, however old, up to the current shape. Three steps, each a no-op when it has
     // nothing to do, so running the whole thing twice changes nothing the second time (the manager
     // persists after loading and the next load migrates again).
     //
     //   1. GroupsFromParentIds: the pre-groups ParentId nesting becomes groups. Today's behaviour, and
     //      what it produces still carries the legacy anchor.
     //   2. WithoutAnchors: child workspaces are gone, so an anchored group becomes a plain named group.
-    public AppState Migrated() => GroupsFromParentIds().WithoutAnchors();
+    //   3. ProjectsOntoGroups: the projects Settings kept become the bar's groups (Deskbar task 715d31b6).
+    //      After the group steps, so it matches against the groups as they will be drawn.
+    public AppState Migrated() => GroupsFromParentIds().WithoutAnchors().ProjectsOntoGroups();
+
+    // Moves what hung off each old project's id (LegacyProjects, from Settings) to the id of the group it becomes
+    // (TaskProjects.MatchGroup: same name, else most shared workspaces): open in the Inbox, its snooze, its assistant's
+    // day record, wake memory and do-next list. Then clears the old list, so a second run is a no-op.
+    //
+    // A project no group matches (on Petre's machine Infra and Personal, which were never groups on the bar) is dropped
+    // with everything that hung off it. When two old projects match one group, the earlier in the old list wins and the
+    // later's entries are dropped, so one group never ends up with two records.
+    //
+    // THE SNOOZE comes over with its applied marks cleared (AppliedUntil, AppliedAt): its tasks carry the OLD id in
+    // TaskItem.SleepsWithProject, so the first sweep must take every open task again and write the group's id on them
+    // (TaskBoard.Takes skips only a task already marked with the same project and end). Tasks marked with a dropped
+    // project keep their own snooze time and wake when it runs out, as any snoozed task does.
+    AppState ProjectsOntoGroups()
+    {
+        if (LegacyProjects is null) return this;
+        var groups = Projects;
+        // Old id -> new id, first match wins for each group (see above).
+        var map = LegacyProjects
+            .Select(p => (Old: p.Id, New: TaskProjects.MatchGroup(p, groups)))
+            .Where(x => x.New.HasValue)
+            .DistinctBy(x => x.New.Value)
+            .ToDictionary(x => x.Old, x => x.New.Value);
+        IReadOnlyDictionary<Guid, T>? Moved<T>(IReadOnlyDictionary<Guid, T>? byOld, Func<T, T> adapt) =>
+            byOld?.Where(kv => map.ContainsKey(kv.Key)).ToDictionary(kv => map[kv.Key], kv => adapt(kv.Value));
+        return this with
+        {
+            LegacyProjects = null,
+            InboxOpenProjects = InboxOpenProjects.Where(map.ContainsKey).Select(id => map[id]).Distinct().ToArray(),
+            ProjectSnoozes = Moved(ProjectSnoozes, s => s with { AppliedUntil = null, AppliedAt = null }) is { Count: > 0 } snoozes ? snoozes : null,
+            Assistants = Moved(Assistants, r => r),
+            AssistantWatches = Moved(AssistantWatches, w => w),
+            ProjectNext = Moved(ProjectNext, n => n),
+        };
+    }
 
     // Turns every anchored group into a plain named group without changing what the bar drew.
     //
