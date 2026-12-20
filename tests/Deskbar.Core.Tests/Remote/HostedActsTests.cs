@@ -1,4 +1,5 @@
 using Deskbar.Core.Remote;
+using Deskbar.Core.Tasks;
 
 namespace Deskbar.Core.Tests.Remote;
 
@@ -168,6 +169,18 @@ public sealed class HostedActsTests
     {
         Assert.Null(((HostedRows)LinkJson.Read(LinkJson.Write(new HostedRows([]))).Value).Load);
         Assert.Null(((HostedAct)LinkJson.Read(LinkJson.Write(new HostedAct(Guid.NewGuid(), TaskId, "s", HostedActKind.Comment, "x"))).Value).TurnAgeMs);
+    }
+
+    // After report Deskbar-reports #166: a comment names its wake across the link, so the server records it beside the
+    // session's transcript (RemoteHosting.RecordWake); an older client's act names none, and the name maps back to its reason.
+    [Fact]
+    public void A_comments_wake_survives_a_round_trip()
+    {
+        LinkMessage act = new HostedAct(Guid.NewGuid(), TaskId, "session-1", HostedActKind.Comment, "nudge") { Wake = WakeLedger.Name(WakeReason.WatchNudge) };
+
+        var name = ((HostedAct)LinkJson.Read(LinkJson.Write(act)).Value).Wake;
+        Assert.Equal(WakeReason.WatchNudge, WakeLedger.ReasonNamed(name!).GetValueOrDefault());
+        Assert.Null(((HostedAct)LinkJson.Read($"{{\"type\":\"hosted-act\",\"id\":\"{Guid.NewGuid()}\",\"taskId\":\"{TaskId}\",\"sessionId\":\"s\",\"kind\":\"comment\",\"text\":\"x\"}}").Value).Wake);
     }
 
     // Deskbar task 65bc7021: the "Stop Claude's turn and send now" tick crosses the link with the comment, and the server's

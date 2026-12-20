@@ -123,7 +123,9 @@ public sealed class HostedActSender : IDisposable
             return;
         }
         Observable.FromAsync(() => Ask(taskId, session, HostedActKind.Comment, message, IntoTurnWithin,
-                act => act with { TurnAgeMs = (long)turnAge.Value.TotalMilliseconds, IntoTurnOnly = true }))
+                // Its wake by name too (HostedAct.Wake), so the server records it beside the session's transcript as
+                // this PC records it below (after report Deskbar-reports #166).
+                act => act with { TurnAgeMs = (long)turnAge.Value.TotalMilliseconds, IntoTurnOnly = true, Wake = WakeLedger.Name(reason) }))
             .ObserveOn(ui)
             .Subscribe(answer => answer.Match(
                 _ => recordWake(new WakeEntry(ui.Now, session.Id, Maybe.From(taskId), reason, IntoTurn: true)),
@@ -404,11 +406,22 @@ public sealed class HostedActSender : IDisposable
 
     async Task Send(PendingAct pending)
     {
-        var act = pending.Act.StopsTurn && ui.Now - pending.Queued > StopTickFor ? pending.Act with { StopsTurn = false } : pending.Act;
+        var ticked = pending.Act.StopsTurn && ui.Now - pending.Queued > StopTickFor ? pending.Act with { StopsTurn = false } : pending.Act;
+        // The comment names its wake for the server's ledger (HostedAct.Wake, after report Deskbar-reports #166), read off
+        // the pending act's Reason at each send rather than stored on the act: an act queued in acts.json by an older build
+        // carries its Reason but no Wake, and still gets one here. A Stop, an End and the rest name none.
+        var act = ticked with { Wake = WakeOf(pending) };
         var sent = await link.ToServer(pending.Server, act).ConfigureAwait(false);
         // Not sent: it is still queued, and goes again after Resend.
         if (sent.IsFailure) trace($"hosted acts: {pending.Act.Id:N} not sent: {sent.Error}");
     }
+
+    // The ledger name of the wake a queued comment starts (HostedAct.Wake), from its Reason; none for any other kind (Once
+    // queues a Stop or an End with the default reason, which is not a wake) or a Reason this build cannot read.
+    static string? WakeOf(PendingAct pending) =>
+        pending.Act.Kind == HostedActKind.Comment && Enum.TryParse<WakeReason>(pending.Reason, out var reason)
+            ? WakeLedger.Name(reason)
+            : null;
 
     // ---- a comment for a PC that stays away continues on this one (Deskbar task b7135fd2) ----
 
