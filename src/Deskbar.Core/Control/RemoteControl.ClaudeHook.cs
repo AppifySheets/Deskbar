@@ -1386,6 +1386,7 @@ public sealed partial class RemoteControl
     {
         var sessionId = hook.SessionId;
         JoinCopy(service, hook, folder);
+        Relapsed(service, hook, folder);
         // EVERY prompt, whoever put it there, starts a turn: the tasks panel's working part takes it as proof the session
         // is working, past the resume grace (ClaudeActivity, task 10b49554).
         service.TurnStarted(sessionId);
@@ -1415,6 +1416,25 @@ public sealed partial class RemoteControl
         return SessionBriefing.Prompt(sessionId, own, own.HasValue ? Maybe<TaskItem>.None : service.Board.ClosedTaskOf(sessionId), service.ExpandImages,
             // Deskbar task c8e6967d: the session hears that Deskbar watches its pull request (and stops its own loop).
             own.HasValue && service.IsWatched(own.Value));
+    }
+
+    // A PROMPT PROVES THE SESSION RUNS (Deskbar-reports #165). The usage investigator of task 29bcbee3 was stopped once its
+    // question was up, and the user's answer resumed it with `claude --bg --resume`. Its SessionStart put it back on its
+    // task (Rejoined), yet the prompt a moment later was told "this session has no task yet ... join or create one",
+    // while `task show` listed the session on that very task. The poll's sweep is the likely cause: TaskBoard.Reconcile
+    // applies a `claude agents` list read off the UI thread as it was when the read began, so a session that rejoins during
+    // the read is unlisted there and ended again, and only the next poll, 15 seconds on, revives it (the flicker
+    // TaskBoard.Reconcile and RemoteControl.Ended describe). A resume's first prompt lands inside that gap.
+    // So a prompt from a session whose newest entry is ended, on an open task, by nothing that keeps it ended
+    // (TaskBoard.LapsedTaskOf) rejoins that task here, before the line below is built: exactly what the next poll would do,
+    // only sooner. Not for a session that stood down for another task's holder: it hears where that work is instead.
+    // Rejoin, not Join: the task keeps its status (Ruling 34), as with the resume's own rejoin.
+    static void Relapsed(TaskService service, ClaudeHookEvent hook, string? folder)
+    {
+        var sessionId = hook.SessionId;
+        if (service.Board.TaskOf(sessionId).HasValue || service.Board.StoodDownOn(sessionId).HasValue) return;
+        service.Board.LapsedTaskOf(sessionId).Tap(task => service.Rejoin(task.Id, service.NewSession(sessionId,
+            folder ?? task.Sessions.Where(s => s.Id == sessionId).MaxBy(s => s.Joined)?.Folder ?? "")));
     }
 
     // B2 (see Prompted): a session with no task at all that got a prompt Deskbar wrote naming a task joins that task,
