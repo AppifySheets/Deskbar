@@ -993,6 +993,11 @@ public sealed record AppState(
     public Voice.VoiceLanguage VoiceLanguage { get; init; }
     public bool VoiceKeepRecordings { get; init; } = true;
 
+    // Manage's "Park task windows that don't need you" (Deskbar task 878ffef8, TaskWindowParking): a task window whose
+    // task does not need Petre goes to its group's Parked workspace, and comes back when the task asks him something.
+    // On by default, since Petre asked for it; off, the parked windows come back and nothing parks.
+    public bool ParkTaskWindows { get; init; } = true;
+
     // VoiceMicrophone: which microphone a note records from (Deskbar task 7387962b, Core.Voice.MicrophonePick's header),
     // its endpoint id and the name it had when picked, so Manage can still name it while it is unplugged. Null, the value
     // in every state.json written before this key, is the Windows default capture device, as voice notes always used.
@@ -1298,7 +1303,14 @@ public sealed record TaskWindowState(int Left, int Top, int Right, int Bottom, b
 // own rectangle, in TaskWindowState's coordinates), whether it was minimized, and the workspace whose desktop it was
 // on. Workspace is null when the window was on an unnamed desktop or had not been placed yet; a start then puts the
 // window on its task's workspace, as a quiet open does. A workspace deleted since is read the same way.
-public sealed record OpenTaskWindow(Guid Task, TaskWindowState Place, Guid? Workspace, bool Minimized);
+//
+// ParkedFrom (Deskbar task 878ffef8): while the window waits on its group's Parked workspace (TaskWindowParking), the
+// workspace it left, which it goes back to when its task asks Petre something. Kept here so a restart does not forget
+// it; null for a window that is not parked, and in a state.json written before parking existed.
+public sealed record OpenTaskWindow(Guid Task, TaskWindowState Place, Guid? Workspace, bool Minimized)
+{
+    public Guid? ParkedFrom { get; init; }
+}
 
 public sealed record TasksPanelState(bool Open, double Width)
 {

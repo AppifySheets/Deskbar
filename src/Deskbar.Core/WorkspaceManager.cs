@@ -1310,10 +1310,16 @@ public sealed partial class WorkspaceManager(
     // through workspaces"): the workspaces in most-recently-used order, plus where the
     // highlight should start. One call rather than two, because the index is only meaningful
     // against the very list returned alongside it.
+    //
+    // A parked workspace (Workspace.Parking, task 878ffef8) is left out unless it is the one in front: it holds only task
+    // windows waiting for their tasks to need Petre again, which come back by themselves, so walking through it would
+    // only make the switcher longer. The one in front stays in, so "where the highlight starts" still has an answer.
     public RecentWorkspaces ByRecentUse()
     {
-        var ordered = mru.Order(State.Workspaces);
         var current = desktops.CurrentDesktop();
+        var ordered = mru.Order(State.Workspaces
+            .Where(w => !w.Parking || current.IsSuccess && w.DesktopId == current.Value)
+            .ToList());
         return new RecentWorkspaces(
             ordered,
             current.IsFailure ? -1 : ordered.ToList().FindIndex(w => w.DesktopId == current.Value));
@@ -1823,10 +1829,12 @@ public sealed partial class WorkspaceManager(
             .Tap(w => { if (w.DesktopId is { } d) desktops.Rename(d, name); })
             // A rename also ends a break-out's throwaway status (Workspace.BrokenOut, task 8299224a): naming it is
             // "make it a proper thing", so it stays once its last window closes. A spill-over workspace (Workspace.Spill,
-            // task ee23c798) stops being iam.ge's overflow with it: renamed, it is a workspace of its own.
+            // task ee23c798) stops being iam.ge's overflow with it: renamed, it is a workspace of its own. A parked
+            // workspace renamed is a proper one too (task 878ffef8): it stops being its group's Parked workspace, and the
+            // next window to park makes a new one.
             .Tap(w => Persist(State with
             {
-                Workspaces = State.Workspaces.Select(x => x.Id == id ? x with { Name = name, BrokenOut = false, BrokenOutFrom = null, Spill = false } : x).ToList(),
+                Workspaces = State.Workspaces.Select(x => x.Id == id ? x with { Name = name, BrokenOut = false, BrokenOutFrom = null, Spill = false, Parking = false } : x).ToList(),
             }));
 
     // Names a virtual desktop that ALREADY EXISTS, which is the one thing the app could not do
@@ -2454,6 +2462,12 @@ public sealed partial class WorkspaceManager(
         State.VoiceKeepRecordings == keep
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { VoiceKeepRecordings = keep }));
+
+    // Manage's "Park task windows that don't need you" (AppState.ParkTaskWindows, task 878ffef8). A no-op when unchanged.
+    public Result SetParkTaskWindows(bool park) =>
+        State.ParkTaskWindows == park
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { ParkTaskWindows = park }));
 
     // Voice notes' Microphone (AppState.VoiceMicrophone, Manage's box, the microphone's right-click menu and
     // `voice-microphone`); null is the Windows default. A no-op when unchanged, as above (records compare by value).

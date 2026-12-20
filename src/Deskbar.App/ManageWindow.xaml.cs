@@ -92,6 +92,7 @@ public partial class ManageWindow : Window
         ShowClaudeTasks();
         // ...and SetFocusRing.
         FocusRing.IsChecked = manager.State.FocusRing;
+        ParkTaskWindowsBox.IsChecked = manager.State.ParkTaskWindows;
         // ...and SetSeeThrough.
         SeeThrough.IsChecked = manager.State.SeeThrough;
         // ...and SetPreviousWorkspaceItem, which, like SetQuietTaskbar, compares with what the box SHOWS, so a box
@@ -394,6 +395,10 @@ public partial class ManageWindow : Window
     // The app flips Windows' setting from the state pulse this sends (see where App wires
     // TaskbarFlashingSwitch.Sync); this window never writes the registry itself, which is also what keeps the
     // tests that build it away from the real setting.
+    // "Park task windows that don't need you" (AppState.ParkTaskWindows, task 878ffef8).
+    void OnParkTaskWindowsToggled(object s, RoutedEventArgs e) =>
+        manager.SetParkTaskWindows(ParkTaskWindowsBox.IsChecked == true).TapError(Complain);
+
     void OnQuietTaskbarToggled(object s, RoutedEventArgs e)
     {
         manager.SetQuietTaskbar(QuietTaskbar.IsChecked == true, taskbarAutoHides()).TapError(Complain);

@@ -109,6 +109,9 @@ public partial class TaskDetailWindow : Window
         InitializeComponent();
         // The Inbox look's page opens with the keyboard in its box (TaskDetailWindow.Inbox.cs, FocusPageBox; task 64744611).
         Activated += (_, _) => FocusPageBox();
+        // Parking's clock (task 878ffef8): coming to the window and leaving it both count as touching it.
+        Activated += (_, _) => LastTouched = Now();
+        Deactivated += (_, _) => LastTouched = Now();
         CommentBox.TextChanged +=(_, _) => CommentPlaceholder.Visibility = CommentBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         // THE "/" LIST OF SKILLS (task 29bdd158), as the panel's comment boxes have: "/" at the start of the comment lists
         // the Claude Code skills of the folder the comment reaches (TasksWindowActions.TaskSkills, read at the keystroke,
@@ -162,6 +165,25 @@ public partial class TaskDetailWindow : Window
     internal Action<byte[]> OpenPendingImage { get; init; } = PictureViewer.Show;
 
     internal Func<DateTimeOffset> Now { get; init; } = () => DateTimeOffset.UtcNow;
+
+    // PARKING'S QUESTIONS (Deskbar task 878ffef8, TaskWindowParking). A window parks only once nobody has touched it for
+    // a while, and never while it holds something Petre has not sent.
+
+    /// <summary>
+    /// When the window was last opened, activated or left (TaskWindowParking.ParkAfter counts from here). Set by Open,
+    /// and by the activation handlers in the constructor; TasksBoard sets it too when it moves the window back, so a
+    /// window that has just come back is not parked again at the next tick.
+    /// </summary>
+    internal DateTimeOffset LastTouched { get; set; } = DateTimeOffset.MinValue;
+
+    /// <summary>
+    /// Whether the window holds anything unsent: words, pictures or files in its reply box (in the Inbox look, the page's
+    /// box, which also counts a recording), the description editor open, or one of Petre's comments being edited.
+    /// </summary>
+    internal bool HasUnsent =>
+        editing || editingComment is not null
+        || CommentBox.Text.Trim().Length > 0 || commentPictures.Count > 0 || commentFiles.Count > 0
+        || renderer is { } page && latest?.Row.Id is { } id && page.HasSomethingToPost(id);
 
     /// <summary>The task this window shows (Guid.Empty before the first Present).</summary>
     internal Guid TaskId => latest?.Row.Id ?? Guid.Empty;
@@ -236,6 +258,8 @@ public partial class TaskDetailWindow : Window
         placeToApply = place;
         cascadeBy = cascade;
         minimizedToApply = minimized && !activate;
+        // Opening counts as touching it (parking, task 878ffef8), so a window just opened does not park at once.
+        LastTouched = Now();
         ShowActivated = activate;
         // Centred on the screen only the first time, with nothing saved; a saved place is applied as the handle is made.
         WindowStartupLocation = place is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.Manual;
