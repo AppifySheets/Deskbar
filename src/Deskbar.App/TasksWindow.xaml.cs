@@ -2347,7 +2347,8 @@ public partial class TasksWindow : Window
 
     // The Run button beside a command in one task's text (Deskbar task 5b367f87, MarkdownBlocks.RunButton): the command
     // runs for that task, in its session's folder, and its output comes back to the task as a reply. Null without a
-    // controller, so commands have no button, and on the manager's page, which is no task to run for or reply to.
+    // controller, so commands have no button. The manager's page is no task to run for or reply to: there only Deskbar's
+    // merge loop card runs (Deskbar task e9aff00f), with Run here alone, its reply going to the assistant shown.
     // The assistant's page (Deskbar task e9aff00f) gets Run here alone: its merge loop card runs on the page and the
     // reply goes to the assistant shown (TasksWindowActions.RunOnAssistant).
     CommandRunner? RunnerOf(Guid taskId) =>
@@ -3285,7 +3286,10 @@ public partial class TasksWindow : Window
         // A one-line Deskbar event carries its time at its end ("Resumed. · 09:08"); a longer one has it on a line below.
         var timeInBody = isEvent && split.Images.Count == 0 && attached.Files.Count == 0 && ChatThread.TimeFitsInline(split.Text);
         var document = MarkdownBlocks.Render(timeInBody ? $"{split.Text.Trim()} · {comment.Time}" : split.Text, LinkOpener(taskId),
-            taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener(taskId), run: RunnerOf(taskId));
+            // On the assistant's page only Deskbar's own cards run (Deskbar task e9aff00f, the merge loop), never a block the
+            // user pasted into a message of theirs.
+            taskOf: Actions?.TaskOf, openInNewWorkspace: NewWorkspaceOpener(taskId),
+            run: taskId == ManagerSession.PageId && comment.Who != CommentAuthor.Deskbar ? null : RunnerOf(taskId));
         if (FullBubbles) InboxLook.Reading(document, isEvent ? InboxLook.ChatSmall : InboxLook.ChatText);
         else document.FontSize = isEvent ? 10.5 : 11.5;
         // The question the task waits on (task 968c2216) reads as it did on the line: orange, semibold. Not as the page's
