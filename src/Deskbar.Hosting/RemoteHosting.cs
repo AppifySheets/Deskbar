@@ -53,8 +53,12 @@ public sealed record HostedActRequest(string Kind, string SessionId, Maybe<strin
 // Link: the session's claude.ai page once Remote Control is on in it (HostedActDone.Link, Deskbar task c1c2d155).
 // Unread: for an End sent with HostedActKind.TakeUnread (a leave), the words that still waited for the session here
 // (HostedActDone.Unread, Deskbar-reports #140).
+// TurnBegun: for a message put into the session's inbox while another act of the same session that may begin its turn (a
+// resume) was still under way here, when that turn began, or none when none did (Deskbar task 9edfdc92, the resume burst;
+// HostedSessionActs.TurnBegun). RemoteHosting.RecordWake waits for it before it stamps the message's wake. Null otherwise,
+// and never sent to the client.
 public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool WithUnread = false, CarriedWork? Carried = null, string? StoppedTurn = null,
-    string? Screen = null, string? Link = null, string? Unread = null);
+    string? Screen = null, string? Link = null, string? Unread = null, Task<Maybe<DateTimeOffset>>? TurnBegun = null);
 
 // A question's Run button for a hosted session (server-first placement PR 3b), as RemoteHosting hands it to the app that
 // runs it: the shell's name (a CommandShell), the command as written, and the session's folder on this PC.
@@ -662,7 +666,7 @@ public sealed class RemoteHosting : IDisposable
                     WaitsAtStart: lastWaiting.Contains(known.Value.SessionId ?? request.SessionId))).ConfigureAwait(false)
                 : Result.Failure<HostedActOutcome>($"this server does not know the act {request.Kind}");
         trace($"remote hosting: {request.Kind} {request.Id:N} for {request.SessionId} of task {request.TaskId}: {(done.IsSuccess ? done.Value.Road : done.Error)}");
-        if (done.IsSuccess) RecordWake(request, known.Value.SessionId ?? request.SessionId, arrived);
+        if (done.IsSuccess) RecordWake(request, known.Value.SessionId ?? request.SessionId, arrived, done.Value.TurnBegun);
         // An End or a Leave that worked ends the record now (Deskbar task e88e67d0, bug 2). It used to stay Running until
         // the session had been missing from `claude agents` for ListLag (two minutes): meanwhile WantsStart refused every
         // new start of the task, and the client, seeing the row still running, joined the ended session again as live.
@@ -696,19 +700,46 @@ public sealed class RemoteHosting : IDisposable
     // Recorded only once the act was carried out (a refused one woke nothing, and would be blamed for the next typed turn),
     // but stamped as it arrived, before Carry: a resume begins the turn inside Carry, and WakeLedger gives a turn the last
     // entry recorded no later than it began. A comment left in the inbox of a session already in a turn is stamped during
-    // that turn and so goes to the next one, as the ledger intends. NOT CLOSED: two acts delivered together to a session
-    // this PC is still RESUMING (a burst sent on reconnect: one resumes, the next goes to the inbox while it settles) are
-    // both stamped before the resumed turn begins, so that turn takes the later one and the turn the inbox one starts reads
-    // as typed. The client's own ledger misreads the same burst; stamping an inbox delivery when its waiter hands it over
-    // would close it. A comment into the running turn (TurnAgeMs) is marked IntoTurn, as the
-    // client marks its own. A repeat of the act is answered from HostedActLedger before it gets here, so it is never
-    // recorded twice. The session id is this PC's (the book's), the one its transcript carries.
-    void RecordWake(HostedAct request, string sessionId, DateTimeOffset arrived)
+    // that turn and so goes to the next one, as the ledger intends.
+    //
+    // A RESUME BURST (Deskbar task 9edfdc92). Acts run side by side on the pool, so a burst the client sends on reconnect
+    // can resume the session with one comment while the next goes into its inbox as it settles (HostedSessionActs'
+    // Settle). Stamped as they arrived, both fell before the resumed turn began: that turn took the later one, the inbox
+    // one's, and the turn the inbox one starts, after the resumed turn's Stop hook hands it over, read as typed. So a
+    // message put into the inbox while a resume of the same session was under way carries TurnBegun (HostedActOutcome),
+    // the moment that resume returned, by when its turn had begun; the entry waits for it and is stamped then, if that is
+    // later than the arrival. It lands after the resumed turn began and before the hand-over's turn begins, so each turn
+    // gets its own. The wait is on the pool and holds nothing: the answer has gone already.
+    // STILL OPEN: the client's own ledger stamps every act at its answer (HostedActSender.Answered), and two comments that
+    // both go into an idle session's inbox moments apart, the first handed over before the second lands, are both stamped
+    // before the first one's turn begins (no act here begins it: the waiter does, in its own process). Stamping an inbox
+    // delivery when the waiter hands it over would close that one.
+    //
+    // A comment into the running turn (TurnAgeMs) is marked IntoTurn, as the client marks its own. A repeat of the act is
+    // answered from HostedActLedger before it gets here, so it is never recorded twice. The session id is this PC's (the
+    // book's), the one its transcript carries.
+    void RecordWake(HostedAct request, string sessionId, DateTimeOffset arrived, Task<Maybe<DateTimeOffset>>? turnBegun)
     {
         if (request.Kind != HostedActKind.Comment || request.Wake is not { } name) return;
-        WakeLedger.ReasonNamed(name).Match(
-            reason => recordWake(new WakeEntry(arrived, sessionId, Maybe.From(request.TaskId), reason, IntoTurn: request.TurnAgeMs.HasValue)),
-            () => trace($"remote hosting: act {request.Id:N} names a wake this build does not know, {name}; not recorded"));
+        if (!WakeLedger.ReasonNamed(name).TryGetValue(out var reason))
+        {
+            trace($"remote hosting: act {request.Id:N} names a wake this build does not know, {name}; not recorded");
+            return;
+        }
+        void Record(DateTimeOffset at) =>
+            recordWake(new WakeEntry(at, sessionId, Maybe.From(request.TaskId), reason, IntoTurn: request.TurnAgeMs.HasValue));
+        if (turnBegun is null)
+        {
+            Record(arrived);
+            return;
+        }
+        _ = Task.Run(async () =>
+        {
+            var began = await turnBegun.ConfigureAwait(false);
+            var at = began.HasValue && began.Value > arrived ? began.Value : arrived;
+            trace($"remote hosting: act {request.Id:N} went into the inbox while a resume of {sessionId} was under way; its wake is stamped {(at > arrived ? "once that turn began" : "as it arrived, since no turn began")}");
+            Record(at);
+        });
     }
 
     // The record the act ended, marked Ended from now (HostedBook.EndedByAct), saved; only while it is still that running

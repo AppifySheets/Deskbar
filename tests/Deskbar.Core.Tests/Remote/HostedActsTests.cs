@@ -183,6 +183,23 @@ public sealed class HostedActsTests
         Assert.Null(((HostedAct)LinkJson.Read($"{{\"type\":\"hosted-act\",\"id\":\"{Guid.NewGuid()}\",\"taskId\":\"{TaskId}\",\"sessionId\":\"s\",\"kind\":\"comment\",\"text\":\"x\"}}").Value).Wake);
     }
 
+    // Deskbar task 9edfdc92: only the roads whose act has begun the session's turn by the time it returns make an inbox
+    // comment of the same burst wait for it before the server stamps its wake (RemoteHosting.RecordWake); the inbox road
+    // itself, a stop and a refusal begin none.
+    [Theory]
+    [InlineData(HostedActRoad.Resumed, true)]
+    [InlineData(HostedActRoad.StoppedAndResumed, true)]
+    [InlineData(HostedActRoad.StoppedForComment, true)]
+    [InlineData(HostedActRoad.RestartedForComment, true)]
+    [InlineData(HostedActRoad.EscapedForComment, true)]
+    [InlineData(HostedActRoad.Restarted, true)]
+    [InlineData(HostedActRoad.Inbox, false)]
+    [InlineData(HostedActRoad.Stopped, false)]
+    [InlineData(HostedActRoad.RoundEnded, false)]
+    [InlineData(HostedActRoad.None, false)]
+    public void Only_a_road_that_begins_a_turn_says_so(string road, bool begins) =>
+        Assert.Equal(begins, HostedActRoad.BeginsTurn(road));
+
     // Deskbar task 65bc7021: the "Stop Claude's turn and send now" tick crosses the link with the comment, and the server's
     // answer says whether the resume carried messages the session had not read yet.
     [Fact]
