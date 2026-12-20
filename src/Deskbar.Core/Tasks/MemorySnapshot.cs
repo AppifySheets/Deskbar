@@ -98,6 +98,17 @@ public static class ProcessOwners
     }
 }
 
+/// <summary>
+/// One program in the snapshot's first table: every process of that name, what they hold in private memory, and how many of
+/// them started in the last <see cref="MemorySnapshots.NewWithin"/> with what those hold and which programs started them.
+/// </summary>
+// WHY THE "NEW" HALF (Deskbar-reports #167, task d28cf5cf). A trip's snapshot listed claude.exe x145 at 26.6 GB and
+// Deskbar x56; `memory processes` a minute later, the same code over a fresh sample, listed claude.exe x32 and Deskbar x9.
+// Nothing in the table could say whether those 113 claude processes were a burst of short-lived ones (which is what a trip,
+// fired at the worst moment, tends to catch) or a fault in the count. Splitting out the young processes, with the programs
+// that started them, answers that from the snapshot itself next time, and names who to look at for the burst.
+public sealed record ProgramGroup(string Name, int Count, long Bytes, int New, long NewBytes, string NewStartedBy);
+
 /// <summary>One of the top processes: the sample, its (cut) command line, its owner and whether `memory stop` would accept it.</summary>
 public sealed record SnapshotRow(ProcessSample Process, string CommandLine, Maybe<ClaudeOwner> Owner, Result Stoppable);
 
@@ -107,7 +118,7 @@ public sealed record MemorySnapshot(
     double MemoryPercent,
     double TotalGb,
     double AverageForTrip,
-    IReadOnlyList<(string Name, int Count, long Bytes)> Groups,
+    IReadOnlyList<ProgramGroup> Groups,
     IReadOnlyList<SnapshotRow> Top,
     IReadOnlyList<(ClaudeOwner Owner, long Bytes)> Sessions)
 {
@@ -135,6 +146,10 @@ public sealed record MemorySnapshot(
             ? $"task {owner.Task.Value.Id.ToString("N")[..8]} \"{owner.Task.Value.Title}\""
             : $"session {owner.SessionId}";
 
+    // "113 new, 20.1 GB, by Deskbar.exe x80, claude.exe x33"; "none" when every process is older (or its start unread).
+    static string NewText(ProgramGroup group) =>
+        group.New == 0 ? "none" : $"{group.New} new, {Gb(group.NewBytes)}, by {group.NewStartedBy}";
+
     static string Program(string name) => name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name : name + ".exe";
 
     /// <summary>The snapshot as the Markdown Deskbar writes on the task: a heading line and three small tables.</summary>
@@ -145,10 +160,15 @@ public sealed record MemorySnapshot(
         text.AppendLine(string.Create(CultureInfo.InvariantCulture,
             $"**Memory snapshot {local:yyyy-MM-dd HH:mm}:** {MemoryPercent:0}% in use of {TotalGb:0.0} GB, two-minute average {AverageForTrip:0}%."));
         text.AppendLine();
+        // Private memory is what a process has committed, in RAM or paged out, so the tables can add up to more than the
+        // percentage in use, and processes that exit can free a lot of it without that percentage moving (report #167).
+        text.AppendLine("Private memory counts committed memory, paged out or not, so it need not match the percentage in use. "
+            + $"New: started in the last {(int)MemorySnapshots.NewWithin.TotalMinutes} minutes, a burst a later look may no longer see.");
+        text.AppendLine();
 
-        text.AppendLine("| Program | Count | Private memory |");
-        text.AppendLine("|---|---|---|");
-        Groups.ToList().ForEach(g => text.AppendLine($"| {Cell(g.Name)} | {g.Count} | {Gb(g.Bytes)} |"));
+        text.AppendLine("| Program | Count | Private memory | New, and what started them |");
+        text.AppendLine("|---|---|---|---|");
+        Groups.ToList().ForEach(g => text.AppendLine($"| {Cell(g.Name)} | {g.Count} | {Gb(g.Bytes)} | {Cell(NewText(g))} |"));
         text.AppendLine();
 
         text.AppendLine("| Pid | Name | Private | Age | Owner | Stop | Command line |");
@@ -166,13 +186,19 @@ public sealed record MemorySnapshot(
 
     /// <summary>One line for a status line or a log: "memory 96%, python.exe x16 27.3 GB, dotnet.exe x9 4.1 GB, Code.exe x31 3.0 GB".</summary>
     public string Short() =>
-        string.Join(", ", Groups.Take(3).Select(g => $"{Program(g.Name)} x{g.Count} {Gb(g.Bytes)}")
+        string.Join(", ", Groups.Take(3).Select(g => $"{Program(g.Name)} x{g.Count}{(g.New > 0 ? $" ({g.New} new)" : "")} {Gb(g.Bytes)}")
             .Prepend(string.Create(CultureInfo.InvariantCulture, $"memory {MemoryPercent:0}%")));
 }
 
 public static class MemorySnapshots
 {
-    const int TopGroups = 8, TopRows = 12, TopSessions = 5, CommandLineLimit = 160;
+    const int TopGroups = 8, TopRows = 12, TopSessions = 5, CommandLineLimit = 160, TopStarters = 3;
+
+    /// <summary>
+    /// How young a process must be to count as new in its program's row. Two minutes, the trip's own averaging window: a
+    /// process younger than that may be part of what tripped it, and is the kind a look a minute later no longer finds.
+    /// </summary>
+    public static readonly TimeSpan NewWithin = TimeSpan.FromMinutes(2);
 
     // Groups by program, rows by private bytes, sessions by what is under each. `stoppable` is Task 3's guard without
     // approval, so every row says whether `memory stop` would accept it and the session does not have to guess.
@@ -188,10 +214,16 @@ public static class MemorySnapshots
         var byPid = processes.GroupBy(p => p.ProcessId).ToDictionary(g => g.Key, g => g.First());
         Maybe<ClaudeOwner> OwnerOf(ProcessSample p) => ProcessOwners.Of(p.ProcessId, byPid, commandLineOf, board);
 
-        // "python" and "python.exe" are one program; shown with ".exe" as Windows people write it.
+        // "python" and "python.exe" are one program; shown with ".exe" as Windows people write it. Each row also counts its new
+        // processes (see ProgramGroup) and names the programs that started them, from the parent links in the same sample.
         var groups = processes
-            .GroupBy(p => p.Name.Replace(".exe", "", StringComparison.OrdinalIgnoreCase), StringComparer.OrdinalIgnoreCase)
-            .Select(g => (Name: g.Key + ".exe", Count: g.Count(), Bytes: g.Sum(p => p.PrivateBytes)))
+            .GroupBy(p => ProgramOf(p.Name), StringComparer.OrdinalIgnoreCase)
+            .Select(g =>
+            {
+                var young = g.Where(p => p.Started is { } started && at - started <= NewWithin).ToArray();
+                return new ProgramGroup(g.Key, g.Count(), g.Sum(p => p.PrivateBytes), young.Length, young.Sum(p => p.PrivateBytes),
+                    StartedBy(young, byPid));
+            })
             .OrderByDescending(g => g.Bytes).Take(TopGroups).ToArray();
 
         var top = processes.OrderByDescending(p => p.PrivateBytes).Take(TopRows)
@@ -209,6 +241,29 @@ public static class MemorySnapshots
 
         return new MemorySnapshot(at, memoryPercent, totalGb, average, groups, top, sessions);
     }
+
+    static string ProgramOf(string name) => name.Replace(".exe", "", StringComparison.OrdinalIgnoreCase) + ".exe";
+
+    // The programs that started these processes, most first, at most three: "Deskbar.exe x80, claude.exe x33". A parent that
+    // is not in the sample (it exited, or its pid could not be read) is "an ended process", which itself says the starter
+    // was short-lived too.
+    static string StartedBy(IReadOnlyList<ProcessSample> young, IReadOnlyDictionary<int, ProcessSample> byPid)
+    {
+        var starters = young
+            .GroupBy(p => p.ParentProcessId != 0 && byPid.TryGetValue(p.ParentProcessId, out var parent) && StartedFirst(parent, p)
+                    ? ProgramOf(parent.Name) : "an ended process",
+                StringComparer.OrdinalIgnoreCase)
+            .Select(g => (Name: g.Key, Count: g.Count()))
+            .OrderByDescending(s => s.Count).ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        var named = starters.Take(TopStarters).Select(s => $"{s.Name} x{s.Count}");
+        return string.Join(", ", starters.Length > TopStarters ? named.Append($"{starters.Length - TopStarters} more") : named);
+    }
+
+    // A parent that started AFTER its child is a later process that got the exited parent's pid, which happens most in the
+    // very bursts this column is for; such a parent did not start the child. Unknown start times are given the benefit.
+    static bool StartedFirst(ProcessSample parent, ProcessSample child) =>
+        parent.Started is not { } p || child.Started is not { } c || p <= c;
 
     static string Cut(string commandLine) => commandLine.Length <= CommandLineLimit ? commandLine : commandLine[..CommandLineLimit];
 }

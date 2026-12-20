@@ -145,6 +145,38 @@ public sealed class MemorySnapshotTests
         Assert.Contains("| python.exe | 2 | 7.8 GB |", markdown);
     }
 
+    // Deskbar-reports #167: a trip's snapshot and a look a minute later disagreed by 113 claude processes. The young ones
+    // (started within MemorySnapshots.NewWithin) are counted apart, with the programs that started them, so a burst shows.
+    [Fact]
+    public void New_processes_are_counted_apart_with_what_started_them()
+    {
+        var young = Now - TimeSpan.FromSeconds(30);
+        var old = Now - TimeSpan.FromHours(1);
+        var snapshot = Build(
+        [
+            P(1, "Deskbar", 0, 1 * Gib, old),
+            P(2, "claude", 1, 1 * Gib, young),      // started by Deskbar
+            P(3, "claude", 1, 1 * Gib, young),      // started by Deskbar
+            P(4, "claude", 8, 1 * Gib, young),      // its parent exited and pid 8 went to a later process
+            P(5, "claude", 1, 2 * Gib, old),        // old: not new
+            P(6, "claude", 1, 1 * Gib),             // start unread: not new
+            P(7, "node", 1, 1 * Gib, Now - MemorySnapshots.NewWithin - TimeSpan.FromSeconds(1)),
+            P(8, "git", 1, 0, Now - TimeSpan.FromSeconds(10)),
+        ]);
+
+        var claude = snapshot.Groups.Single(g => g.Name == "claude.exe");
+        Assert.Equal(5, claude.Count);
+        Assert.Equal(3, claude.New);
+        Assert.Equal(3 * Gib, claude.NewBytes);
+        Assert.Equal("Deskbar.exe x2, an ended process x1", claude.NewStartedBy);
+        Assert.Equal(0, snapshot.Groups.Single(g => g.Name == "node.exe").New);
+
+        var markdown = snapshot.Markdown(TimeZoneInfo.Utc);
+        Assert.Contains("| claude.exe | 5 | 6.0 GB | 3 new, 3.0 GB, by Deskbar.exe x2, an ended process x1 |", markdown);
+        Assert.Contains("| node.exe | 1 | 1.0 GB | none |", markdown);
+        Assert.StartsWith("memory 96%, claude.exe x5 (3 new) 6.0 GB", snapshot.Short());
+    }
+
     [Fact]
     public void Short_names_memory_and_the_top_groups()
     {
