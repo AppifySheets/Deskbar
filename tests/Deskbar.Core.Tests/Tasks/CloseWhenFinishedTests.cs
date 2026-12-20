@@ -109,9 +109,10 @@ public sealed class CloseWhenFinishedTests : IDisposable
         Assert.Equal(TaskStatus.Closed, Task(id).Status);
     }
 
-    // "unless it doesn't close for some reason, let's say it has a question, then show it again".
+    // "unless it doesn't close for some reason, let's say it has a question, then show it again". The mark stays (Deskbar
+    // task 9995a18c: "it shouldn't close if there's still a question"), so the turn end after the question goes closes it.
     [Fact]
-    public void A_turn_that_ends_on_a_question_brings_the_task_back_and_drops_the_mark()
+    public void A_turn_that_ends_on_a_question_brings_the_task_back_and_keeps_the_mark()
     {
         var id = Working("Fix the bar");
         board = board.SetCloseWhenFinished(id, true).Value;
@@ -123,8 +124,13 @@ public sealed class CloseWhenFinishedTests : IDisposable
         board = board.FinishedTurn(Session, clock, paused: false, Guid.NewGuid());
 
         Assert.Equal(TaskStatus.WaitingOnYou, Task(id).Status);
-        Assert.False(Task(id).CloseWhenFinished);
+        Assert.True(Task(id).CloseWhenFinished);
         Assert.True(InOpenView(id));
+
+        // Answered, the next turn end closes it.
+        board = board.Answered(Session, clock);
+        board = board.FinishedTurn(Session, clock, paused: false, Guid.NewGuid());
+        Assert.Equal(TaskStatus.Closed, Task(id).Status);
     }
 
     // A turn Deskbar itself paused (the machine-busy pause, the usage reserve) is not the end of the work.
@@ -414,5 +420,63 @@ public sealed class CloseWhenFinishedTests : IDisposable
         board = board.Comment(id, Maybe<string>.None, "One more thing", clock, Guid.NewGuid()).Value;
 
         Assert.False(Task(id).CloseWhenFinished);
+    }
+
+    // His reply set the question aside while the session works on it (RepliedTasks): it still asks until the session
+    // settles it, so a turn that ends without `task answered` or a new ask does not close the task.
+    [Fact]
+    public void A_question_set_aside_still_holds_the_close()
+    {
+        var id = Working("Merge the pull request");
+        board = board.Ask(id, "Merge it?", clock).Value;
+        board = board.SetCloseWhenFinished(id, true).Value;
+        board = board.SetQuestionAside(id, "Merge it?", "Working on your reply", clock, Guid.NewGuid());
+        Assert.True(Task(id).AsksYou);
+
+        board = board.FinishedTurn(Session, clock + TaskItem.UnreadWaitLimit, paused: false, Guid.NewGuid());
+
+        Assert.True(Task(id).IsOpen);
+        Assert.True(Task(id).CloseWhenFinished);
+    }
+
+    // Review finding 4: the last session ending before he answers must not lose the mark.
+    [Fact]
+    public void The_last_session_ending_while_it_asks_keeps_the_mark()
+    {
+        var id = Working("Merge the pull request");
+        board = board.Ask(id, "Merge it?", clock).Value;
+        board = board.SetCloseWhenFinished(id, true).Value;
+
+        Assert.Same(board, board.FinishedNow(id, clock, Guid.NewGuid()));
+        Assert.True(Task(id).CloseWhenFinished);
+    }
+
+    // Review finding 3: with no live session no turn end is coming, so a marked task is not hidden.
+    [Fact]
+    public void A_marked_task_with_no_live_session_stays_in_view()
+    {
+        var id = Note("Nobody works on it");
+        board = board.SetCloseWhenFinished(id, true).Value;
+
+        Assert.False(Task(id).AwaitsFinishedClose);
+        Assert.True(InOpenView(id));
+    }
+
+    // Review finding 3: a question Deskbar settled after the last turn end holds the poll's close until its turn comes,
+    // for no longer than the unread limit.
+    [Fact]
+    public void A_question_settled_after_the_last_turn_end_holds_the_poll()
+    {
+        var id = Working("Merge the pull request");
+        board = board.Ask(id, "Merge it?", clock, Maybe.From((Session, Guid.NewGuid()))).Value;
+        var turnEnded = clock;
+        clock = clock.AddMinutes(1);
+        board = board.SetCloseWhenFinished(id, true).Value;
+        board = board.SettleQuestion(id, "Merge it?", "Merged on GitHub", clock, Guid.NewGuid());
+
+        Assert.True(Task(id).AwaitsFinishedClose);
+        Assert.True(Task(id).QuestionSettledAwaitsTurn(clock, turnEnded));
+        Assert.False(Task(id).QuestionSettledAwaitsTurn(clock, clock.AddSeconds(1)));
+        Assert.False(Task(id).QuestionSettledAwaitsTurn(clock + TaskItem.UnreadWaitLimit, turnEnded));
     }
 }

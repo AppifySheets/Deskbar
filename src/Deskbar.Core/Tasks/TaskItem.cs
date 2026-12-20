@@ -807,16 +807,26 @@ public sealed record TaskItem(
     /// Whether the task is out of view waiting for its finished-turn close (<see cref="CloseWhenFinished"/>): marked, still
     /// open, and not asking Petre anything. A task that asks while marked shows again at once, before its turn even ends,
     /// because a question is exactly the "doesn't close for some reason" he wants to see.
+    /// <para>
+    /// Only while a session of the task is live (Deskbar task 9995a18c, review finding 3): with none, no turn end is coming
+    /// to close it, and a mark that outlives a question Deskbar settled by itself (a merged pull request, a deploy report)
+    /// would otherwise hide the task for good. A session the next nudge resumes takes it out of view again.
+    /// </para>
     /// </summary>
-    public bool AwaitsFinishedClose => CloseWhenFinished && IsOpen && !AsksYou;
+    public bool AwaitsFinishedClose => CloseWhenFinished && IsOpen && !AsksYou && HasLiveSession;
 
     /// <summary>
-    /// Whether the task asks Petre something: waiting on him, or a question set. "Close when finished" reads it three ways
-    /// (Deskbar task 9995a18c): a turn that ends asking brings the task back instead of closing it (TaskBoard.FinishedTurn),
-    /// a press while it already asks waits for his answer instead of settling at once (TaskService.SetCloseWhenFinished),
-    /// and his answer then keeps the mark (TaskBoard.Comment), so the turn his answer starts is the one that closes it.
+    /// Whether the task asks Petre something: waiting on him, a question set, or a question set aside while the session
+    /// works on his reply (RepliedTasks), which it still has to settle with `task answered` or ask again.
+    /// <para>
+    /// "IT SHOULDN'T CLOSE IF THERE'S STILL A QUESTION" (Deskbar task 9995a18c, the user, after "clicking close when done
+    /// does nothing" on a task whose merge ask waited for him). "Close when finished" never closes a task that asks: a
+    /// press while it asks keeps the mark instead of settling at once (TaskService.SetCloseWhenFinished), his reply keeps it
+    /// (TaskBoard.Comment), and a turn that ends while it asks keeps it too (TaskBoard.SettledClose). The first turn end
+    /// with the question gone closes it.
+    /// </para>
     /// </summary>
-    public bool AsksYou => Status == TaskStatus.WaitingOnYou || Question.HasValue;
+    public bool AsksYou => Status == TaskStatus.WaitingOnYou || Question.HasValue || QuestionSetAside.HasValue;
 
     /// <summary>
     /// Whether a comment of his still waits for Claude to read it (Deskbar task 8a32d629): held back until the limits are
@@ -848,6 +858,19 @@ public sealed record TaskItem(
         CommentWaitsForClaude(now)
         || Comments.Where(IsHisToDeliver).Any(c => c.Delivery is { HasValue: true } d && d.Value.Mark == CommentMark.Read
             && d.Value.At > turnEnded && now - d.Value.At < UnreadWaitLimit);
+
+    /// <summary>
+    /// Whether a question of the task was settled after <paramref name="turnEnded"/>, the last turn end its hooks reported,
+    /// and not longer ago than <see cref="UnreadWaitLimit"/> (Deskbar task 9995a18c, for the app's FinishedCloseTick).
+    /// Deskbar settles a question by itself (TaskBoard.SettleQuestion for a merged pull request, the deploy report's
+    /// HandOverSettled, the running build) and then wakes the session for its next step; until that turn comes, the work
+    /// is not finished, so "Close when finished" must not close the task from the poll. A session's own `task answered`
+    /// runs inside its turn, before the turn end, and holds nothing. Bounded as a Sent comment is, so a nudge that never
+    /// turns into a turn cannot keep a marked task out of view for good.
+    /// </summary>
+    public bool QuestionSettledAwaitsTurn(DateTimeOffset now, DateTimeOffset turnEnded) =>
+        Comments.Any(c => c.Asks && c.Settled is { HasValue: true } settled
+            && settled.Value > turnEnded && now - settled.Value < UnreadWaitLimit);
 
     // His own comment, the kind CommentWaker hands to Claude (TaskBoard.MarkComments marks only these).
     static bool IsHisToDeliver(TaskComment c) => c.SessionId.HasNoValue && !c.FromClaude;
