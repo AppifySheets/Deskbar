@@ -114,6 +114,24 @@ public sealed partial class TasksBoard
         return Report(changed.IsSuccess ? Result.Success() : Result.Failure(changed.Error));
     }
 
+    // THE TASKS FILED UNDER A PROJECT ASLEEP NOW (Deskbar task a371fff4): every task whose workspace is in a sleeping
+    // project, asleep itself or not, so the Inbox's cards leave them out (InboxView.WithAsleep). Empty, and no board walk,
+    // while no project sleeps. "Asleep now" is the same test SleepingProjectsNow uses for the quiet project lines.
+    IReadOnlySet<Guid> TasksOfSleepingProjects(IReadOnlyList<TaskProject> projects)
+    {
+        var local = now().ToLocalTime();
+        var sleeping = projects
+            .Where(p => ProjectSnoozing.SleepsUntil(manager, p.Id, local, TimeZoneInfo.Local.GetUtcOffset).HasValue)
+            .Select(p => p.Id)
+            .ToHashSet();
+        if (sleeping.Count == 0) return new HashSet<Guid>();
+        var projectOf = TaskProjects.ProjectOf(projects);
+        return tasks.Board.Tasks
+            .Where(t => t.WorkspaceId.Bind(projectOf).Map(project => sleeping.Contains(project)).GetValueOrDefault(false))
+            .Select(t => t.Id)
+            .ToHashSet();
+    }
+
     // The projects asleep now, in the projects' order, with how many of the tasks asleep with each wait on him.
     IReadOnlyList<SleepingProject> SleepingProjectsNow(IReadOnlyList<TaskProject> projects)
     {
@@ -278,8 +296,13 @@ public sealed partial class TasksBoard
         // split gets its own Recent count for the card's "of N" too. The local calendar decides today and yesterday.
         var byId = tasks.Board.Tasks.ToDictionary(t => t.Id);
         var at = now();
+        // THE TASKS OF THE PROJECTS ASLEEP NOW (Deskbar task a371fff4, InboxLine.Asleep has the why): their lines stay where
+        // they are drawn, but no card counts them, in this split and in the totals' split alike. A snoozed task's own line
+        // is marked by Split; this covers the awake tasks a sleeping project still has.
+        var asleep = TasksOfSleepingProjects(manager.State.Projects);
         InboxView SplitOf(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
-            InboxRecent.With(SplitOnly(groups, moved, kinds), id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, at, TimeZoneInfo.Local);
+            InboxRecent.With(SplitOnly(groups, moved, kinds), id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, at, TimeZoneInfo.Local)
+                .WithAsleep(asleep);
         InboxView SplitOnly(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
             InboxTabs.Split(groups, moved, tasks.Board, LimitWait(),
                 busy: knowsActivity() ? Busy : null,
@@ -335,7 +358,8 @@ public sealed partial class TasksBoard
         IReadOnlyList<InboxLine> foldedLines = unlined.Count == 0 ? []
             // Every tab, not only Claude's: a nested subtask's line goes to its parent's tab, so one held under a parent in
             // Notes or Needs you would be missed (TasksWindow.ClaudeHeld counts the lines on show the same way).
-            : SplitOnly(unfolded, nested, ownKinds).Lines.Where(l => unlined.Contains(l.Id)).ToList();
+            // An asleep one (snoozed, or in a sleeping project, Deskbar task a371fff4) is not counted, as Marked skips it.
+            : SplitOnly(unfolded, nested, ownKinds).WithAsleep(asleep).Lines.Where(l => unlined.Contains(l.Id) && !l.Asleep).ToList();
         var foldedHeld = foldedLines.Count == 0 ? TasksWindow.HeldCounts.None
             : foldedLines switch
             {
@@ -397,12 +421,13 @@ public sealed partial class TasksBoard
             // behind one is often on no line of the Claude tab. The card names them in its tooltip and a click on a count
             // opens its task (TasksWindow.HeldCount). The lines on show first, in drawn order, then the folded ones.
             HeldTasks = inbox.Lines.Concat(foldedLines)
-                .Where(l => TasksWindow.HeldMarks.Contains(l.Mark) && byId.ContainsKey(l.Id))
+                // Not an asleep line (Deskbar task a371fff4): the counts skip it, so the names must too.
+                .Where(l => !l.Asleep && TasksWindow.HeldMarks.Contains(l.Mark) && byId.ContainsKey(l.Id))
                 .DistinctBy(l => l.Id)
                 .Select(l => new HeldTask(l.Id, l.Mark, byId[l.Id].Title))
                 .ToArray(),
             // Of the lines under the usage limit's mark, those the usage alarm holds rather than the limit (task 45dfd9b3).
-            AlarmHeld = inbox.Lines.Count(l => l.Mark == InboxMark.UsageLimit
+            AlarmHeld = inbox.Lines.Count(l => !l.Asleep && l.Mark == InboxMark.UsageLimit
                 && byId.TryGetValue(l.Id, out var held) && UsagePace.HeldByAlarm(held.StatusLine)),
             // The "By workspace" checkbox, drawn in the Filter sheet while the Inbox shows (TasksWindow.DrawFilters).
             GroupsByWorkspace = !PanelState.UngroupWorkspaces,

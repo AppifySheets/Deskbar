@@ -171,7 +171,9 @@ public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForM
 // group after every other (TasksBoard.View, only while the tabs apply), and their lines go to a Snoozed section declared
 // after Someday, so the sort by section leaves it the last of All. Its lines' own Tab is All (TabOf), the one exception to
 // "a line's own tab is one of the three": they belong to no other tab, so Needs you, Claude and Notes neither show nor
-// count them, while All's count takes them in. A snoozed PINNED task is not among them: it stays in the Pinned section on
+// count them. All shows them but no longer counts them (Deskbar task a371fff4, Petre on the cards: "don't include snoozed
+// tasks or projects ... also don't include in all"): a snoozed line is Asleep (InboxLine.Asleep), and no card counts an
+// asleep line. A snoozed PINNED task is not among them: it stays in the Pinned section on
 // top (Deskbar task 074a1efc, TasksBoard's KeptPinned), with All for its tab. A snoozed pinned task WITH OTHERS is among
 // them (Deskbar task a5dbeef0, KeepsPinAsleep): it waits on them, so it is out of view in its workspace's Snoozed section. A snoozed task is never a Recent line
 // (InboxRecent). Grouped by workspace, each workspace ends with its own Snoozed section (Petre: "at the bottom of each
@@ -230,6 +232,20 @@ public sealed record InboxLine(Guid Id, InboxTab Tab, InboxSection Section, Inbo
     /// show, a search), and on a pinned line, which stays above every workspace.
     /// </summary>
     public Maybe<Guid>? Group { get; init; }
+
+    /// <summary>
+    /// Whether the line is put away, so no tab's card counts it (Deskbar task a371fff4): its task is snoozed (a Snoozed
+    /// section line, or a snoozed pinned line kept on top), or its task's project is asleep (ProjectSnoozes), which the
+    /// panel sets with <see cref="InboxView.WithAsleep"/>. The line is still drawn where it was; only the counts leave it out.
+    /// </summary>
+    // WHY THE COUNTS SKIP THEM (Deskbar task a371fff4, Petre, with a screenshot of the Needs you card at 94: "don't include
+    // snoozed tasks or projects", then "also don't include in all"). A snooze, his own or his project's weekend one, says
+    // "not now", so a number that tells him how much waits on him must not grow with what he put away. A project's sleep
+    // leaves some of its tasks awake (one woken by hand, a recurring one, one added after the sleep began: InboxProjects'
+    // SNOOZED AT THE BOTTOM), and their block is drawn last under the sleeping project's line; those are the project's too,
+    // so they are not counted either. A flag on the line rather than a filter in the panel, so every count that asks
+    // InboxView (the cards, their "of N" totals, the Claude card's held and working numbers) skips the same lines.
+    public bool Asleep { get; init; }
 }
 
 /// <summary>
@@ -251,8 +267,10 @@ public sealed record InboxView(bool Tabbed, IReadOnlyList<InboxLine> Lines)
     /// <summary>
     /// A tab's count on its button: the lines whose own tab it is. All counts every line, each once. A pinned line is
     /// shown in every tab (<see cref="In"/>) but counted only in its own, so a pinned note does not make Needs you say 1.
+    /// An asleep line (<see cref="InboxLine.Asleep"/>: snoozed, or in a sleeping project) counts in no tab, All included.
     /// </summary>
-    public int Count(InboxTab tab) => tab == InboxTab.Recent ? Recent.Count : Lines.Count(l => tab == InboxTab.All || l.Tab == tab);
+    public int Count(InboxTab tab) =>
+        tab == InboxTab.Recent ? Recent.Count(l => !l.Asleep) : Lines.Count(l => !l.Asleep && (tab == InboxTab.All || l.Tab == tab));
 
     /// <summary>
     /// How many of a tab's lines carry the working mark (<see cref="InboxMark.Working"/>), the lines whose icon spins: the
@@ -268,8 +286,23 @@ public sealed record InboxView(bool Tabbed, IReadOnlyList<InboxLine> Lines)
     /// <see cref="InboxMark.MachineBusy"/>, for the queued lines (task 0a64f87a, <see cref="InboxMark.WaitsForSlot"/>) and
     /// for the tasks Petre held by hand (task 5e98db4d, <see cref="InboxMark.HeldByYou"/>).
     /// </summary>
+    // An asleep line is skipped here as in Count, so a card's held or working number never passes its own count.
     public int Marked(InboxTab tab, InboxMark mark) =>
-        tab == InboxTab.Recent ? Recent.Count(l => l.Mark == mark) : Lines.Count(l => l.Mark == mark && (tab == InboxTab.All || l.Tab == tab));
+        tab == InboxTab.Recent ? Recent.Count(l => !l.Asleep && l.Mark == mark)
+        : Lines.Count(l => !l.Asleep && l.Mark == mark && (tab == InboxTab.All || l.Tab == tab));
+
+    /// <summary>
+    /// The view with every line of the tasks <paramref name="asleep"/> names marked <see cref="InboxLine.Asleep"/>, in
+    /// <see cref="Lines"/> and <see cref="Recent"/> both, so the counts skip them (Deskbar task a371fff4). The panel hands
+    /// it the tasks of the projects asleep now; a snoozed task's line is marked by Split already. Nothing is moved or dropped.
+    /// </summary>
+    public InboxView WithAsleep(IReadOnlySet<Guid> asleep) =>
+        asleep.Count == 0 ? this
+        : this with
+        {
+            Lines = Lines.Select(l => asleep.Contains(l.Id) ? l with { Asleep = true } : l).ToArray(),
+            Recent = Recent.Select(l => asleep.Contains(l.Id) ? l with { Asleep = true } : l).ToArray(),
+        };
 
     /// <summary>
     /// A tab's lines, in the order they are drawn. All's are every line in the order Split left them: by tab, then by
@@ -448,8 +481,9 @@ public static class InboxTabs
                 // A snoozed task on show in the Pinned section (Deskbar task 074a1efc, TasksBoard.View's KeptPinned) is
                 // put away, so it counts in no tab but All: a snoozed pinned question must not make Needs you say 1.
                 var tab = IsPinned(section) && task.IsSnoozed ? InboxTab.All : under ? TabUnder(task, section, own, mark) : TabOf(own);
+                // A snoozed task's line is put away (Deskbar task a371fff4): drawn as before, counted by no card.
                 lines.Add(new InboxLine(task.Id, tab, section, mark, SinceOf(task, mark), nested.Contains(task.Id),
-                    linked.Contains(task.Id)));
+                    linked.Contains(task.Id)) { Asleep = task.IsSnoozed });
             }
         }
         // OrderBy is stable, so inside a section the List's order stands.

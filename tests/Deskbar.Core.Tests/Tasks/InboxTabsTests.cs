@@ -1088,11 +1088,34 @@ public class InboxTabsTests
         Assert.Equal(InboxTab.All, inbox.TabOf(snoozed).Value);
         new[] { InboxTab.NeedsYou, InboxTab.Claude, InboxTab.Notes }.ToList()
             .ForEach(tab => Assert.DoesNotContain(snoozed, inbox.In(tab).Select(l => l.Id)));
-        // All counts it, Notes (where its quadrant would put it awake) does not.
-        Assert.Equal(inbox.Count(InboxTab.NeedsYou) + inbox.Count(InboxTab.Claude) + inbox.Count(InboxTab.Notes) + 1, inbox.Count(InboxTab.All));
+        // All shows it but no card counts it (Deskbar task a371fff4: "also don't include in all"), Notes (where its quadrant
+        // would put it awake) included.
+        Assert.True(inbox.Lines.Single(l => l.Id == snoozed).Asleep);
+        Assert.Equal(inbox.Count(InboxTab.NeedsYou) + inbox.Count(InboxTab.Claude) + inbox.Count(InboxTab.Notes), inbox.Count(InboxTab.All));
         Assert.Equal(InboxMark.Snoozed, inbox.Lines.Single(l => l.Id == snoozed).Mark);
         Assert.Equal(("Snoozed", "back when the snooze ends"), InboxTabs.CaptionOf(InboxSection.Snoozed));
         Assert.Contains(kinds.Someday, inbox.In(InboxTab.Notes).Select(l => l.Id));
+    }
+
+    // NO CARD COUNTS A TASK OF A SLEEPING PROJECT (Deskbar task a371fff4, Petre: "don't include snoozed tasks or
+    // projects"): the panel hands WithAsleep the tasks filed under a project asleep now, awake ones included. Their lines
+    // stay, in their tabs, where they were; only the counts, the held and working numbers too, leave them out.
+    [Fact]
+    public void A_line_of_a_sleeping_project_is_drawn_but_counted_in_no_tab()
+    {
+        var kinds = EveryKind();
+        var before = InboxWithSnoozed();
+        var asleep = new HashSet<Guid> { kinds.Asking, kinds.Working };
+
+        var inbox = before.WithAsleep(asleep);
+
+        Assert.Equal(before.Lines.Select(l => (l.Id, l.Tab, l.Section)), inbox.Lines.Select(l => (l.Id, l.Tab, l.Section)));
+        Assert.Contains(kinds.Asking, inbox.In(InboxTab.NeedsYou).Select(l => l.Id));
+        Assert.Equal(before.Count(InboxTab.NeedsYou) - 1, inbox.Count(InboxTab.NeedsYou));
+        Assert.Equal(before.Count(InboxTab.Claude) - 1, inbox.Count(InboxTab.Claude));
+        Assert.Equal(before.Count(InboxTab.All) - 2, inbox.Count(InboxTab.All));
+        Assert.Equal(before.Working(InboxTab.Claude) - 1, inbox.Working(InboxTab.Claude));
+        Assert.Same(before, before.WithAsleep(new HashSet<Guid>()));
     }
 
     // A pin does not lift a snoozed task to the top: the snooze put it away, so it waits under Snoozed with the others.
