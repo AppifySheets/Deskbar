@@ -76,7 +76,7 @@ public static class ClaudeTrustFile
     {
         try
         {
-            // Read with every share flag and replaced with POSIX semantics (ClaudeFiles has the measurements).
+            // Read sharing delete and replaced with POSIX semantics (ClaudeFiles has the measurements).
             if (ClaudeFiles.Read(path) is not { } before) return Result.Failure($"{path} is gone.");
             if (ClaudeTrust.IsAccepted(before, folder)) return Result.Success();
             return ClaudeTrust.Accepted(before, folder).Tap(after => ClaudeFiles.Replace(path, after)).Bind(_ => Result.Success());

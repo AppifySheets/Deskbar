@@ -401,7 +401,7 @@ public sealed class ClaudeAccountSwitch(string store, Action<string>? trace = nu
     string FileOf(ClaudeAccount account) =>
         Path.Combine(store, Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(account.Key)))[..16].ToLowerInvariant() + ".bin");
 
-    // Claude Code's files are read with every share flag and replaced with POSIX semantics, retried while another program
+    // Claude Code's files are read sharing delete and replaced with POSIX semantics, retried while another program
     // holds them (Deskbar task 876c2b47: the switch failed with "Access to the path is denied" when a session or Deskbar's
     // own poll had a file open at that instant). Deskbar.Hosting.ClaudeFiles has the measurements.
     static string? ReadOrNull(string path) => Deskbar.Hosting.ClaudeFiles.Read(path);

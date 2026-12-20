@@ -19,24 +19,28 @@ namespace Deskbar.Hosting;
 //     POSIX_SEMANTICS, Windows 10 1809 and later on NTFS). That rename goes through while a reader holds the file open
 //     with FILE_SHARE_DELETE, which is how Node (so Claude Code) opens files: the reader goes on seeing the old text, the
 //     next open sees the new. A reader that did NOT share delete still refuses it (ERROR_SHARING_VIOLATION), so
-//     Read below opens with every share flag, and Replace tries again a few times a moment apart for anyone else (an
+//     Read below shares delete, and Replace tries again a few times a moment apart for anyone else (an
 //     antivirus scan, say). Where POSIX semantics are not offered (FAT, an old Windows) it falls back to File.Move.
-//   * Read opens with FILE_SHARE_READ | WRITE | DELETE, so Deskbar's own reads of these files never block Claude Code's
-//     replace, nor this one. File.ReadAllText shares read only.
+//   * Read opens with FILE_SHARE_READ | DELETE, so Deskbar's own reads of these files never block Claude Code's replace,
+//     nor this one (File.ReadAllText shares read only). Never FILE_SHARE_WRITE: a program writing the file in place holds
+//     it for writing, and a read that went through then could see it truncated and empty, which ClaudeTrust.Parse takes
+//     for an empty object; the write after it would wipe every project and trust entry (review of the branch). Refused,
+//     the read throws an IOException, which every caller already retries or skips.
 //
 // A failure that outlasts the retries names the file, so the box says which one was held.
 public static class ClaudeFiles
 {
     /// <summary>
-    /// The text of <paramref name="path"/>, or null when it does not exist, read with every share flag so that a
-    /// concurrent replace (Claude Code's or Deskbar's) is never refused because of this read.
+    /// The text of <paramref name="path"/>, or null when it does not exist, read sharing read and delete so that a
+    /// concurrent replace (Claude Code's or Deskbar's) is never refused because of this read. Throws an IOException while
+    /// another program has the file open for writing.
     /// </summary>
     public static string? Read(string path)
     {
         if (!File.Exists(path)) return null;
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
             return reader.ReadToEnd();
         }
