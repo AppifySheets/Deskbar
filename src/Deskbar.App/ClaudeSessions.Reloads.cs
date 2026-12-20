@@ -68,7 +68,9 @@ public sealed partial class ClaudeSessions
         ReloadSpread.Of(
             KnownCalls().TryGetValue(sessionId, out var last) ? Maybe.From(last) : Maybe<SessionLastCall>.None,
             scheduler.Now,
-            Estimate?.Rate ?? UsageReckoning.Default);
+            Estimate?.Rate ?? UsageReckoning.Default,
+            // A last call before an account switch is cold, however recent (task f6fc30fc).
+            CacheSince);
 
     // Points of the admitted reloads the reckoning has not seen yet: they come out of the pace's even sum (PaceInputNow). Seen
     // means a call from any of the task's sessions after the admission, the copy a resume may start included.

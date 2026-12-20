@@ -178,11 +178,18 @@ public static class KeepWarm
     /// <param name="measured">What its last round wrote, as measured; none before its first round.</param>
     /// <param name="spentSince">The points its rounds have cost since the candidate's Since.</param>
     /// <param name="missed">Its last round missed the cache and no real turn came since.</param>
+    /// <param name="cacheSince">When the signed-in Claude account last changed (AppState.UsageAccountSince), none when it has
+    /// not. A session whose last call came before it is not kept warm (task f6fc30fc): its cache was the old account's, so a
+    /// round would pay the whole conversation's write only to warm it for nobody. Its next real turn, under the new
+    /// account, makes it a candidate again.</param>
     public static Result<KeepWarmPlan> Judge(KeepWarmCandidate candidate, Maybe<UsageCall> last, TimeSpan cacheLife, Maybe<long> measured,
-        double spentSince, bool missed, DateTimeOffset now, TimeZoneInfo? zone = null) =>
+        double spentSince, bool missed, DateTimeOffset now, TimeZoneInfo? zone = null, DateTimeOffset? cacheSince = null) =>
         missed ? Result.Failure<KeepWarmPlan>("its last keep-warm missed the cache; it waits for its next real turn")
         : last.HasNoValue ? Result.Failure<KeepWarmPlan>("its transcript has no billed call")
         : cacheLife != ResumeCompaction.HourCache ? Result.Failure<KeepWarmPlan>("its cache is not the 1-hour kind")
+        // Named by the switch's moment, not its age, for the reason the cold verdict below gives (task cd7d1694).
+        : cacheSince is { } since && last.Value.At < since ? Result.Failure<KeepWarmPlan>("its cache was the Claude account's before the switch at "
+            + TimeZoneInfo.ConvertTime(since, zone ?? TimeZoneInfo.Local).ToString("ddd HH:mm", System.Globalization.CultureInfo.InvariantCulture))
         // The cold verdict names WHEN the last call was, never how long ago (task cd7d1694): the caller traces a verdict only
         // when its text changes (ClaudeSessions.Judged), and "N minutes ago" changed on every scan, so each cold candidate
         // wrote a line per scan (about 194,000 such lines in one trace log). The moment stays put until the session makes a
@@ -198,10 +205,10 @@ public static class KeepWarm
     /// before every scan's verdict and again right before a round goes.
     /// </summary>
     public static Result<KeepWarmPlan> JudgeTail(KeepWarmCandidate candidate, IReadOnlyList<string> tail, IReadOnlyCollection<string> stoppedTurns,
-        Maybe<long> measured, double spentSince, bool missed, DateTimeOffset now, TimeZoneInfo? zone = null) =>
+        Maybe<long> measured, double spentSince, bool missed, DateTimeOffset now, TimeZoneInfo? zone = null, DateTimeOffset? cacheSince = null) =>
         Blocked(tail, stoppedTurns, now).Match(
             why => Result.Failure<KeepWarmPlan>(why),
-            () => Judge(candidate, ResumeCompaction.LastCall(tail), ResumeCompaction.CacheLifeOf(tail), measured, spentSince, missed, now, zone));
+            () => Judge(candidate, ResumeCompaction.LastCall(tail), ResumeCompaction.CacheLifeOf(tail), measured, spentSince, missed, now, zone, cacheSince));
 
     /// <summary>
     /// How a round reaches a session, from the fresh list: not listed, it is resumed for the round; listed as an idle

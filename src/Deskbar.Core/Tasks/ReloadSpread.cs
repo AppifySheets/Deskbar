@@ -97,15 +97,17 @@ public static class ReloadSpread
     const double Tolerance = 1e-9;
 
     /// <summary>What waking the session would cost now (see the header), from its last call as the reckoning saw it.</summary>
-    public static ReloadCost Of(Maybe<SessionLastCall> last, DateTimeOffset now, ReckoningRate rate) =>
+    /// <param name="cacheSince">When the signed-in Claude account last changed: a last call before it is cold, whatever its
+    /// age (task f6fc30fc, ResumeCompaction.Warm).</param>
+    public static ReloadCost Of(Maybe<SessionLastCall> last, DateTimeOffset now, ReckoningRate rate, DateTimeOffset? cacheSince = null) =>
         last.HasValue
-            ? Of(last.Value, now, rate)
+            ? Of(last.Value, now, rate, cacheSince)
             : new ReloadCost(false, true, null, Points(UnknownPrompt, UnknownModel, ResumeCompaction.HourCache, rate));
 
-    static ReloadCost Of(SessionLastCall last, DateTimeOffset now, ReckoningRate rate)
+    static ReloadCost Of(SessionLastCall last, DateTimeOffset now, ReckoningRate rate, DateTimeOffset? cacheSince)
     {
         var lifetime = last.CacheLifetime ?? ResumeCompaction.CacheLifeUnknown;
-        var cold = now - last.At > lifetime;
+        var cold = !ResumeCompaction.Warm(last.At, lifetime, now, cacheSince);
         return new ReloadCost(false, cold, last.Prompt, cold ? Points(last.Prompt, last.Model, lifetime, rate) : 0);
     }
 

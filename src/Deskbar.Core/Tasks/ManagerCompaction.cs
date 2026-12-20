@@ -52,8 +52,11 @@ public static class ManagerCompaction
     /// <param name="tail">The manager's transcript tail.</param>
     /// <param name="lastResume">When Deskbar last resumed the manager, if it has.</param>
     /// <param name="tried">KeyOf the last compaction tried, if any.</param>
+    /// <param name="cacheSince">When the signed-in Claude account last changed: a last call before it is cold, whatever its
+    /// age (task f6fc30fc, ResumeCompaction.Warm).</param>
     public static Maybe<ManagerCompactionStep> Plan(ManagerRecord record, IReadOnlyList<string> tail, IReadOnlyCollection<ClaudeAgent> listed,
-        DateOnly today, DateTimeOffset now, bool windowOpen, bool heldByLimit, DateTimeOffset? lastResume, string? tried)
+        DateOnly today, DateTimeOffset now, bool windowOpen, bool heldByLimit, DateTimeOffset? lastResume, string? tried,
+        DateTimeOffset? cacheSince = null)
     {
         if (record.Day != today || windowOpen || heldByLimit) return Maybe<ManagerCompactionStep>.None;
         if (lastResume is { } resumed && now - resumed < Grace) return Maybe<ManagerCompactionStep>.None;
@@ -63,7 +66,7 @@ public static class ManagerCompaction
         // The step and the tried-key are keyed on the last billed call, so a manager with none (only refused wakes since it
         // began or was compacted, which ResumeCompaction can now judge big, task d0f0c630) is left to its next billed call.
         if (ResumeCompaction.LastCall(tail) is not { HasValue: true } lastCall) return Maybe<ManagerCompactionStep>.None;
-        if (ResumeCompaction.VerdictOf(tail, now, BigPrompt) != ResumeCompaction.Verdict.Compact) return Maybe<ManagerCompactionStep>.None;
+        if (ResumeCompaction.VerdictOf(tail, now, BigPrompt, cacheSince) != ResumeCompaction.Verdict.Compact) return Maybe<ManagerCompactionStep>.None;
         var last = lastCall.Value;
         return KeyOf(record.SessionId, last) == tried
             ? Maybe<ManagerCompactionStep>.None

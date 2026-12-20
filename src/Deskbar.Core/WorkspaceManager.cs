@@ -5299,8 +5299,9 @@ public sealed partial class WorkspaceManager(
     // memory were the old account's, so both go, and the new account is recorded as theirs (AppState.UsageAccount). The
     // bar's usage line shows nothing until the new account's first reading, a few seconds later, rather than the old
     // account's figures; Merge would otherwise keep a window the new reading did not name.
-    public void ForgetUsage(string account) =>
-        Persist(State with { Usage = null, ReckoningMemory = null, UsageAccount = account });
+    // `at` is when the switch was seen, recorded as AppState.UsageAccountSince: the old account's prompt caches end there.
+    public void ForgetUsage(string account, DateTimeOffset at) =>
+        Persist(State with { Usage = null, ReckoningMemory = null, UsageAccount = account, UsageAccountSince = at });
 
     // The account the kept usage belongs to, recorded at the first look when nothing was recorded yet (an older
     // state.json) or when nothing is kept. An unchanged one writes nothing.

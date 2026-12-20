@@ -181,6 +181,8 @@ public sealed partial class ClaudeSessions
     {
         var now = scheduler.Now;
         var stoppedTurns = StoppedTurns();
+        // Taken here, on `scheduler`, for the tails judged off it (task f6fc30fc: a call before an account switch is cold).
+        var cacheSince = CacheSince;
         var inputs = candidates.Select(c => (Candidate: c,
                 Measured: keepWarmMeasured.TryGetValue(c.Session.Id, out var measured) ? measured : Maybe<long>.None,
                 Spent: KeepWarm.SpentOn(keptRounds, c), Missed: Missed(c.Session.Id)))
@@ -192,7 +194,7 @@ public sealed partial class ClaudeSessions
         return OffThread(() => Task.FromResult<IReadOnlyList<(KeepWarmCandidate, Result<KeepWarmPlan>)>>(inputs
             .Select(input => (input.Candidate, hosted.TryGetValue(input.Candidate.Session.Id, out var judged) ? judged : KeepWarm.JudgeTail(input.Candidate,
                 TranscriptOf(input.Candidate.Session).Map(ReadTail).GetValueOrDefault(Array.Empty<string>()),
-                stoppedTurns, input.Measured, input.Spent, input.Missed, now)))
+                stoppedTurns, input.Measured, input.Spent, input.Missed, now, cacheSince: cacheSince)))
             .ToList()));
     }
 
