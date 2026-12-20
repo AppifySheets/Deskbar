@@ -503,6 +503,40 @@ public sealed class SessionMoveTests : IDisposable
         Assert.Equal(joined, SessionMove.SendFolder([main], Maybe<string>.None, joined));
     }
 
+    // Deskbar-reports #170: a session that resumes from a clean, pushed worktree is not refused over changes in its repo's
+    // main checkout. They are set aside (they stay, untouched), while work in the worktree is still carried and work in
+    // any other folder still refuses.
+    [Fact]
+    public void The_main_checkout_of_the_last_worktree_does_not_refuse_the_move()
+    {
+        var joined = @"E:\repos\x";
+        var worktree = @"E:\repos\x\.claude\worktrees\topic";
+        var main = (@"E:\repos\X\", "has uncommitted changes", Held(0));
+        var mine = (worktree, "has uncommitted changes", Held(1));
+        var elsewhere = (@"E:\repos\y", "has uncommitted changes", Held(0));
+
+        // The report's case: only the main checkout holds changes, the session last stood in its worktree.
+        var (moving, stays) = SessionMove.MovingHeld([main], worktree);
+        Assert.Empty(moving);
+        Assert.Single(stays);
+        Assert.Equal(worktree, SessionMove.SendFolder(moving, worktree, joined));
+        Assert.True(SessionMove.CarryFolder(moving, worktree).Value.HasNoValue);
+
+        // Work in the worktree beside it: the worktree's work is carried, alone.
+        (moving, _) = SessionMove.MovingHeld([main, mine], worktree);
+        Assert.Equal(worktree, SessionMove.CarryFolder(moving, SessionMove.SendFolder(moving, worktree, joined)).Value.Value);
+
+        // Work in another repo still refuses; with no last worktree the main checkout is the session's own, kept.
+        (moving, _) = SessionMove.MovingHeld([main, elsewhere], worktree);
+        Assert.Contains("not the folder the session resumes from", SessionMove.CarryFolder(moving, worktree).Error);
+        Assert.Single(SessionMove.MovingHeld([main], Maybe<string>.None).Moving);
+        // Commits origin lacks in the main checkout may be the session's own: they still refuse (review).
+        var committed = (@"E:\repos\x", "has 2 commits origin does not have", Held(2));
+        Assert.Single(SessionMove.MovingHeld([committed], worktree).Moving);
+        Assert.Equal(Maybe.From(@"E:\repos\x"), WorktreeOwnership.MainCheckoutOf(worktree + @"\src"));
+        Assert.True(WorktreeOwnership.MainCheckoutOf(joined).HasNoValue);
+    }
+
     [Fact]
     public void Work_is_staged_beside_the_transcript_not_over_it()
     {

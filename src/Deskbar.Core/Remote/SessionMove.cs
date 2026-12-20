@@ -349,6 +349,30 @@ public static class SessionMove
     }
 
     /// <summary>
+    /// The held folders a move from this PC answers for (Deskbar-reports #170), and the ones it leaves where they are.
+    /// When the session last worked in a worktree (<paramref name="lastWorktree"/>), the main checkout of that worktree's
+    /// repo is set aside: Held reads it because the session joined from it, but its changes are another session's or hand
+    /// edits, the session resumes from its worktree, and nothing of the main checkout moves or is touched. Before this, a
+    /// clean, pushed worktree session was refused over two modified files in the main checkout, with a refusal that itself
+    /// said the folder was not the one the session resumes from. Every other held folder stays: work in the worktree is
+    /// carried, and work in some other folder still refuses (CarryFolder). With no last worktree nothing is set aside,
+    /// since then the main checkout is where the session worked (SendFolder sends it).
+    ///
+    /// Only UNCOMMITTED changes are set aside (review): a main checkout with commits origin lacks, or one git could not
+    /// read, still refuses, because local commits on its branch are far likelier the session's own than stray edits are.
+    /// What is set aside is said in the task's thread (SessionMover), so nobody reads the move as having taken it along.
+    /// </summary>
+    public static (IReadOnlyList<(string Folder, string Why, WorkFacts Facts)> Moving, IReadOnlyList<(string Folder, string Why, WorkFacts Facts)> Stays)
+        MovingHeld(IReadOnlyList<(string Folder, string Why, WorkFacts Facts)> held, Maybe<string> lastWorktree)
+    {
+        var main = lastWorktree.Bind(WorktreeOwnership.MainCheckoutOf).Map(Comparable);
+        bool Stays((string Folder, string Why, WorkFacts Facts) h) =>
+            main.HasValue && h.Facts.NotOnOrigin.GetValueOrDefault(-1) == 0 && !h.Facts.NotARepo && h.Facts.Problem is null
+            && string.Equals(Comparable(h.Folder), main.Value, StringComparison.OrdinalIgnoreCase);
+        return (held.Where(h => !Stays(h)).ToList(), held.Where(Stays).ToList());
+    }
+
+    /// <summary>
     /// The folder whose work a move carries (Deskbar task 203b7362), or why it cannot carry it and refuses as before: the
     /// work must all be in <paramref name="sent"/>, the folder the session resumes from on the target, and git must have
     /// read it (a folder git could not read says nothing about what it holds). None when nothing is held: nothing to carry.
@@ -380,9 +404,9 @@ public static class SessionMove
     /// still refused by CarryFolder with git's reason, as before.
     ///
     /// Only a worktree wins over a last worktree (review): the folder the session joined from, usually the repo's main
-    /// checkout, is always checked, and stray changes there by another session or by hand are not this session's work. A
-    /// session that last stood in its worktree and pushed everything there is still refused over such a main checkout,
-    /// rather than resumed away from its branch with someone else's edits.
+    /// checkout, is always checked, and stray changes there by another session or by hand are not this session's work, so
+    /// the session is never resumed away from its branch with someone else's edits. Such a main checkout does not refuse
+    /// the move either (Deskbar-reports #170): MovingHeld sets it aside before this is asked.
     /// </remarks>
     public static string SendFolder(IReadOnlyList<(string Folder, string Why, WorkFacts Facts)> held, Maybe<string> lastWorktree, string joined) =>
         held is [var one] && (lastWorktree.HasNoValue || WorktreeOwnership.IsWorktree(one.Folder))

@@ -463,12 +463,18 @@ public sealed class SessionMover : IDisposable
         var lines = await Task.Run(() => SessionMove.LinesOf(transcript.Value));
         // Work origin lacks is carried when the server can take it (Deskbar task 203b7362), as long as it is all in the
         // folder the server prepares (SessionMove.CarryFolder); otherwise the move refuses it as before.
-        var held = await SessionMove.Held(git, SessionMove.WorkFolders(session.Folder, lines), Directory.Exists);
+        var lastWorktree = WorkTree(lines);
+        // A session that last worked in a worktree does not answer for its repo's main checkout (Deskbar-reports #170):
+        // changes there are not its work, stay on this PC untouched, and no longer refuse the move. Traced, so a move that
+        // went over them can be told from one that saw none. SessionMove.MovingHeld has the reasoning.
+        var (held, stays) = SessionMove.MovingHeld(
+            await SessionMove.Held(git, SessionMove.WorkFolders(session.Folder, lines), Directory.Exists), lastWorktree);
+        stays.ToList().ForEach(s => trace($"session mover: {session.Id} moves from its worktree; set aside: {s.Why}"));
         // The server prepares the one folder that holds work, wherever the session's shell last stood (Deskbar task
         // 4f327f4a: a worktree's change was refused because the last cwd was the main checkout); with none or several,
         // the folder the session last worked in when that is a worktree here, so it resumes on that worktree's branch,
         // otherwise the folder it joined from. SessionMove.SendFolder has the reasoning.
-        var folder = SessionMove.SendFolder(held, WorkTree(lines), session.Folder);
+        var folder = SessionMove.SendFolder(held, lastWorktree, session.Folder);
         if (held.Count > 0 && !Carries(target.Server.Value)) return Result.Failure<string>(held[0].Why);
         var carryFrom = SessionMove.CarryFolder(held, folder);
         if (carryFrom.IsFailure) return Result.Failure<string>(carryFrom.Error);
@@ -510,6 +516,10 @@ public sealed class SessionMover : IDisposable
             if (packed.IsFailure) return Result.Failure<string>(packed.Error);
             carried = packed.Value.Map(work => (package, work));
         }
+        // The main checkout's changes the move went over (MovingHeld) are said in the thread once nothing refuses any more
+        // (review of the #170 fix): they stay on this PC, and the thread must not read as though the move took them along.
+        if (stays.Count > 0)
+            Say(taskId, $"Left on this PC, not part of the move: {string.Join(" ", stays.Select(s => SessionMove.WhatStayed(s.Why) + "."))}");
         // Past every refusal that leaves the session as it was: from here on it is ended here, so `task restart` answers now.
         // An automatic move answers only once the end went (Deskbar task 06a12c6c): a session that could not be ended is
         // still here and waiting, which is Move's quiet refusal, not a failed move.
