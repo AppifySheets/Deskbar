@@ -731,6 +731,8 @@ public partial class TasksWindow : Window
         keyboardWasIn = commentBoxes.FirstOrDefault(pair => pair.Value.IsKeyboardFocusWithin).Key;
         caretWas = keyboardWasIn != Guid.Empty ? commentBoxes[keyboardWasIn].CaretIndex : 0;
         RememberDialogFocus();
+        // The answers' places the last draw did not draw are forgotten (TasksWindow.AnswerButtons.cs, Deskbar task fa180527).
+        PruneAnswerPlaces();
         // The open page's own half second (pageMovedAt, Deskbar task 3593544c). Not in the manager's docked window, which
         // had no repaint guard before (see below) and keeps none: there every message sent would start one.
         if (!ManagerOnly) NotePageMoved(PagePlacesKey(view));

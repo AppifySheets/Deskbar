@@ -155,3 +155,67 @@ public partial class TasksBoardTests
         Assert.Contains(t.Tasks.Board.Tasks.Single(x => x.Id == id).Comments, c => c.Markdown == Answers[0] && c.SessionId.HasNoValue);
     });
 }
+
+// Deskbar task fa180527 ("had to click 3 times before that answer landed, it kept blinking under me"): right after an ask
+// the page redraws again and again (the turn ending, the status, the checks of a pull request), and each redraw restarted
+// the page's half second, so the clicks on answers that never moved were dropped. An answer's click now waits only for
+// that answer's own place to settle (TasksWindow.AnswerMovedLately).
+public partial class TasksBoardTests
+{
+    // Lets the answers' Loaded run, which records where each one sits.
+    static void PumpLoaded(Board t) => t.Window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.Background);
+
+    // A redraw of the page that leaves the answers where they were does not start their half second. Fails on the page's
+    // half second (the guard reading pageMovedAt).
+    [Fact]
+    public void An_answer_click_posts_right_after_a_redraw_that_left_it_in_place() => StaThread.Run(() =>
+    {
+        var clock = ClickStart;
+        using var t = Build(clickClock: () => clock);
+        var id = t.Tasks.Create("Ship the fix", t.Gepha, Session("s1")).Value.Id;
+        Assert.True(t.Tasks.Ask(id, "OK to merge?", "s1", Answers).IsSuccess);
+        t.Controller.Show();
+        ChooseInbox(t);
+        clock = clock.AddSeconds(2);
+        Click(LineOf(t.Window, id));
+        Assert.Equal(id, t.Window.InboxPageShown);
+        PumpLoaded(t);
+        var before = ButtonNamed(AnswerRow(t), Answers[0]);
+        var placeBefore = before.TranslatePoint(new Point(0, 0), t.Window);
+        clock = clock.AddSeconds(2);
+
+        // The page's own task changes in a way that redraws the page (its key changes) at this very moment.
+        Assert.True(t.Tasks.SetPriority(id, true).IsSuccess);
+        PumpLoaded(t);
+        var after = ButtonNamed(AnswerRow(t), Answers[0]);
+        Assert.NotSame(before, after);
+        Assert.Equal(placeBefore, after.TranslatePoint(new Point(0, 0), t.Window));
+
+        Click(after);
+
+        Assert.Contains(t.Tasks.Board.Tasks.Single(x => x.Id == id).Comments, c => c.Markdown == Answers[0] && c.SessionId.HasNoValue);
+    });
+
+    // An answer that has just appeared is still guarded once laid out: its own place is new, so its half second runs.
+    [Fact]
+    public void A_new_answer_laid_out_still_waits_out_its_half_second() => StaThread.Run(() =>
+    {
+        var clock = ClickStart;
+        using var t = Build(clickClock: () => clock);
+        var id = t.Tasks.Create("Ship the fix", t.Gepha, Session("s1")).Value.Id;
+        Assert.True(t.Tasks.Ask(id, "OK to merge?", "s1", Answers).IsSuccess);
+        t.Controller.Show();
+        ChooseInbox(t);
+        clock = clock.AddSeconds(2);
+        Click(LineOf(t.Window, id));
+        PumpLoaded(t);
+        var comments = t.Tasks.Board.Tasks.Single(x => x.Id == id).Comments.Count;
+
+        Click(ButtonNamed(AnswerRow(t), Answers[0]));
+        Assert.Equal(comments, t.Tasks.Board.Tasks.Single(x => x.Id == id).Comments.Count);
+
+        clock = clock.AddSeconds(1);
+        Click(ButtonNamed(AnswerRow(t), Answers[0]));
+        Assert.Contains(t.Tasks.Board.Tasks.Single(x => x.Id == id).Comments, c => c.Markdown == Answers[0] && c.SessionId.HasNoValue);
+    });
+}
