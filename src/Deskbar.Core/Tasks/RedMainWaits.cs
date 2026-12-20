@@ -1,0 +1,82 @@
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// A PULL REQUEST RED WITH MAIN SAYS SO ON ITS TASK (Deskbar-reports #169, 2026-12-20). personalized-health's pull request
+// 1998, a CSS-only fix, went red on CI. Its one failing test was main's own red test, which another task owned, and that
+// task's fix pull request was green and waited only for Petre's merge. The repository watch told the session to compare
+// the failures and leave main's alone if they were the same (RepoWatch.RedFailureText, RedRole.Waits). The session did
+// that right, but said so only in its terminal and its status line, so Petre saw a task with a red pull request and asked
+// why its session ignored its CI.
+//
+// The watch already knows the whole story: the task is on the red main's waiting list (RedMain.Told) with that pull
+// request, its checks are red (RepoWatchState.ChecksSeen), and the red main has an owner whose fix pull requests the
+// watch follows. So the task itself shows it, where Petre looks:
+//   * the Inbox line leads with "Red with main · fix Deskbar #1994 waits for your merge" in the problem orange
+//     (TasksWindow.InboxText, beside RedMainFixes' "Fixes red main" on the owner's line);
+//   * the task's page carries a band naming the owner task, one click from its merge ask (TasksWindow.RedWithMainBand),
+//     so merging the fix reads as what unblocks this one.
+// After main is green the watch already wakes every waiting session with the command that reruns its checks on the
+// fixed main (RepoWatch.GreenNudges, gh pr update-branch --rebase), and the waiting list is dropped with the red main,
+// so the line and the band go away by themselves.
+//
+// The words say "red with main", not "red from main's failure": only the session can compare the two failures (the watch
+// told it to), and a session that found a failure of its own fixes it and pushes, after which the new head's checks are
+// no longer red and the line goes. A pull request whose checks are running or green shows nothing.
+//
+// Pure, from the watch's memory (TaskService.Watch) and the board; the app asks it once per row.
+
+/// <summary>
+/// A task's open pull request that is red while its repository's main is red, and the task fixing main: the red main's
+/// repository ("owner/repo" lower case), the task's pull request, the red main, the fixing task (the owner, or the task it
+/// is handed to next), that task's open pull requests and whether it waits only on the user's merge.
+/// </summary>
+public sealed record RedMainWait(string Repository, PullRequestLink Pull, RedMain Red, TaskItem Fixer, IReadOnlyList<RedMainFixPull> Fixes, bool WaitsOnMerge);
+
+public static class RedMainWaits
+{
+    /// <summary>
+    /// The red main <paramref name="task"/> waits on, if any: a red main whose waiting list holds one of the task's pull
+    /// requests (not a merged one), which the watch last saw open with failed checks, and whose owner (or awaited task) is
+    /// another task still at work. With more than one, the first by repository, so the line is stable.
+    /// </summary>
+    public static Maybe<RedMainWait> Of(TaskItem task, RepoWatchState watch, TaskBoard board) =>
+        watch.RedMains
+            .OrderBy(kv => kv.Key, StringComparer.Ordinal)
+            .Select(kv => (Repository: kv.Key, Red: kv.Value, FixerId: kv.Value.Owner.HasValue ? kv.Value.Owner : kv.Value.Awaits))
+            .Where(x => x.FixerId.HasValue && x.FixerId.Value != task.Id)
+            .Select(x => (x.Repository, x.Red, Fixer: board.Tasks.TryFirst(t => t.Id == x.FixerId.Value),
+                // The task's pull request on the waiting list, still open and red as the watch last saw it.
+                Pull: x.Red.Told
+                    .Where(s => s.TaskId == task.Id && !s.Merged && RedAndOpen(s.Link, watch))
+                    .Select(s => s.Link)
+                    .TryFirst()))
+            // Only a fixer still at work (RepoWatch.Flying): the red main outlives restarts (RedMainsFile), and pointing
+            // at a done or closed task would send the user to a task that fixes nothing.
+            .Where(x => x.Pull.HasValue && x.Fixer.HasValue && RepoWatch.Flying(x.Fixer.Value))
+            .Select(x => new RedMainWait(x.Repository, x.Pull.Value, x.Red, x.Fixer.Value,
+                RedMainNotices.OpenPulls(x.Fixer.Value, watch), RedMainNotices.WaitsOnMerge(x.Fixer.Value, watch)))
+            .TryFirst();
+
+    /// <summary>
+    /// The line's words: "Red with main · fix Deskbar #1994 waits for your merge" when the fixer waits only on the user's
+    /// merge of a green pull request, "Red with main · fix Deskbar #1994 is open" while it is open but not green yet, or
+    /// "Red with main · task 1234abcd fixes it" while the fixer has no pull request open.
+    /// </summary>
+    public static string WordsOf(RedMainWait wait) =>
+        "Red with main · " + (FixPull(wait) is { HasValue: true } fix
+            ? $"fix {fix.Value.Label} {(wait.WaitsOnMerge ? "waits for your merge" : "is open")}"
+            : $"task {wait.Fixer.Id.ToString()[..8]} fixes it");
+
+    /// <summary>
+    /// The fix pull request to name: the fixer's green one when it waits on the merge, else its first open one; None when
+    /// it has none open.
+    /// </summary>
+    public static Maybe<PullRequestLink> FixPull(RedMainWait wait) =>
+        wait.Fixes.Where(p => p.Checks == HeadChecks.Success).Concat(wait.Fixes).Select(p => p.Link).TryFirst();
+
+    // Open, and its head's checks failed, as the watch last saw them.
+    static bool RedAndOpen(PullRequestLink link, RepoWatchState watch) =>
+        watch.Seen.TryGetValue(link.Key, out var state) && state == PullRequestState.Open
+        && watch.ChecksSeen.TryGetValue(link.Key, out var seen) && seen.Checks == HeadChecks.Failure;
+}

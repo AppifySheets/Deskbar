@@ -1020,6 +1020,8 @@ public partial class TasksWindow
         // 29187cc1, FixedByBand and FixesBand).
         if (FixedByBand(row) is { } fixedByBand) top.Children.Add(fixedByBand);
         if (FixesBand(row) is { } fixesBand) top.Children.Add(fixesBand);
+        // The task fixing the red main this one's pull request waits on (Deskbar-reports #169, RedWithMainBand).
+        if (RedWithMainBand(row) is { } redWithMainBand) top.Children.Add(redWithMainBand);
         top.Children.Add(first);
         top.Children.Add(second);
         // WHY IT CANNOT BE CHECKED (task 485ba96b, Petre: "state that the session has no access to logs or whatever else it
@@ -1080,6 +1082,27 @@ public partial class TasksWindow
         var band = Band("✓ FIXED BY", InboxLook.Green, $"{fixer.Title} · {fixer.Status}", $"Fixed by {fixer.Title}", () => show(fixer.Id));
         band.Tag = FixedByBandTag;
         band.ToolTip = $"Show the task whose work fixed this one: {fixer.Title}";
+        return band;
+    }
+
+    internal const string RedWithMainBandTag = "page-red-with-main-band";
+
+    // A PULL REQUEST RED WITH MAIN, AT THE TOP OF ITS PAGE (Deskbar-reports #169). The task's pull request is red while its
+    // main is red, and another task fixes main (RedMainWaits). Petre saw such a task's red pull request and asked why its
+    // session ignored its CI, when the session had rightly left main's failure to the fix that waited for his merge. So the
+    // page says it with the problem orange down the band's edge: "RED WITH MAIN" and the line's words ("fix Deskbar #1994
+    // waits for your merge"), and the whole band shows the fixing task, whose page carries the merge ask. Merging that fix
+    // is what unblocks this one; once main is green the watch wakes this task's session to rerun its checks
+    // (RepoWatch.GreenNudges), and the band goes with the red main. Null for every other task.
+    Button? RedWithMainBand(TaskRowView row)
+    {
+        if (row.RedWithMain is not { } wait || Actions?.ShowTask is not { } show) return null;
+        var words = wait.FixLabel is { } fix
+            ? $"fix {fix} {(wait.WaitsOnMerge ? "waits for your merge" : "is open")} · {wait.FixerTitle}"
+            : $"{wait.FixerTitle} fixes main";
+        var band = Band("⚠ RED WITH MAIN", ProblemInk, words, $"Red with main: {words}", () => show(wait.FixerId));
+        band.Tag = RedWithMainBandTag;
+        band.ToolTip = $"This task's pull request is red while main is red. Show the task fixing main: {wait.FixerTitle}";
         return band;
     }
 

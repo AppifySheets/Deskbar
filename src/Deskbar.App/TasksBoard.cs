@@ -3276,6 +3276,12 @@ public sealed partial class TasksBoard : IDisposable
         DeployBuilt = DeployWait.Built(task).Map(built => (bool?)built).GetValueOrDefault(),
         // The red main it fixes and how many tasks wait (task ac76f81c): the Inbox line's lead words under Fixes red main.
         RedMainFix = FixesRedMain(task) && RedFixes().TryGetValue(task.Id, out var redFix) ? RedMainFixes.WordsOf(redFix) : null,
+        // Its pull request red while main is red, and the task fixing main (Deskbar-reports #169, RedMainWaits): the line's
+        // lead words and the page's band, so a red pull request that only waits on main's fix does not read as ignored CI.
+        RedWithMain = RedMainWaits.Of(task, tasks.Watch, tasks.Board)
+            .Map(wait => (RedWithMainView?)new RedWithMainView(RedMainWaits.WordsOf(wait), wait.Fixer.Id, wait.Fixer.Title,
+                RedMainWaits.FixPull(wait).Map(fix => fix.Label).GetValueOrDefault(), wait.WaitsOnMerge))
+            .GetValueOrDefault(),
         // Whether a Done task's change runs in this Deskbar yet: the ring and the outlined chip until it does (task 8470d176).
         Delivery = tasks.DeliveryOf(task),
         // Whether its menu offers "Mark deployed": merged, and a pull request outside this build's repository not
@@ -3907,6 +3913,13 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
     public string? RedMainFix { get; init; }
 
     /// <summary>
+    /// When one of the task's pull requests is red while its main is red and another task fixes main (Deskbar-reports #169,
+    /// RedMainWaits): the line's lead words, "Red with main · fix Deskbar #1994 waits for your merge", and the fixing task
+    /// for the page's band. Null for every other task.
+    /// </summary>
+    public RedWithMainView? RedWithMain { get; init; }
+
+    /// <summary>
     /// Whether a Done task's change runs in this Deskbar yet (task 8470d176, RunningChanges): Shipping draws the hollow
     /// ring and the outlined "Merged" chip, and the Note goes in the line's tooltip. None for anything it cannot tell.
     /// </summary>
@@ -4143,6 +4156,13 @@ internal sealed record TaskRowView(Guid Id, string Title, string Detail, TaskSta
 
 /// <summary>How a linked task stands to the task whose thread lists it (task links).</summary>
 internal enum TaskLinkKind { DuplicateOf, Duplicate, Related, FixedBy, Fixes }
+
+/// <summary>
+/// A task's red pull request waiting on main's fix (Deskbar-reports #169, RedMainWaits): the line's words, the task fixing
+/// main (its id and title, for the page's band), the fix pull request's label ("Deskbar #1994", null while it has none open)
+/// and whether that task waits only on the user's merge.
+/// </summary>
+internal sealed record RedWithMainView(string Words, Guid FixerId, string FixerTitle, string? FixLabel, bool WaitsOnMerge);
 
 /// <summary>
 /// A linked task as a thread or the link picker lists it (task links): id, first line of its title, its status in words
