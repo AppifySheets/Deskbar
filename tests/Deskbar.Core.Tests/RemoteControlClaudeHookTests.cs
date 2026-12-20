@@ -1469,7 +1469,7 @@ public class RemoteControlClaudeHookTests
         var reply = Said(manager, "s7", @"C:\Users\me\AppData\Local\Temp\filer", "later", "Help button: each page's own help");
 
         Assert.NotEqual(ControlReply.Ok, reply.ExitCode);
-        Assert.Contains("--session", reply.Output);
+        Assert.Contains("Session s7 has no open task", reply.Output);
         Assert.DoesNotContain(tasks.Board.Tasks, t => t.Title == "Help button: each page's own help");
     }
 

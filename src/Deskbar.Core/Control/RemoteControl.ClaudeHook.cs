@@ -1906,8 +1906,9 @@ public sealed partial class RemoteControl
     static string NoWorkspaceForLater(string session, string? folder) =>
         $"Not filed: nothing says which workspace it belongs on. Session {session} has no open task in Deskbar (check that "
         + "--session is your own session's id, character for character), and "
-        + (folder is null ? "the command did not say which folder it ran in" : $"{folder} is in no repository Deskbar knows")
-        + ". Run it again from your repository's folder with your own session id, or name the workspace: "
+        + (folder is null ? "the command did not say which folder it ran in"
+            : $"no VS Code window or earlier task in the repository of {folder} says which workspace it goes on")
+        + ". Run it again with your own session id from your repository's folder, or name the workspace: "
         + $"task add - --workspace <name> --session {session}.";
 
     // `task answered`: only a WAITING task is touched (Answered would also resume a Done one, which is not a question).
