@@ -341,7 +341,7 @@ public static class UsageInvestigator
                 "report" }.Select(verb => $"Bash({shim} {verb}:*)"),
             $"Bash({shim} usage)",
             "Bash(claude agents --json)",
-            "--disallowedTools", .. ManagerSession.DisallowedTools,
+            "--disallowedTools", .. ManagerSession.InvestigatorDisallowedTools,
             "--", firstMessage,
         ];
     }

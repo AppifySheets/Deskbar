@@ -39,7 +39,7 @@ public static class MemoryInvestigator
         "report",
     ];
 
-    // What the session must never read, on top of ManagerSession.DisallowedTools: Claude Code's credentials and any .env file
+    // What the session must never read, on top of ManagerSession.InvestigatorDisallowedTools: Claude Code's credentials and any .env file
     // (spec section 3: the reads reach the user profile, so these two are denied by name).
     static readonly IReadOnlyList<string> DeniedReads = ["Read(~/.claude/.credentials.json)", "Read(**/.env*)"];
 
@@ -69,7 +69,7 @@ public static class MemoryInvestigator
                 .SelectMany(read => new[] { read, read.Replace("Read(", "Glob("), read.Replace("Read(", "Grep(") }),
             .. Verbs.Select(verb => $"Bash({shim} {verb}:*)"),
             "Bash(claude agents --json)",
-            "--disallowedTools", .. ManagerSession.DisallowedTools, .. DeniedReads,
+            "--disallowedTools", .. ManagerSession.InvestigatorDisallowedTools, .. DeniedReads,
             "--", firstMessage,
         ];
     }

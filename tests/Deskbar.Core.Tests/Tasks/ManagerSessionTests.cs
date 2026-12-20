@@ -313,7 +313,7 @@ public class ManagerSessionTests
     }
 
     // Final review, item 2: every tool the spec and the briefing rule out is in --disallowedTools, between the flag and
-    // the `--` that ends it: file, web, agent and timer tools, PowerShell, worktrees, artifacts and messages to sessions.
+    // the `--` that ends it: file, web, agent and timer tools, PowerShell, worktrees and artifacts (SendMessage is allowed since task eeb9a59f).
     [Fact]
     public void StartArguments_disallow_every_tool_the_manager_must_not_use()
     {
@@ -323,8 +323,11 @@ public class ManagerSessionTests
 
         Assert.Equal(
             ["Edit", "Write", "NotebookEdit", "Agent", "WebFetch", "WebSearch", "Monitor", "PowerShell",
-             "ScheduleWakeup", "CronCreate", "CronDelete", "Workflow", "EnterWorktree", "Artifact", "RemoteTrigger", "SendMessage"],
+             "ScheduleWakeup", "CronCreate", "CronDelete", "Workflow", "EnterWorktree", "Artifact", "RemoteTrigger"],
             disallowed);
+        // Task eeb9a59f: the manager may message other sessions (the user's Duet chat); the investigators may not.
+        Assert.DoesNotContain("SendMessage", disallowed);
+        Assert.Contains("SendMessage", ManagerSession.InvestigatorDisallowedTools);
     }
 
     // Task a30c951a: after the task and report rules come the read rules, one exact Bash rule per read verb on the shim's
@@ -339,7 +342,7 @@ public class ManagerSessionTests
 
         Assert.Equal(
             // `gh issue create` (step 2 of the project assistant design): an assistant files a colleague's step as an issue.
-            [$"Bash({Shim} task:*)", $"Bash({Shim} report:*)", "Bash(gh issue create:*)", .. ManagerSession.ReadVerbs.Select(verb => $"Bash({Shim} {verb})"), "Read", "Grep", "Glob"],
+            [$"Bash({Shim} task:*)", $"Bash({Shim} report:*)", "Bash(gh issue create:*)", "SendMessage", .. ManagerSession.ReadVerbs.Select(verb => $"Bash({Shim} {verb})"), "Read", "Grep", "Glob"],
             allowed);
         Assert.Contains($"Bash({Shim} usage)", allowed);
         Assert.Contains($"Bash({Shim} usage log:*)", allowed);
