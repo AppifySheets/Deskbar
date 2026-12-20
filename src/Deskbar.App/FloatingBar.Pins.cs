@@ -406,11 +406,15 @@ public partial class FloatingBar
     // new workspace empty. VS Code gets --new-window while it has a window somewhere, as OpenPin gives it.
     //
     // A new window usually opens on the desktop in front, which is the new workspace by then. But an app already
-    // running may put it beside its other windows instead, so while the pin has a window somewhere, the app's first
-    // NEW window is also expected into the workspace (ExpectAppWindow: only windows that appear after the start, for
-    // AppExpectationLifetime). It is matched as the pin's marker matches windows (PinMatches), with the window's
-    // AppUserModelID asked of the shell on the spot, since a window that just appeared is not in the cache yet. Left
-    // out on a cold start, so the windows a browser or editor restores are not herded in after the first.
+    // running may put it beside its other windows instead, and on a cold start placement memory or a rule may send it
+    // to its usual workspace, so the app's first NEW window is also expected into the workspace (ExpectAppWindow: only
+    // windows that appear after the start, only the first, for AppExpectationLifetime), which outranks both. It is
+    // matched as the pin's marker matches windows (PinMatches), with the window's AppUserModelID asked of the shell on
+    // the spot, since a window that just appeared is not in the cache yet.
+    //
+    // Except VS Code started cold: it is started bare then (see OpenPin), restores every window it had, and the folder
+    // tier puts each back in its own workspace. Expecting one would pull a real project's window into the throwaway;
+    // so none is, and the empty workspace goes when its grace is over.
     //
     // An app that keeps one window (it raises the one it has instead of opening another) opens nothing here; the empty
     // workspace then goes when its 30 s grace is over (WorkspaceManager.TaskWorkspace.cs, WHY A GRACE PERIOD).
@@ -421,7 +425,7 @@ public partial class FloatingBar
         var claimed = shownPins.Select(p => p.AppId).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         var outcome = manager.StartInNewWorkspace(pin.Name, workspaceId =>
         {
-            var expectation = running && pins is { } shell
+            var expectation = (running || !IsEditor(pin)) && pins is { } shell
                 ? Maybe.From(manager.ExpectAppWindow($"{pin.Name} new window", w => PinMatches(pin, w, shell.AppIdOf(w.Handle), claimed), workspaceId))
                 : Maybe<Guid>.None;
             return (pins?.Launch(pin, arguments) ?? Result.Success())
