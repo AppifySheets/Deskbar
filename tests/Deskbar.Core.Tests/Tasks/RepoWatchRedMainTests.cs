@@ -1344,4 +1344,75 @@ public sealed class RepoWatchRedMainTests
         Assert.Contains("so you do now", text);
         Assert.Empty(Poll(heir.State, ownerGone, merge).Nudges);
     }
+
+    // --- A MATRIX JOB RENAMES ITSELF (Deskbar-reports #160 and #161) ----------------------------------------------------
+
+    // personalized-health on 2026-12-19: main went red on "tests / Tests (L6.2)" (run 50536979067 on f8f43ae), and the
+    // run that turned it green (50539525178 on 9920c6a) passed the same job as "tests / Tests (L3.1, L5.1, L6.2)".
+    static RepoWatchState RedOnL62(Guid owner) => RepoWatchState.Empty with
+    {
+        RedMains = new Dictionary<string, RedMain>
+        {
+            [Repository] = new RedMain("main", "f8f43ae", ["tests / Tests (L6.2)"], "https://x/l62", Now.AddMinutes(-30))
+                { Head = "f8f43ae", Owner = owner },
+        },
+    };
+
+    // A pass of the same job with the red one's matrix values among its own is the green: the red main ends, and the text
+    // names the check by the name it passed under.
+    [Fact]
+    public void AMatrixJobThatRanTheRedValuesUnderANewNameTurnsMainGreen()
+    {
+        var (board, ids) = Board(Pr1);
+        var green = MainAt("9920c6a", ("Changes", CheckState.Passed), ("tests / Tests (L3.1, L5.1, L6.2)", CheckState.Passed));
+
+        var step = Poll(RedOnL62(ids[0]), board, Open(Pr1, HeadChecks.Pending, green));
+
+        Assert.Empty(step.State.RedMains);
+        var text = Assert.Single(step.Nudges, n => n.TaskId == ids[0]).Text;
+        Assert.Contains("Main is green again: tests / Tests (L3.1, L5.1, L6.2) passed on main at 9920c6a.", text);
+    }
+
+    // A pass of the same job that did not run the red values (only L3.1 here) did not test what failed: main stays red.
+    [Fact]
+    public void AMatrixJobWithoutTheRedValuesLeavesMainRed()
+    {
+        var (board, ids) = Board(Pr1);
+        var narrower = MainAt("9920c6a", ("tests / Tests (L3.1)", CheckState.Passed));
+
+        var step = Poll(RedOnL62(ids[0]), board, Open(Pr1, HeadChecks.Pending, narrower));
+
+        Assert.True(step.State.RedMains.ContainsKey(Repository));
+        Assert.DoesNotContain(step.Nudges, n => n.Text.Contains("Main is green again"));
+    }
+
+    // A head that passed the wider job does not borrow the older red run of the narrower one from the commit below it
+    // (MainOf), so main reads green there and not red.
+    const string WiderPassAboveANarrowerRed = """
+        {"data":{"repository":{
+        "p1":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":{"target":{"oid":"9920c6a"}}},
+        "defaultBranchRef":{"name":"main","target":{"oid":"9920c6a",
+        "statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"tests / Tests (L3.1, L5.1, L6.2)","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/wide","steps":{"nodes":[{"conclusion":"SUCCESS"}]}}]}},
+        "history":{"nodes":[
+        {"oid":"9920c6a","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"tests / Tests (L3.1, L5.1, L6.2)","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/wide","steps":{"nodes":[{"conclusion":"SUCCESS"}]}}]}}},
+        {"oid":"f8f43ae","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"tests / Tests (L6.2)","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://x/l62","steps":{"nodes":[{"conclusion":"FAILURE"}]}},
+        {"__typename":"CheckRun","name":"tests / Tests (L9.9)","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://x/l99","steps":{"nodes":[{"conclusion":"FAILURE"}]}}]}}}]}}}}}}
+        """;
+
+    [Fact]
+    public void AWiderPassOnTheHeadHidesANarrowerRedBelowIt()
+    {
+        var main = RepoWatch.ParseRepository([Pr1], WiderPassAboveANarrowerRed).Value[0].Main.Value;
+
+        // L6.2 ran on the head and passed; L9.9 did not run there, so its red below is still main's.
+        Assert.Equal(
+            [
+                new MainCheck("tests / Tests (L3.1, L5.1, L6.2)", "https://x/wide", CheckState.Passed),
+                new MainCheck("tests / Tests (L9.9)", "https://x/l99", CheckState.Failed) { Commit = "f8f43ae" },
+            ],
+            main.Checks);
+    }
 }

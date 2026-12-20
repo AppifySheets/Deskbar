@@ -86,9 +86,35 @@ public static partial class RepoWatch
         FailedOn(main).Any(c => Depth(main, RanOn(main, c)) <= Depth(main, mergeCommit));
 
     // Main is green again for this red main: nothing failed on the head, and one of the checks that went red passed there.
-    // Requiring the same check is what keeps a docs-only merge (build skipped) from calling main green.
+    // Requiring the same check is what keeps a docs-only merge (build skipped) from calling main green. "The same check"
+    // reads a matrix job's changing name (Covers, below).
     static bool GreenFor(RedMain red, MainFacts main) =>
-        FailedOn(main).Count == 0 && main.Checks.Any(c => c.State == CheckState.Passed && red.Checks.Contains(c.Name));
+        FailedOn(main).Count == 0 && main.Checks.Any(c => c.State == CheckState.Passed && red.Checks.Any(n => Covers(c.Name, n)));
+
+    // A MATRIX JOB RENAMES ITSELF FROM RUN TO RUN (Deskbar-reports #160 and #161, 2026-12-19). personalized-health's Build
+    // runs its tests as a matrix job named after the levels a push touches: run 50536979067 on f8f43ae failed
+    // "tests / Tests (L6.2)", and the green run 50539525178 on 9920c6a, which carried PRs 1921 and 1923 and released them,
+    // passed "tests / Tests (L3.1, L5.1, L6.2)". Matched by exact name, that green was not a pass of the red check, so the
+    // red main stayed, and half an hour after those merges (OntoWait) both tasks were told they merged onto a red main and
+    // their release waits, after they had already heard that the green run released them.
+    // So a check name is read as a job and its matrix values, the comma-separated list in a trailing " (...)":
+    //   * a passed run COVERS a red one (green, the green text, Breaking's "main was green after it", and a check a head
+    //     did not run being taken from below, MainOf) when it is the same name, or the same job whose values include every
+    //     value of the red one: "Tests (L3.1, L5.1, L6.2)" tested L6.2, "Tests (L3.1)" did not, so that one stays red;
+    //   * a failure is THE SAME CHECK as a red one (Breaking's culprit, a stale red seen afresh) when it is the same job,
+    //     whatever its values, since a test level failing in one run and another level in the next is one red job.
+    // A name without a trailing list is its own job with no values, and is covered only by itself.
+    static (string Job, IReadOnlySet<string> Values) JobOf(string name) =>
+        name.EndsWith(')') && name.LastIndexOf(" (", StringComparison.Ordinal) is var open && open > 0
+            ? (name[..open], name[(open + 2)..^1].Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).ToHashSet(StringComparer.Ordinal))
+            : (name, new HashSet<string>(StringComparer.Ordinal));
+
+    // Whether a run of `ran` tested what `red` tested: the same name, or the same job with at least its matrix values.
+    static bool Covers(string ran, string red) =>
+        ran == red || JobOf(ran) is var r && JobOf(red) is var o && r.Job == o.Job && o.Values.Count > 0 && o.Values.IsSubsetOf(r.Values);
+
+    // Whether two failed runs are the same job, whatever matrix values each ran.
+    static bool SameJob(string a, string b) => a == b || JobOf(a).Job == JobOf(b).Job;
 
     // A task can own main's fix: open, a Claude task, not Done, not between runs (Flying), and not snoozed (nobody would
     // work on it until the snooze ends).
@@ -345,7 +371,7 @@ public static partial class RepoWatch
         var fresh = state.LastSuccess.TryGetValue(repository, out var last) && now - last <= RedMainFresh;
         var afresh = known.HasValue
             && (known.Value.Branch != head.Branch
-                || !fresh && failed.Count > 0 && (RedAt(head, failed) != known.Value.Head || !failed.Any(c => known.Value.Checks.Contains(c.Name))));
+                || !fresh && failed.Count > 0 && (RedAt(head, failed) != known.Value.Head || !failed.Any(c => known.Value.Checks.Any(k => SameJob(c.Name, k)))));
         var was = afresh ? Maybe<RedMain>.None : known;
         var earlier = afresh ? known.Value.Told : [];
         // A main seen passing with nothing failing clears its branch's breaker (review finding): a merge whose run failed
@@ -513,13 +539,14 @@ public static partial class RepoWatch
             .DistinctBy(f => f.Link.Key)
             .ToArray();
         var greenAfter = merged
-            .Where(f => f.MergeChecks.Any(c => c.State == CheckState.Passed && red.Contains(c.Name))
-                && !f.MergeChecks.Any(c => c.State == CheckState.Failed && red.Contains(c.Name)))
+            // A pass covers a red check, a failure is the same job (JobOf, reports #160 and #161).
+            .Where(f => f.MergeChecks.Any(c => c.State == CheckState.Passed && red.Any(n => Covers(c.Name, n)))
+                && !f.MergeChecks.Any(c => c.State == CheckState.Failed && red.Any(n => SameJob(c.Name, n))))
             .Select(f => f.MergedAt!.Value)
             .DefaultIfEmpty(DateTimeOffset.MinValue)
             .Max();
         return merged
-            .Where(f => f.MergedAt!.Value > greenAfter && f.MergeChecks.Any(c => c.State == CheckState.Failed && red.Contains(c.Name)))
+            .Where(f => f.MergedAt!.Value > greenAfter && f.MergeChecks.Any(c => c.State == CheckState.Failed && red.Any(n => SameJob(c.Name, n))))
             .OrderBy(f => f.MergedAt!.Value)
             .Take(1)
             .SelectMany(f => flying
@@ -553,9 +580,11 @@ public static partial class RepoWatch
 
     static IReadOnlyList<WatchNudge> GreenNudges(TaskBoard board, RedMain red, MainFacts head)
     {
-        var passed = Joined(red.Checks.Where(n => head.Checks.Any(c => c.Name == n && c.State == CheckState.Passed)).ToArray());
+        // The checks that passed, by the name they ran under now (a matrix job's may differ from the red one's, Covers).
+        var passing = head.Checks.Where(c => c.State == CheckState.Passed && red.Checks.Any(n => Covers(c.Name, n))).ToArray();
+        var passed = Joined(passing.Select(c => c.Name).Distinct().ToArray());
         // The commit whose run passed (RanOn, task b2b6e226's review): a docs-only head on top of it ran nothing.
-        var at = head.Checks.FirstOrDefault(c => c.State == CheckState.Passed && red.Checks.Contains(c.Name)) is { } pass ? RanOn(head, pass) : head.Head;
+        var at = passing.FirstOrDefault() is { } pass ? RanOn(head, pass) : head.Head;
         var green = $"Main is green again: {passed} passed on {red.Branch} at {Short(at)}.";
         var waiting = red.Told
             .Where(s => IsFlying(board, s.TaskId))
@@ -971,8 +1000,11 @@ public static partial class RepoWatch
             // Each borrowed check names its commit (MainCheck.Commit): the red main's head, the green text, whether a merge
             // is carried by the red run and whether the head itself is red all depend on WHICH commit ran it (review of
             // task b2b6e226: without it a commit that ran nothing was named as the one that failed).
+            // Nearest first, and only a check nothing nearer covers (Covers, reports #160 and #161): a head that passed
+            // "Tests (L3.1, L5.1, L6.2)" ran the L6.2 tests, so an older red "Tests (L6.2)" below it is not borrowed.
             .Concat(below.SelectMany(c => c.Checks.Select(check => check with { Commit = c.Oid }))
-                .Where(c => own.All(o => o.Name != c.Name)).DistinctBy(c => c.Name))
+                .Aggregate(ImmutableList<MainCheck>.Empty,
+                    (taken, c) => own.Concat(taken).Any(o => Covers(o.Name, c.Name)) ? taken : taken.Add(c)))
             .ToValueList())
         {
             Recent = below.Prepend(new RecentCommit(head, own)).ToValueList(),
