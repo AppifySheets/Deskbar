@@ -146,6 +146,19 @@ public class KeepWarmTests
         Assert.NotEqual(thisScan, newerCall);
     }
 
+    // Task f6fc30fc: a cache belongs to one Claude account. After a switch, a session whose last call was under the old
+    // account is not kept warm, however recent the call; one that has called since is judged as before.
+    [Fact]
+    public void A_last_call_before_an_account_switch_is_not_kept_warm()
+    {
+        var switched = Now.AddMinutes(-5);
+        var before = KeepWarm.Judge(Candidate(), Call(10, 300_000), ResumeCompaction.HourCache, default, 0, false, Now, TimeZoneInfo.Utc, switched);
+        var after = KeepWarm.Judge(Candidate(), Call(2, 300_000), ResumeCompaction.HourCache, default, 0, false, Now, TimeZoneInfo.Utc, switched);
+
+        Assert.Equal("its cache was the Claude account's before the switch at Sun 11:55", before.Error);
+        Assert.True(after.IsSuccess);
+    }
+
     [Fact]
     public void Only_the_one_hour_cache_is_kept() =>
         Assert.Contains("1-hour", Judge(Candidate(), Call(20, 300_000), life: ResumeCompaction.MinutesCache).Error);

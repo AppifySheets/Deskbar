@@ -35,6 +35,9 @@ namespace Deskbar.App;
 //     quiet moments; here Petre has just asked for the figure by switching, so it is paid;
 //   * a probe already running was sent under the old sign-in, or straddles the switch: its answer is dropped (the
 //     generation it was sent in no longer matches, see accountGeneration) and the owed reading goes right after it.
+//   * every session's prompt cache counts as cold from the switch on (task f6fc30fc, CacheSince): a cache belongs to one
+//     account. Keep-warm drops its plans and judges again at once, leaving out every session whose last call came before
+//     the switch; a wake of a big one is compacted first (ResumeCompaction.VerdictOf); the reload estimate prices it cold.
 // The probe's answer still counts as proof that the usage limit is gone when a session waits for one (limitWait in
 // ReadUsageIfDue): switching to an account with room is exactly what lifts a limit stop.
 //
@@ -60,6 +63,13 @@ public sealed partial class ClaudeSessions
     string CredentialsPath => Path.Combine(claudeHome, ".credentials.json");
 
     static string ConfigPath => Deskbar.Hosting.ClaudeTrustFile.DefaultPath;
+
+    /// <summary>
+    /// When the signed-in Claude account last changed, as Deskbar saw it (AppState.UsageAccountSince), or null when no
+    /// switch was seen: every call before it wrote a cache the account now signed in cannot read, so each warmth rule counts
+    /// it cold (ResumeCompaction.Warm, task f6fc30fc). Read on the UI thread; a step that runs off it takes the value first.
+    /// </summary>
+    public DateTimeOffset? CacheSince => manager.State.UsageAccountSince;
 
     /// <summary>
     /// Looks whether the Claude account changed and, when it did, drops the old account's usage and reads the meter at
@@ -109,7 +119,12 @@ public sealed partial class ClaudeSessions
     void AccountSwitched(string account)
     {
         accountGeneration++;
-        manager.ForgetUsage(account);
+        var at = scheduler.Now;
+        manager.ForgetUsage(account, at);
+        // The kept plans were judged under the old account (task f6fc30fc): none goes, and the next poll's scan judges every
+        // candidate again with CacheSince, which leaves out each one last called before the switch.
+        keepWarmPlans = [];
+        lastKeepWarmScan = DateTimeOffset.MinValue;
         windowReadings = windowReadings.Clear();
         previousReadings = previousReadings.Clear();
         untraced = untraced.Clear();
@@ -118,7 +133,8 @@ public sealed partial class ClaudeSessions
         lastReckoned = Maybe<DateTimeOffset>.None;
         Estimate = null;
         owedReading = "the Claude account changed";
-        trace?.Invoke("claude sessions: the Claude account changed; the old account's usage reading is dropped and the meter reads now");
+        trace?.Invoke("claude sessions: the Claude account changed; the old account's usage reading is dropped, the meter reads now, "
+            + "and every session's prompt cache counts as cold from now");
         ReadUsageIfDue(scheduler.Now, manager.State.ClaudeResumeInEffect);
     }
 

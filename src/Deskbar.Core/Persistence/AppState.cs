@@ -579,6 +579,13 @@ public sealed record AppState(
     // too. Null in every state.json that predates it: the first look then only records the account, as before.
     public string? UsageAccount { get; init; }
 
+    // WHEN THAT ACCOUNT TOOK OVER (Deskbar task f6fc30fc): the moment Deskbar saw the switch to UsageAccount. A prompt cache
+    // belongs to one account, so every session's last call before it is cold, however recent (ResumeCompaction.Warm):
+    // keep-warm leaves such a session alone, and a big one is compacted before a wake. Kept here, not in memory, because
+    // a restart within the hour after a switch would otherwise count the old account's caches as warm again. Null in
+    // every state.json that predates it, and while no switch has been seen: no call is cold for that reason.
+    public DateTimeOffset? UsageAccountSince { get; init; }
+
     // THE USAGE INVESTIGATOR (step 2 of docs/superpowers/specs/2026-11-29-usage-watch-design.md, UsageInvestigations in
     // Core). The model its session runs on: `usage-investigator-model <model>` sets it, null or blank is the default
     // (Sonnet; Haiku is the cheaper choice). The investigations a local day may start sessions for: 0, in every state.json

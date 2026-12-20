@@ -99,6 +99,19 @@ public class ResumeCompactionTests
     public void A_small_session_is_left_alone() =>
         Assert.Equal(ResumeCompaction.Verdict.Leave, ResumeCompaction.VerdictOf([Call(Now - TimeSpan.FromMinutes(20), 50_000)], Now));
 
+    // Task f6fc30fc: after a Claude account switch a big session last called under the old account is cold, though its
+    // call is inside the hour, so it is compacted before a wake; one called after the switch is still watched as warm.
+    [Fact]
+    public void A_big_session_last_called_before_an_account_switch_is_compacted()
+    {
+        var switched = Now - TimeSpan.FromMinutes(10);
+
+        Assert.Equal(ResumeCompaction.Verdict.Compact,
+            ResumeCompaction.VerdictOf([Call(Now - TimeSpan.FromMinutes(20), 300_000)], Now, cacheSince: switched));
+        Assert.Equal(ResumeCompaction.Verdict.WatchWarm,
+            ResumeCompaction.VerdictOf([Call(Now - TimeSpan.FromMinutes(5), 300_000)], Now, cacheSince: switched));
+    }
+
     // A first call that wrote most of its prompt found no cache; one that read most of it did.
     [Fact]
     public void The_first_call_after_the_resume_tells_cold_from_warm()

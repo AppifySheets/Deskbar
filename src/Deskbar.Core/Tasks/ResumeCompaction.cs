@@ -91,6 +91,21 @@ public static class ResumeCompaction
     /// <summary>The lifetime assumed when no call in the transcript's tail says what it wrote.</summary>
     public static readonly TimeSpan CacheLifeUnknown = HourCache;
 
+    // A CACHE BELONGS TO ONE CLAUDE ACCOUNT (Deskbar task f6fc30fc). Measured on 2026-12-19: the account was switched at
+    // 11:55 (the week at 97% to a fresh one), and Deskbar still counted every session's cache as warm by its last call's
+    // age alone. Between 11:56 and 12:09 nine wakes read only the 26K shared prefix and rewrote 1.24M tokens, about 12
+    // points of the new account's window; five were keep-warm rounds. So a call made before the switch (`cacheSince`,
+    // AppState.UsageAccountSince) warms nothing, however recent: every rule that asks whether a session is warm asks here.
+
+    /// <summary>
+    /// Whether a cache written by a call at <paramref name="lastAt"/> is still there at <paramref name="now"/>: younger than
+    /// <paramref name="cacheLife"/>, and not made before <paramref name="cacheSince"/>, the moment the signed-in Claude
+    /// account last changed (none when it has not, as far as Deskbar knows), since the new account cannot read the old
+    /// one's cache.
+    /// </summary>
+    public static bool Warm(DateTimeOffset lastAt, TimeSpan cacheLife, DateTimeOffset now, DateTimeOffset? cacheSince = null) =>
+        now - lastAt <= cacheLife && !(cacheSince is { } since && lastAt < since);
+
     /// <summary>
     /// How long this session's prompt cache lives, from the newest call among these lines that wrote to the cache (see
     /// the comment above): <see cref="HourCache"/> for the 1-hour kind, <see cref="MinutesCache"/> for only the 5-minute
@@ -256,13 +271,16 @@ public static class ResumeCompaction
     /// </summary>
     /// <param name="bigPrompt">The size that counts as big: BigPrompt for a task's session, ManagerCompaction.BigPrompt for
     /// the manager, whose kept part (system prompt and summary) is smaller, so compacting it pays from a smaller size.</param>
-    public static Verdict VerdictOf(IReadOnlyList<string> lines, DateTimeOffset now, long bigPrompt = BigPrompt) =>
-        VerdictOf(SizeOf(lines), CacheLifeOf(lines), now, bigPrompt);
+    /// <param name="cacheSince">When the signed-in Claude account last changed (AppState.UsageAccountSince): a last call
+    /// before it is cold, whatever its age (task f6fc30fc, Warm).</param>
+    public static Verdict VerdictOf(IReadOnlyList<string> lines, DateTimeOffset now, long bigPrompt = BigPrompt, DateTimeOffset? cacheSince = null) =>
+        VerdictOf(SizeOf(lines), CacheLifeOf(lines), now, bigPrompt, cacheSince);
 
     /// <summary>The verdict for a size already read (see the overload on lines).</summary>
-    public static Verdict VerdictOf(ConversationSize size, TimeSpan cacheLife, DateTimeOffset now, long bigPrompt = BigPrompt) =>
+    public static Verdict VerdictOf(ConversationSize size, TimeSpan cacheLife, DateTimeOffset now, long bigPrompt = BigPrompt,
+        DateTimeOffset? cacheSince = null) =>
         size.Prompt >= bigPrompt && CheaperModelOnly(size.Model)
-            ? size.Last.HasValue && now - size.Last.Value.At <= cacheLife ? Verdict.WatchWarm : Verdict.Compact
+            ? size.Last.HasValue && Warm(size.Last.Value.At, cacheLife, now, cacheSince) ? Verdict.WatchWarm : Verdict.Compact
             : Verdict.Leave;
 
     /// <summary>The first billed call among these lines made after <paramref name="since"/>: a resume's first call.</summary>

@@ -1095,7 +1095,7 @@ public sealed class ManagerActions : IDisposable
         var session = new TaskSession(record.SessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
         var windowOpen = OwnWindowOpen;
         var planned = ManagerCompaction.Plan(record, sessions.TranscriptTail(session), listed, today(), scheduler.Now,
-            windowOpen, sessions.HeldByLimit(session), lastResume, compactTried);
+            windowOpen, sessions.HeldByLimit(session), lastResume, compactTried, sessions.CacheSince);
         if (planned.HasNoValue) return;
         var step = planned.Value;
         pending = compacting = true;
@@ -1408,7 +1408,7 @@ public sealed class ManagerActions : IDisposable
     Maybe<ManagerCompactionStep> ColdStep(ManagerRecord record, TaskSession session, IReadOnlyCollection<ClaudeAgent> listed) =>
         ManagerCompaction.Plan(record, sessions.TranscriptTail(session), listed, today(), scheduler.Now,
             OwnWindowOpen, sessions.HeldByLimit(session),
-            lastResume, compactTried);
+            lastResume, compactTried, sessions.CacheSince);
 
     // The cold wake on a fresh list (see above). Runs under the wake's `pending`, so nothing else resumes the manager meanwhile.
     IObservable<Result> ColdWake(ManagerRecord record, TaskSession session, string message) =>

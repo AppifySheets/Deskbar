@@ -2108,12 +2108,14 @@ public sealed partial class ClaudeSessions : IDisposable
         // copy: it is looked for instead, so the click still gets its window. A compaction that fails still resumes.
         // The turns the Stop button ended (task e58a63c4), read here on `scheduler` where the board is (CutOff).
         var stoppedTurns = StoppedTurns();
+        // Taken on `scheduler` for the verdict off it (task f6fc30fc: a call before an account switch is cold).
+        var cacheSince = CacheSince;
         var wake = OffThread(() =>
             {
                 // Read here, on `background`, for the reason given in Heard.
                 var cutOff = CutOff(session, stoppedTurns);
                 retireWaiter(session.Id);
-                return Task.FromResult((CutOff: cutOff, Verdict: CompactionVerdict(session, at)));
+                return Task.FromResult((CutOff: cutOff, Verdict: CompactionVerdict(session, at, cacheSince)));
             })
             .SelectMany(prepared => prepared.Verdict.Verdict == ResumeCompaction.Verdict.Compact
                 ? CompactBeforeWake(taskId, session, at, reason, prepared.Verdict.Prompt, ResumeCompaction.ClickAnnouncement)
@@ -2190,13 +2192,15 @@ public sealed partial class ClaudeSessions : IDisposable
         Woke(session.Id);
         // The turns the Stop button ended (task e58a63c4), read here on `scheduler` where the board is (CutOff).
         var stoppedTurns = StoppedTurns();
+        // Taken on `scheduler` for the verdict off it (task f6fc30fc: a call before an account switch is cold).
+        var cacheSince = CacheSince;
         return OffThread(() =>
             {
                 // Read here, on `background`, for the reason given in Heard; before the compaction, which appends to the
                 // transcript and would hide how the last turn ended.
                 var cutOff = CutOff(session, stoppedTurns);
                 retireWaiter(session.Id);
-                return Task.FromResult((CutOff: cutOff, Verdict: CompactionVerdict(session, at)));
+                return Task.FromResult((CutOff: cutOff, Verdict: CompactionVerdict(session, at, cacheSince)));
             })
             .SelectMany(prepared => prepared.Verdict.Verdict == ResumeCompaction.Verdict.Compact
                 ? CompactBeforeWake(taskId, session, at, reason, prepared.Verdict.Prompt, ResumeCompaction.Announcement).Select(compacted => (prepared.CutOff, Compacted: compacted))
@@ -3574,6 +3578,8 @@ public sealed partial class ClaudeSessions : IDisposable
         // again and re-checks the resume before the second step, the resume itself (Resumed).
         // The turns the Stop button ended, read here on `scheduler` where the board is (CutOff).
         var stoppedTurns = StoppedTurns();
+        // Taken on `scheduler` for the compaction's verdict off it (task f6fc30fc: a call before an account switch is cold).
+        var cacheSince = CacheSince;
         resumeCall.Disposable = OffThread(async () =>
             {
                 // Read here, on `background`, for the reason given in Heard. Before the compaction, which appends to the
@@ -3597,7 +3603,7 @@ public sealed partial class ClaudeSessions : IDisposable
                     return (CutOff: cutOff, Stop: Result.Failure(stop.Error), Compaction: NoCompaction, Finished: false);
                 retireWaiter(session.Id);
                 // Task c14566d4: after the stop (a session must not be running while it is compacted), before the resume.
-                return (CutOff: cutOff, Stop: Result.Success(), Compaction: await Compact(session, at,
+                return (CutOff: cutOff, Stop: Result.Success(), Compaction: await Compact(session, at, cacheSince,
                     new WakeEntry(at, session.Id, Maybe.From(resume.TaskId), KeeperReason(resume))), Finished: false);
             })
             .Subscribe(
@@ -3734,8 +3740,9 @@ public sealed partial class ClaudeSessions : IDisposable
     // Nothing here can stop the resume: a compaction that fails or times out (ClaudeCli ends the process first) only
     // says so in the trace, and the resume goes as it always did.
     // `wake`: the wake ledger's entry for the compaction, should one run (RunCompaction).
-    async Task<Compaction> Compact(TaskSession session, DateTimeOffset at, WakeEntry wake) =>
-        CompactionVerdict(session, at) switch
+    // `cacheSince`: CacheSince, taken on the UI thread before the step left it.
+    async Task<Compaction> Compact(TaskSession session, DateTimeOffset at, DateTimeOffset? cacheSince, WakeEntry wake) =>
+        CompactionVerdict(session, at, cacheSince) switch
         {
             (ResumeCompaction.Verdict.Compact, var prompt) => await RunCompaction(session, at, prompt, wake),
             (ResumeCompaction.Verdict.WatchWarm, _) => WarmGuess,
@@ -3745,12 +3752,14 @@ public sealed partial class ClaudeSessions : IDisposable
     // The first half of Compact, off the UI thread too: the verdict for a resume issued at `at`, and the conversation's
     // size (ResumeCompaction.SizeOf: the last billed call's prompt plus what refused wakes added since, task d0f0c630) for
     // the trace and, before a message's wake, the thread's Announcement. No transcript, no compaction.
-    (ResumeCompaction.Verdict Verdict, long Prompt) CompactionVerdict(TaskSession session, DateTimeOffset at)
+    // `cacheSince`: when the Claude account last changed (CacheSince, task f6fc30fc), taken on the UI thread by the caller,
+    // since this runs off it: a last call before it is cold however recent, so a big session is compacted first.
+    (ResumeCompaction.Verdict Verdict, long Prompt) CompactionVerdict(TaskSession session, DateTimeOffset at, DateTimeOffset? cacheSince)
     {
         if (TranscriptOf(session).GetValueOrDefault() is not { } path) return (ResumeCompaction.Verdict.Leave, 0);
         var lines = ReadBack(path);
         var size = ResumeCompaction.SizeOf(lines);
-        return (ResumeCompaction.VerdictOf(size, ResumeCompaction.CacheLifeOf(lines), at), size.Prompt);
+        return (ResumeCompaction.VerdictOf(size, ResumeCompaction.CacheLifeOf(lines), at, cacheSince: cacheSince), size.Prompt);
     }
 
     // THE TRANSCRIPT AS FAR BACK AS ITS SIZE NEEDS (task d0f0c630). The tail (TailBytes) is enough while it holds the last
@@ -3799,7 +3808,7 @@ public sealed partial class ClaudeSessions : IDisposable
     /// asked only for the one session a message is about to reach.
     /// </summary>
     public bool CompactsFirst(TaskSession session) =>
-        CompactionVerdict(session, scheduler.Now).Verdict == ResumeCompaction.Verdict.Compact;
+        CompactionVerdict(session, scheduler.Now, CacheSince).Verdict == ResumeCompaction.Verdict.Compact;
 
     // The second half of Compact: `claude -p --resume <id> /compact` in the session's folder, and the boundary it wrote.
     // THE WAKE LEDGER (WakeLedger; review of its branch): the compaction is a turn of its own, with its own Stop, run for
