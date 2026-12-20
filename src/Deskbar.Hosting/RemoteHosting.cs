@@ -53,10 +53,10 @@ public sealed record HostedActRequest(string Kind, string SessionId, Maybe<strin
 // Link: the session's claude.ai page once Remote Control is on in it (HostedActDone.Link, Deskbar task c1c2d155).
 // Unread: for an End sent with HostedActKind.TakeUnread (a leave), the words that still waited for the session here
 // (HostedActDone.Unread, Deskbar-reports #140).
-// TurnBegun: for a message put into the session's inbox while another act of the same session that may begin its turn (a
-// resume) was still under way here, when that turn began, or none when none did (Deskbar task 9edfdc92, the resume burst;
-// HostedSessionActs.TurnBegun). RemoteHosting.RecordWake waits for it before it stamps the message's wake. Null otherwise,
-// and never sent to the client.
+// TurnBegun: for a message put into the session's inbox while an act of the same session that may resume it was under way
+// here, the moment the session's last resume launched once those acts have ended, or none when none did or a resume took
+// the message into its own prompt (Deskbar task 9edfdc92, the resume burst; HostedSessionActs.Beginning).
+// RemoteHosting.RecordWake waits for it before it stamps the message's wake. Null otherwise, and never sent to the client.
 public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool WithUnread = false, CarriedWork? Carried = null, string? StoppedTurn = null,
     string? Screen = null, string? Link = null, string? Unread = null, Task<Maybe<DateTimeOffset>>? TurnBegun = null);
 
@@ -706,10 +706,12 @@ public sealed class RemoteHosting : IDisposable
     // can resume the session with one comment while the next goes into its inbox as it settles (HostedSessionActs'
     // Settle). Stamped as they arrived, both fell before the resumed turn began: that turn took the later one, the inbox
     // one's, and the turn the inbox one starts, after the resumed turn's Stop hook hands it over, read as typed. So a
-    // message put into the inbox while a resume of the same session was under way carries TurnBegun (HostedActOutcome),
-    // the moment that resume returned, by when its turn had begun; the entry waits for it and is stamped then, if that is
-    // later than the arrival. It lands after the resumed turn began and before the hand-over's turn begins, so each turn
-    // gets its own. The wait is on the pool and holds nothing: the answer has gone already.
+    // message put into the inbox while an act that may resume the same session was under way carries TurnBegun
+    // (HostedActOutcome, HostedSessionActs.Beginning has the rules): once those acts have ended, the moment the session's
+    // last `claude --bg --resume` returned, by when its turn had begun. The entry waits for it and is stamped then, if that
+    // is later than the arrival, so it lands after the resumed turn began and before the hand-over's turn begins, and each
+    // turn gets its own. The wait is on the pool and holds nothing, the answer has gone already; it lasts as long as those
+    // acts do, and a Deskbar that exits meanwhile loses the entry.
     // STILL OPEN: the client's own ledger stamps every act at its answer (HostedActSender.Answered), and two comments that
     // both go into an idle session's inbox moments apart, the first handed over before the second lands, are both stamped
     // before the first one's turn begins (no act here begins it: the waiter does, in its own process). Stamping an inbox
@@ -735,10 +737,14 @@ public sealed class RemoteHosting : IDisposable
         }
         _ = Task.Run(async () =>
         {
-            var began = await turnBegun.ConfigureAwait(false);
-            var at = began.HasValue && began.Value > arrived ? began.Value : arrived;
-            trace($"remote hosting: act {request.Id:N} went into the inbox while a resume of {sessionId} was under way; its wake is stamped {(at > arrived ? "once that turn began" : "as it arrived, since no turn began")}");
-            Record(at);
+            try
+            {
+                var began = await turnBegun.ConfigureAwait(false);
+                var at = began.HasValue && began.Value > arrived ? began.Value : arrived;
+                trace($"remote hosting: act {request.Id:N} went into the inbox while a resume of {sessionId} may have been under way; its wake is stamped {(at > arrived ? "as that resume began its turn" : "as it arrived")}");
+                Record(at);
+            }
+            catch (Exception e) { trace($"remote hosting: the wake of act {request.Id:N} was not recorded: {e.Message}"); }
         });
     }
 

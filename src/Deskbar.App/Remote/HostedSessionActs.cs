@@ -75,11 +75,11 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     public Task<Result<HostedActOutcome>> Carry(HostedActRequest request) =>
         ui(() => request.Kind switch
         {
-            HostedActKind.Comment => TurnBegun(request.SessionId, () => Comment(request)),
+            HostedActKind.Comment => Beginning(request.SessionId, () => Comment(request)),
             HostedActKind.Stop => Stopped(request, Stop(request)),
             HostedActKind.End => Ended(request),
             HostedActKind.HoldForMove => Task.FromResult(HoldForMove(request)),
-            HostedActKind.KeepWarm => TurnBegun(request.SessionId, () => Road(KeepWarmRound(request))),
+            HostedActKind.KeepWarm => Beginning(request.SessionId, () => Road(KeepWarmRound(request))),
             HostedActKind.KeepWarmEnd => KeepWarmEnd(request),
             HostedActKind.AnswerStart => Road(AnswerStart(request)),
             HostedActKind.Screen => Screen(request),
@@ -90,78 +90,86 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
 
     // ---- when a resume under way has begun its turn (Deskbar task 9edfdc92, the resume burst) ----
 
-    // The acts under way here that may begin a session's turn (a Comment, a keep-warm round), by session id: each one's task
-    // ends with the moment it returned having begun the turn (HostedActRoad.BeginsTurn), or none when it did not. UI thread
-    // only, as `touched` is.
-    ImmutableDictionary<string, ImmutableList<Task<Maybe<DateTimeOffset>>>> beginning =
-        ImmutableDictionary<string, ImmutableList<Task<Maybe<DateTimeOffset>>>>.Empty;
-
-    // The last moment such an act returned having begun each session's turn, kept for Settle. Written on the UI thread.
-    ImmutableDictionary<string, DateTimeOffset> lastBegun = ImmutableDictionary<string, DateTimeOffset>.Empty;
-
-    // The last moment a resume of each session took what its inbox held as part of its prompt (ResumedWithStranded,
-    // StopAndSend), kept for Settle. Written on the UI thread, before that resume returns; read in AfterBegun once the
-    // resume's task has ended, which orders the write before the read.
-    ImmutableDictionary<string, DateTimeOffset> swept = ImmutableDictionary<string, DateTimeOffset>.Empty;
-
-    static ImmutableDictionary<string, DateTimeOffset> Stamped(ImmutableDictionary<string, DateTimeOffset> stamps, string sessionId) =>
-        stamps.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary().SetItem(sessionId, DateTimeOffset.UtcNow);
-
     // A COMMENT THAT WENT INTO THE INBOX WHILE A RESUME WAS UNDER WAY BELONGS TO THE TURN AFTER IT. A burst of comments the
     // client sends on reconnect runs here side by side: the first resumes the session, and the next, finding it settling
     // (Settle, `stopping`), goes into its inbox, which the resumed turn's Stop hook hands over as a turn of its own. The
     // server's wake ledger stamped both as they arrived, before the resumed turn began, so that turn took the later entry
     // and the hand-over's turn read as typed (RemoteHosting.RecordWake has the whole story).
     //
-    // So every act that may begin a turn runs in here. One that ends on the Inbox road takes along TurnBegun (the
-    // outcome's), which ends, once every other such act of the session under way at that moment has ended, with the latest
-    // moment one of them returned having begun the turn, or one that did so since this act began (it chose the inbox
-    // because of it: its plan waits on `claude agents` first, so the resume can finish before the plan is made). A resume
-    // returns only once its turn has begun (`claude --bg --resume` answers after that, WakeLedger's header), so an entry
-    // stamped then falls after that turn began and before the hand-over's turn begins. Read right as the work returns: the
-    // inbox road has no await after its plan, so the acts under way then are the ones that were under way when it chose.
-    //
-    // Unless the resume took the message along: a stop and resume (StopThenResume, StopAndSend) awaits the stop before it
-    // takes what the inbox holds into its prompt, so a comment put into the inbox meanwhile is read by the resumed turn
-    // itself, and its arrival, before that turn began, is the right stamp. `swept` says so: TurnBegun is then none.
-    async Task<Result<HostedActOutcome>> TurnBegun(string sessionId, Func<Task<Result<HostedActOutcome>>> work)
+    // So:
+    //   * every act that may resume a session runs inside Beginning, which lists it in `beginning` while it runs (a
+    //     Comment, a keep-warm round, the pickup net's restart, Unclaimed);
+    //   * every resume notes when `claude --bg --resume` returned (`launched`, ResumedWith): its turn has begun by then. Not
+    //     when the act returns: RunAndFind then reads `claude agents` until the session is listed, up to twelve seconds
+    //     more, in which a short turn can end and its Stop hook hand the inbox over (review of the branch, finding 1);
+    //   * a comment put into the inbox (CommentByRoad's Inbox road) takes along, at the delivery itself, the acts of its
+    //     session under way then and the count of the session's sweeps (`sweeps`), and its outcome carries TurnBegun
+    //     (AfterBegun): once those acts have ended, the session's last resume launch. RemoteHosting.RecordWake stamps the
+    //     wake at that launch when it is later than the comment's arrival, so the entry falls after the resumed turn began
+    //     and before the hand-over's turn begins. A launch before the arrival changes nothing: that turn had begun already.
+    //   * Unless a resume took the inbox's words into its own prompt after the delivery: a stop and resume awaits its stop
+    //     before it takes them (ResumedWithStranded, StopAndSend, Unclaimed), so a comment put into the inbox meanwhile is
+    //     read by the resumed turn itself, and its arrival, before that turn began, is the right stamp. Each such take adds
+    //     to `sweeps`; a count that moved since the delivery makes TurnBegun none.
+    // A ticked comment typed in after an Esc (TypedAfterEsc) begins its turn without a resume, so the moment its typing
+    // went in counts as a launch too. Still stamped at arrival: a comment into a running turn (TurnAgeMs), which lands in
+    // that turn by its mid-turn file.
+
+    // The acts under way here that may resume a session, by session id; each task ends with its act. UI thread only.
+    ImmutableDictionary<string, ImmutableList<Task>> beginning = ImmutableDictionary<string, ImmutableList<Task>>.Empty;
+
+    // How many times a resume of each session took what its inbox held into its prompt. UI thread only.
+    ImmutableDictionary<string, long> sweeps = ImmutableDictionary<string, long>.Empty;
+
+    // When `claude --bg --resume` last returned for each session, kept for Settle. Written off the UI thread (RunAndFind's
+    // `launched`), so under its own lock.
+    readonly object launchGate = new();
+    ImmutableDictionary<string, DateTimeOffset> launched = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    void Launched(string sessionId)
     {
-        var started = DateTimeOffset.UtcNow;
-        var mine = new TaskCompletionSource<Maybe<DateTimeOffset>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (launchGate)
+            launched = launched.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary()
+                .SetItem(sessionId, DateTimeOffset.UtcNow);
+    }
+
+    Maybe<DateTimeOffset> LastLaunch(string sessionId)
+    {
+        lock (launchGate) return launched.TryGetValue(sessionId, out var at) ? Maybe.From(at) : Maybe<DateTimeOffset>.None;
+    }
+
+    // A resume took the inbox's words along (see above). UI thread only.
+    void Swept(string sessionId) => sweeps = sweeps.SetItem(sessionId, sweeps.GetValueOrDefault(sessionId) + 1);
+
+    // Runs an act that may resume the session, listed in `beginning` until it ends, a faulted one too, so a comment waiting
+    // on it is never held for good.
+    async Task<Result<HostedActOutcome>> Beginning(string sessionId, Func<Task<Result<HostedActOutcome>>> work)
+    {
+        var mine = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         beginning = beginning.SetItem(sessionId, beginning.GetValueOrDefault(sessionId, []).Add(mine.Task));
-        var began = Maybe<DateTimeOffset>.None;
-        try
-        {
-            var done = await work();
-            if (done.IsSuccess && HostedActRoad.BeginsTurn(done.Value.Road))
-            {
-                began = DateTimeOffset.UtcNow;
-                lastBegun = Stamped(lastBegun, sessionId);
-            }
-            if (done.IsFailure || done.Value.Road != HostedActRoad.Inbox) return done;
-            var others = beginning.GetValueOrDefault(sessionId, []).Remove(mine.Task);
-            var since = lastBegun.TryGetValue(sessionId, out var at) && at > started ? Maybe.From(at) : Maybe<DateTimeOffset>.None;
-            return others.IsEmpty && since.HasNoValue
-                ? done
-                : Result.Success(done.Value with { TurnBegun = AfterBegun(sessionId, others, since, DateTimeOffset.UtcNow) });
-        }
+        try { return await work(); }
         finally
         {
-            // Always ended and taken off, a faulted act too, so a comment waiting on it is never held for good.
-            mine.TrySetResult(began);
+            mine.TrySetResult();
             var left = beginning.GetValueOrDefault(sessionId, []).Remove(mine.Task);
             beginning = left.IsEmpty ? beginning.Remove(sessionId) : beginning.SetItem(sessionId, left);
         }
     }
 
-    // The latest moment one of the acts (or `since`) began the session's turn, once all of them have ended; none when none
-    // did, or when a resume took the inbox's words along after this comment went in at `delivered` (see TurnBegun).
-    async Task<Maybe<DateTimeOffset>> AfterBegun(string sessionId, IReadOnlyList<Task<Maybe<DateTimeOffset>>> others,
-        Maybe<DateTimeOffset> since, DateTimeOffset delivered)
+    // What TurnBegun is for a comment just put into the inbox: none when no act that may resume the session is under way
+    // (its own act is listed too, so none means it runs outside Carry); otherwise AfterBegun. Called at the delivery itself.
+    Task<Maybe<DateTimeOffset>>? TurnBegunAfter(string sessionId) =>
+        beginning.GetValueOrDefault(sessionId, []) is { IsEmpty: false } underWay
+            ? AfterBegun(sessionId, underWay, sweeps.GetValueOrDefault(sessionId))
+            : null;
+
+    // Once the acts under way at the delivery have ended: the session's last resume launch, or none when a resume took the
+    // inbox's words along since (the count moved) or none was launched. Started on the UI thread, and continues there, so
+    // `sweeps` is read there. Its own act is among those it waits for: the wait is only ever awaited after that act ended.
+    async Task<Maybe<DateTimeOffset>> AfterBegun(string sessionId, IReadOnlyList<Task> underWay, long sweptAtDelivery)
     {
-        var latest = (await Task.WhenAll(others).ConfigureAwait(false)).Append(since)
-            .Where(began => began.HasValue).Select(began => began.Value).Order().TryLast();
-        return swept.TryGetValue(sessionId, out var at) && at >= delivered ? Maybe<DateTimeOffset>.None : latest;
+        await Task.WhenAll(underWay);
+        return sweeps.GetValueOrDefault(sessionId) != sweptAtDelivery ? Maybe<DateTimeOffset>.None : LastLaunch(sessionId);
     }
 
     static async Task<Result<HostedActOutcome>> Road(Task<Result<string>> work) => (await work).Map(road => new HostedActOutcome(road));
@@ -287,7 +295,10 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             }
             finally { stopping = stopping.Remove(id); }
         }
-        return await Road(CommentByRoad(request));
+        // An inbox delivery's TurnBegun, taken at the delivery itself (see Beginning's block above).
+        Task<Maybe<DateTimeOffset>>? turnBegun = null;
+        var road = await CommentByRoad(request, after => turnBegun = after);
+        return road.Map(taken => new HostedActOutcome(taken, TurnBegun: taken == HostedActRoad.Inbox ? turnBegun : null));
     }
 
     // The stop and the resume with the comment. None when the stop was refused: the session still runs and the comment
@@ -323,8 +334,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // Everything the stopped turn had not read yet goes first, then the comment, then the line saying why the session
         // was stopped (last, so the prompt still opens with a comment's words; SessionBriefing.StoppedForComment).
         var unread = inbox.TakeAfterStop(id);
-        // Its resume reads what the inbox held (see TurnBegun).
-        if (unread.HasValue) swept = Stamped(swept, id);
+        // Its resume reads what the inbox held (see Beginning's block).
+        if (unread.HasValue) Swept(id);
         var words = unread.Map(text => text.TrimEnd() + "\n\n").GetValueOrDefault("") + request.Text.TrimEnd() + "\n\n"
             + (idle ? SessionBriefing.RestartedForComment : SessionBriefing.StoppedForComment);
         trace($"hosted acts: comment for {id} {(idle ? "restarts the idle session" : "stops its turn")}{(unread.HasValue ? ", with unread messages" : "")}");
@@ -360,6 +371,9 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         }
         // From here a comment arriving within Settle goes into the inbox, which the typed turn reads at its Stop.
         MarkResumed(id);
+        // The typed turn has begun: it stands for a resume's launch, for a comment that went into the inbox meanwhile
+        // (Deskbar task 9edfdc92, see Beginning's block).
+        Launched(id);
         trace($"hosted acts: comment for {id} typed in{(typed.Value ? "" : ", its turn not seen")}");
         return Maybe.From(Result.Success(new HostedActOutcome(HostedActRoad.EscapedForComment)));
     }
@@ -367,7 +381,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     // When each session's Stop was done by a real Esc (Escape), for a comment right after it (CommentByRoad). UI thread only.
     ImmutableDictionary<string, DateTimeOffset> keyEscaped = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
-    async Task<Result<string>> CommentByRoad(HostedActRequest request)
+    async Task<Result<string>> CommentByRoad(HostedActRequest request, Action<Task<Maybe<DateTimeOffset>>?> delivered)
     {
         var listed = await Listed();
         // FOR THE TURN IT IS IN (part B, HostedAct.TurnAgeMs): a busy pause, or a comment written while it works, goes into
@@ -463,6 +477,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
                 // With no turn left to read it (midTurnLive above), anything in the mid-turn file is stranded: it goes into
                 // the inbox ahead of this comment and the waiter hands both over at once (Deskbar task 9bb5abef).
                 .Bind(() => midTurnLive ? inbox.Deliver(id, request.Text) : inbox.DeliverAfterTurn(id, request.Text))
+                // When a resume under way has begun its turn, for this comment's wake (Deskbar task 9edfdc92).
+                .Tap(() => delivered(TurnBegunAfter(id)))
                 // An idle session's waiter is trusted to claim it at once; WatchPickup checks that it did (task 2a40fdf5).
                 .Tap(() => WatchPickup(request, settling || unbegun, row))
                 .Map(() => HostedActRoad.Inbox),
@@ -493,7 +509,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         if (settling || inbox.Lapsed(id) || handedTo.Map(g => inbox.HeldForMove(id, g)).GetValueOrDefault(false)
             || !InboxPickup.Missed(unread: true, handedTo, handedTo, row)) return;
         Observable.Timer(InboxPickup.Within)
-            .SelectMany(_ => Observable.FromAsync(() => ui(() => Unclaimed(request, handedTo))))
+            .SelectMany(_ => Observable.FromAsync(() => ui(() => Beginning(id, () => Unclaimed(request, handedTo)))))
             .Subscribe(
                 outcome => outcome.TapError(e => trace($"hosted acts: {id} had an unclaimed inbox, and its restart failed: {e}")),
                 e => trace($"hosted acts: the pickup check of {id} failed: {e.Message}"));
@@ -526,6 +542,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             inbox.TakeKeepWarm(id);
             var words = inbox.Take(id);
             if (words.HasNoValue) return nothing;
+            // Its resume reads what the inbox held (see Beginning's block).
+            Swept(id);
             var stopped = await StopFirst(row.Value.ShortId.Value);
             if (stopped.IsFailure)
             {
@@ -690,7 +708,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     async Task<Result<string>> ResumedWith(HostedActRequest request, string road)
     {
         inbox.Retire(request.SessionId);
-        var resumed = await sessions.RunAndFind(ClaudeSessions.MessageArguments(request.SessionId, request.Text, chrome: false), request.Folder, request.SessionId);
+        var resumed = await sessions.RunAndFind(ClaudeSessions.MessageArguments(request.SessionId, request.Text, chrome: false), request.Folder, request.SessionId,
+            launched: () => Launched(request.SessionId));
         return resumed.IsSuccess ? Result.Success(road) : Result.Failure<string>($"the session could not be resumed: {resumed.Error}");
     }
 
@@ -711,8 +730,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // An unread keep-warm round's message is not a stranded word of his: taken back, not carried (as in StopAndSend).
         inbox.TakeKeepWarm(request.SessionId);
         var stranded = inbox.TakeAfterStop(request.SessionId);
-        // Its resume reads what the inbox held (see TurnBegun).
-        if (stranded.HasValue) swept = Stamped(swept, request.SessionId);
+        // Its resume reads what the inbox held (see Beginning's block).
+        if (stranded.HasValue) Swept(request.SessionId);
         trace($"hosted acts: resume of {request.SessionId} for a comment{(stranded.HasValue ? ", with earlier words it had not read" : "")}");
         var resumed = await ResumedWith(request with { Text = stranded.Map(text => text.TrimEnd() + "\n\n").GetValueOrDefault("") + request.Text }, road);
         if (resumed.IsFailure) stranded.Tap(text => inbox.Deliver(request.SessionId, text));
