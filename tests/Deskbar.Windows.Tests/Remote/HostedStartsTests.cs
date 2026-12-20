@@ -942,4 +942,94 @@ public class HostedStartsTests
         rig.Rows(a, Reading(task.Id, rig.Clock.Now, false));
         Assert.Equal(CommentMark.Read, MarkOf(rig, task.Id, comment));
     }
+
+    // ---- start again by itself after the usage limit (Deskbar task 9c6fceac, HostedLimitResume) ----
+
+    // The weekly limit hit on the server: the session's mirror ends on a usage-limit error that resets in four days.
+    static readonly TimeSpan ResetIn = TimeSpan.FromDays(4);
+
+    static TurnError LimitHit(Rig rig) => new(rig.Clock.Now + ResetIn) { At = rig.Clock.Now, Code = "rate_limit", ApiError = "usage_limit_reached" };
+
+    // The task that asked for it: a session that stopped on the limit no longer asks where to start again; its line says
+    // it stopped on the limit and when it starts again.
+    [Fact]
+    public void A_session_stopped_on_the_limit_asks_nothing_and_says_when_it_starts_again()
+    {
+        using var rig = new Rig();
+        var limit = LimitHit(rig);
+        rig.Starts.LimitOf = _ => limit;
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Limit");
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        rig.Rows(a, new HostedRow(task.Id, HostedState.Starting, null, null, false, null, rig.Clock.Now));
+
+        rig.Rows(a, Ended(task.Id, "04cf0613-08bb-43c4-b122-ecf32558f212", rig.Clock.Now, new HostedOutcome("stopped", "idle", null)));
+
+        var now = TaskOf(rig, task.Id);
+        Assert.False(now.Question.HasValue);
+        Assert.True(HostedLimitResume.IsLine(now.StatusLine), now.StatusLine);
+        Assert.Contains("on A", now.StatusLine);
+    }
+
+    // It starts again by itself once the reset is behind, once only, however many rounds follow.
+    [Fact]
+    public void A_task_stopped_on_the_limit_starts_again_once_after_the_reset()
+    {
+        var (rig, _, task) = EndedSilently();
+        using var owned = rig;
+        var limit = LimitHit(rig);
+        var started = new List<Guid>();
+        rig.Starts.LimitOf = _ => limit;
+        rig.Starts.StartAfterLimit = t => { started.Add(t.Id); return Result.Success(); };
+
+        rig.Run(TimeSpan.FromMinutes(2));
+        Assert.Empty(started);
+        // The question asked before the mirror caught the error is settled: there is nothing to choose.
+        Assert.False(TaskOf(rig, task.Id).Question.HasValue);
+        Assert.True(HostedLimitResume.IsLine(LineOf(rig, task.Id)));
+
+        rig.Run(ResetIn + HostedLimitResume.AfterReset + TimeSpan.FromMinutes(1));
+        rig.Run(TimeSpan.FromMinutes(5));
+
+        Assert.Equal([task.Id], started);
+    }
+
+    // A live session on the same server answered after the limit was hit (the account there works again): the task starts
+    // at once instead of waiting days for the reset, and that early start is taken once per server and reset.
+    [Fact]
+    public void A_lift_seen_on_the_server_starts_it_before_the_reset()
+    {
+        var (rig, a, task) = EndedSilently();
+        using var owned = rig;
+        var limit = LimitHit(rig);
+        var started = new List<Guid>();
+        var asked = new List<(Guid Server, DateTimeOffset Since)>();
+        rig.Starts.LimitOf = _ => limit;
+        rig.Starts.AnsweredOn = (server, since) => { asked.Add((server, since)); return true; };
+        rig.Starts.StartAfterLimit = t => { started.Add(t.Id); return Result.Success(); };
+
+        rig.Run(TimeSpan.FromMinutes(2));
+
+        Assert.Equal([task.Id], started);
+        Assert.Equal((a.Id, limit.At.Value), asked.First());
+        Assert.False(TaskOf(rig, task.Id).Question.HasValue);
+    }
+
+    // A session that ended on anything else is asked about as before.
+    [Fact]
+    public void A_silent_end_not_on_the_limit_still_asks()
+    {
+        var (rig, _, task) = EndedSilently();
+        using var owned = rig;
+        var started = new List<Guid>();
+        rig.Starts.LimitOf = _ => Maybe<TurnError>.None;
+        rig.Starts.StartAfterLimit = t => { started.Add(t.Id); return Result.Success(); };
+
+        rig.Run(TimeSpan.FromMinutes(5));
+
+        Assert.True(StartAgainQuestion.Asks(TaskOf(rig, task.Id)));
+        Assert.Empty(started);
+    }
 }

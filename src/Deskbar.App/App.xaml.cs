@@ -3631,6 +3631,18 @@ public partial class App : Application
         {
             startsOnServers.StartWaits = mcpQuestions.AskOn;
             startsOnServers.StartGoes = mcpQuestions.NoLongerWaits;
+            // A task whose hosted session stopped on the usage limit starts again by itself once it lifts (Deskbar task
+            // 9c6fceac, HostedLimitResume): the limit is read from the session's mirrored transcript, the lift from any
+            // live session on the same server that the API answered since, and the start is a fresh capped one in the
+            // task's folder, as a colleague's reply starts one (not Petre's click).
+            startsOnServers.LimitOf = claudeSessions.HostedLimitOf;
+            startsOnServers.AnsweredOn = (server, since) => tasks!.Board.Tasks
+                .SelectMany(t => t.Sessions)
+                .Where(s => s.IsLive && s.Host.HasValue && s.Host.Value == server)
+                .Any(s => claudeSessions.HostedAnsweredSince(s, since));
+            startsOnServers.StartAfterLimit = task => claudeActions is { } actions
+                ? actions.StartForReply(task)
+                : Result.Failure(ClaudeActionsNotReady);
         }
         // A server's refusal of the answer lets the question be asked again at once.
         if (hostedActs is { } actsToServers) actsToServers.StartAnswered = mcpQuestions.Carried;
