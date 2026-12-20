@@ -263,12 +263,14 @@ public static class ManagerWakes
                 Section("Handed back to the user (the session stopped without task ask or task done):",
                     handedBack.Select(t => nudgedBefore.Contains(t.Id)
                         ? $"{Name(t)}: handed back AGAIN today. Do not nudge; list it for the user."
-                        // Deskbar task a72cc5e5: no session of it could be reached (StalledTasks.UnreachedLine), so a
-                        // comment would wake nothing either. The manager names it instead of commenting, and the old line
-                        // after "Last: " says where the work stood.
+                        // Deskbar task a72cc5e5: no session of it could be reached (StalledTasks.UnreachedLine). Since
+                        // Deskbar-reports #168 the manager's comment on such a task starts a new session there, which
+                        // reads the thread and carries on (CommentWaker's startsNew), so the manager nudges it once like
+                        // any other; a new session that stops again comes back marked AGAIN. The old line after
+                        // "Last: " says where the work stood.
                         : StalledTasks.SaysUnreached(t.StatusLine)
-                        ? $"{Name(t)}: UNREACHED, no session of it can be reached, so a comment wakes nothing. "
-                          + $"Do not nudge; list it for the user. {Cut(StalledTasks.WithoutUnreached(t.StatusLine), 100)}".TrimEnd()
+                        ? $"{Name(t)}: UNREACHED, no session of it can be reached, so a comment starts a new session on it. "
+                          + $"{Cut(StalledTasks.WithoutUnreached(t.StatusLine), 100)}".TrimEnd()
                         : $"{Name(t)}: status line \"{Cut(t.StatusLine, 100)}\"")),
                 Section("Failed runs on merge commits:",
                     failed.Select(f => $"{f.Repository}: {f.Name} {f.Url}, task {TaskName(board, f.TaskId)}")),

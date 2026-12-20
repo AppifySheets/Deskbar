@@ -219,16 +219,16 @@ public sealed class ManagerWakesTests
         Assert.Equal([id1], wake.Record.HandedBack);
     }
 
-    // Deskbar task a72cc5e5: a task handed back because no session of it could be reached is not one a comment wakes, so
-    // the wake says UNREACHED and not to nudge it, with the old line, instead of the status line to nudge on.
+    // Deskbar task a72cc5e5: a task handed back because no session of it could be reached says UNREACHED, with the old
+    // line, instead of the status line. Since Deskbar-reports #168 a comment on it starts a new session, and it says so.
     [Fact]
-    public void A_hand_back_no_session_could_take_says_unreached_and_do_not_nudge()
+    public void A_hand_back_no_session_could_take_says_unreached_and_that_a_comment_starts_one()
     {
         var unreached = HandedBack(id1, At(10)) with { StatusLine = StalledTasks.UnreachedLine("PR 512 green") };
 
         var wake = Assert.IsType<ManagerWake.Wake>(Plan(Record(), Board(unreached), At(45)));
 
-        Assert.Contains("UNREACHED, no session of it can be reached, so a comment wakes nothing. Do not nudge; list it for the user. PR 512 green", wake.Message);
+        Assert.Contains("UNREACHED, no session of it can be reached, so a comment starts a new session on it. PR 512 green", wake.Message);
         Assert.DoesNotContain("status line \"", wake.Message);
     }
 

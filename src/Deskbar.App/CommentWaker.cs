@@ -26,7 +26,8 @@ namespace Deskbar.App;
 //      StartNew: the user's own comment on a task none of whose sessions can be resumed starts a new session in the task's
 //      folder (startNew, ClaudeTaskActions.StartForComment; Deskbar task b3da6664), which reads the thread first. So
 //      does the reply on a GitHub thread the task asked on, picked up or filed (a watch nudge with MayStartNew, PR comment
-//      watch), after it waited for a slot like Deskbar's other messages.
+//      watch), and the manager's comment (Deskbar-reports #168), each after it waited for a slot like Deskbar's other
+//      messages.
 //
 // HELD FOR A SLOT (usage pacing step 3, section 4 of docs/superpowers/specs/2026-11-29-usage-pacing-design.md). A message
 // Deskbar wrote (anything not ByUser: a watch nudge, deploy check or notice, the manager's comment, a set-aside question to
@@ -78,7 +79,8 @@ sealed class CommentWaker : IDisposable
     // A new session on a task whose sessions can no longer be resumed, for the user's own comment (WakePlan.StartNew,
     // Deskbar task b3da6664; ClaudeTaskActions.StartForComment in the App). None, such a comment says why in the thread,
     // as before. The flag is the delivery's ByUser, as startRun's: true for his comment, which starts uncapped (his act);
-    // false for a watch nudge's reply on GitHub (PR comment watch, whole-branch review Important 2), which starts capped
+    // false for a watch nudge's reply on GitHub (PR comment watch, whole-branch review Important 2) and for the manager's
+    // comment (Deskbar-reports #168), which start capped
     // (ClaudeTaskActions.StartForReply), so a hold or a running session on the task stops it and the wake ledger records
     // it as a start nobody clicked for (queued-start), not his click (user-start).
     // The third argument (Deskbar task 1a2af3a6) is called when a start that was accepted fails LATER (its folder gone or
@@ -1266,14 +1268,27 @@ sealed class CommentWaker : IDisposable
         // A typed comment restarts an idle background session as an @browser comment does (CommentWake's `chrome`): only a
         // resume can carry a typed prompt.
         // Only the user's own comment may start a new session when none is left to resume (WakePlan.StartNew, task
-        // b3da6664): not his Reevaluate press, not the manager's comment, not any of Deskbar's own messages.
+        // b3da6664): not his Reevaluate press, not any of Deskbar's own messages.
+        // THE MANAGER'S COMMENT MAY TOO (Deskbar-reports #168, the user's choice). The timed sweep and the inspector's
+        // findings (MergedUnfinished, say) reach a went-quiet task as the manager's comment. On a task whose only session
+        // ended, here or on the paired server after it dropped its record, that comment got "was not sent" in the thread,
+        // the manager never learned it, and the same finding came back every 24 hours to the same end. Now it starts a new
+        // session there, which reads the thread, comment included, and carries on. It starts CAPPED (ByUser is false for
+        // the manager's comment, so ClaudeTaskActions.StartForReply): a hold or a session already on the task refuses it,
+        // and the wake ledger does not count it as the user's click. Its relay of the user's own words (ManagerRelay) counts
+        // as well: those are words the user meant for the task.
+        // NOT ON A SETTLED OR SNOOZED TASK (review of the branch): the manager's own "any news?" on a task that is Done,
+        // waits on others, or that the user snoozed would start a whole session that only reads the thread to stop again.
+        // Such a task keeps the old "was not sent" line. A relay is the user's words, and goes whatever the status.
         // Nor while a session joined the task only moments ago (review): a start's `launching` guard ends at the join, but the
         // new session's transcript may not be written yet (ClaudeSessions.TranscriptOf caches no miss) and the list it is
         // judged by is up to a poll old, so a second comment in that gap would start a second session. Such a comment then
         // gets the old line instead, and the session that just joined reads the thread anyway.
         // PR COMMENT WATCH: a watch nudge with MayStartNew (the reply on a thread the session asked on, picked up or filed)
         // may start one too, through the same start and under the same two guards.
-        var startsNew = startNew is not null && (delivery.Reason == WakeReason.UserComment || delivery.MayStartNew)
+        var startsNew = startNew is not null
+            && (delivery.Reason is WakeReason.UserComment or WakeReason.ManagerRelay || delivery.MayStartNew
+                || (delivery.Reason == WakeReason.ManagerComment && !task.Status.IsSettled() && !task.IsSnoozed))
             // Not one that moved on to another task (Deskbar task 3dba7cb0, review finding 2): it will never read this thread.
             && !task.Sessions.Any(session => !session.Moved && tasks.Now - session.Joined < JustJoined);
         // Unbegun (Deskbar-reports #32): a session of the task waiting on a question at its start makes the plan WaitsAtStart.
@@ -1689,9 +1704,12 @@ sealed class CommentWaker : IDisposable
                     .Tap(() => MarkRead(taskId, delivery))
                     .Tap(() => tasks.Note(taskId, delivery.Reason == WakeReason.UserComment
                         ? StartedNewLineFor(tasks.Board.MovedOnTo(taskId))
+                        // The manager's comment (Deskbar-reports #168) says whose comment the new session is for.
+                        : ByManager(delivery) ? StartedNewForManagerLine
                         : delivery.Nudge?.StartedNewLine ?? StartedNewForWatchLine))
                     .TapError(e => tasks.Note(taskId, delivery.Reason == WakeReason.UserComment
                         ? $"No session of this task can be resumed, and no new one could be started for the comment: {e}"
+                        : ByManager(delivery) ? $"No session of this task can be resumed, and no new one could be started for the manager's comment: {e}"
                         : $"No session of this task can be resumed, and no new one could be started for the reply on GitHub: {e}"))
                     // The other side finished and the start was refused (Deskbar task f1539add): the task goes to its user.
                     .TapError(e => FinishedWithoutSession(delivery, e));
@@ -1868,12 +1886,18 @@ sealed class CommentWaker : IDisposable
     // The thread's line therefore says where the session went, with a link, rather than "could not be resumed", which
     // read as if something had broken.
     //
-    // A Reevaluate press on such a task still starts nothing (WakePlan.StartNew is the user's comment's alone, task
-    // b3da6664): the button means "have this task's session look again" and there is no such session. The line says so
+    // A Reevaluate press on such a task still starts nothing (WakePlan.StartNew is for a comment, the user's or since
+    // Deskbar-reports #168 the manager's, never for the button, task b3da6664): the button means "have this task's session look again" and there is no such session. The line says so
     // and points at Start Claude, one click, instead.
     // The same line for a watch nudge that started one (Delivery.MayStartNew, PR comment watch): the news is the reply on
     // a GitHub thread the task waits on, already written in the thread above this line.
     internal const string StartedNewForWatchLine = "No session of this task could be resumed, so a new one is starting for the reply on GitHub. It reads the thread first.";
+
+    // The same line for the manager's comment that started one (Deskbar-reports #168, startsNew in DeliverOnce).
+    internal const string StartedNewForManagerLine = "No session of this task could be resumed, so a new one is starting for the manager's comment. It reads the thread first.";
+
+    // A delivery of the manager's comment, plain or relaying the user's words (CommentDeliveryOf's Reason).
+    static bool ByManager(Delivery delivery) => delivery.Reason is WakeReason.ManagerComment or WakeReason.ManagerRelay;
 
     internal static string StartedNewLineFor(Maybe<TaskItem> movedTo) =>
         movedTo.Map(to => $"This task's session moved on to {TaskService.LinkTo(to)}, so a new session is starting here for your comment. It reads the thread first.")

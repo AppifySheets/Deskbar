@@ -2431,9 +2431,11 @@ public sealed partial class CommentWakerTests : IDisposable
         Assert.Empty(startedNew);
     }
 
-    // Only his own comment starts one: the manager's comment on such a task still says it was not sent, as before.
+    // Deskbar-reports #168: the manager's comment on such a task (the timed sweep's, an inspector finding's) starts a new
+    // session too, the user's choice, so the finding is acted on instead of coming back every 24 hours to "was not sent".
+    // It is no act of the user's, so the start is capped, and the thread says whose comment it is for.
     [Fact]
-    public void A_managers_comment_with_nothing_to_resume_starts_nothing_and_says_so()
+    public void A_managers_comment_with_nothing_to_resume_starts_a_capped_new_session()
     {
         var id = ClaudeTask("aaaaaaaa-1");
         transcripts = false;
@@ -2443,9 +2445,10 @@ public sealed partial class CommentWakerTests : IDisposable
         clock = At.AddMinutes(30);
         tasks.Comment(id, Maybe<string>.From(TaskComment.ManagerAuthor), "anyone?");
 
-        Assert.Empty(startedNew);
+        Assert.Equal([id], startedNew);
+        Assert.Equal([false], startedNewByUser);
         Assert.Empty(resumed);
-        Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown.Contains("was not sent to Claude"));
+        Assert.Contains(tasks.Board.Tasks.Single().Comments, c => c.ByDeskbar && c.Markdown == CommentWaker.StartedNewForManagerLine);
     }
 
     // Only Petre's own comments wake: a session's comment does nothing, and neither does a note with no session (a plain

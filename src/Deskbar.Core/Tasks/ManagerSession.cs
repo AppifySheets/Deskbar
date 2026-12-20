@@ -674,12 +674,12 @@ public static class ManagerSession
     static string[] ManagerWakeLines(string shim) =>
     [
         "On a Deskbar wake:",
-        // UNREACHED (Deskbar task a72cc5e5, ManagerWakes.Message): no session of the task could be reached, so a comment
-        // wakes nothing; it is named to the user like an AGAIN one.
-        $"- Each handed-back task not marked AGAIN or UNREACHED: one comment ({shim} task comment <id> -) to wake its session.",
+        // UNREACHED (Deskbar task a72cc5e5, ManagerWakes.Message): no session of the task could be reached. Since
+        // Deskbar-reports #168 a comment on it starts a new session, so it is nudged like the rest, not only named.
+        $"- Each handed-back task not marked AGAIN: one comment ({shim} task comment <id> -) to wake its session (on an UNREACHED one it starts a new session).",
         "  If its status line says the next move is the user's, tell it to run task ask with that move.",
         "  Otherwise tell it to finish (a merged change once it is deployed) with task done, or carry on with the work.",
-        "- A task marked AGAIN (its session stopped twice) or UNREACHED (no session can be reached) gets no comment: name it to the user in one line.",
+        "- A task marked AGAIN (its session stopped twice) gets no comment: name it to the user in one line.",
         "- Run the overview only if the wake does not tell you enough.",
     ];
 
