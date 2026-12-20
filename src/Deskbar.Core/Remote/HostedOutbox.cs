@@ -205,7 +205,7 @@ public static class HostedAway
     // merge-commands is the merge-commands skill's read: queued, it would answer exit 0 with no list, and sit in the outbox.
     static readonly string[] Reads = ["show", "list", "link", "family", "overview", "stats", "cost", "costs", "merge-commands"];
     // The `project` verbs that only read (RemoteControl.Projects.cs); `suggest` is a read too, unless it says --apply.
-    static readonly string[] ProjectReads = ["list", "merge-commands"];
+    static readonly string[] ProjectReads = ["list", "merge-commands", "merge-loop"];
 
     /// <summary>Which road a call that cannot reach its PC takes, from its arguments (verb first).</summary>
     public static Road RoadOf(IReadOnlyList<string> args)

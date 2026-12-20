@@ -1,0 +1,149 @@
+using System.Text.RegularExpressions;
+
+namespace Deskbar.Core.Tasks;
+
+/// <summary>One pull request the merge loop could not merge: its repository ("owner/name"), number and the loop's line.</summary>
+public sealed record MergeLoopFailure(string Repository, int Number, string Line)
+{
+    /// <summary>The key a task's PullRequestLink has for it (PullRequestLink.Key), to find the task that owns it.</summary>
+    public string Key => $"{Repository}#{Number}".ToLowerInvariant();
+}
+
+// THE MERGE LOOP BUTTON (Deskbar task e9aff00f, "Generate PR loop"). The user, in order:
+//   "a script that automatically goes through all the open PRs and starts merging them, without naming each PR number";
+//   "When I press the merge loop button, it should open an assistant chat window. It shouldn't spend time thinking about
+//    generating the script: it should automatically come up with a script that covers all open PRs that are not drafts,
+//    and put it in the corresponding assistant's chat window with a "Run here" button. When I press Run here and
+//    everything merges, that chat window should react to any conflicts or other problems that come up";
+//   "the loop should merge all the open PRs that aren't drafts, not only the ones with passing checks";
+//   "when a PR hits a conflict or other problem, the chat should hand the rebase to that PR's own task".
+// So, unlike MergeCommands (the pull requests a task ASKED him to merge, numbered when the text is written):
+//   * WRITTEN BY CODE, no model turn: Message is a fixed text around Script, posted on the project assistant's page as
+//     Deskbar's card (ManagerMessage.FromDeskbar) with only a Run here button (CommandRunner.HereOnly).
+//   * NO NUMBERS IN IT: the script names only the repositories (Repositories: those the project's tasks have pull
+//     requests in, the one place Deskbar knows a project's repositories from) and asks GitHub, when it runs, for every
+//     open pull request there that is not a draft. Checks are not looked at: GitHub itself refuses a merge its branch
+//     protection forbids, and that refusal is one of the failures the assistant hands on.
+//   * ONE AT A TIME, never stopping on a failure: after each merge GitHub works the next one's mergeability out again
+//     (a conflict can appear only once the one before landed), so the loop waits for that to settle (UNKNOWN), tries a
+//     Rebase and merge (the repositories' rule: never squash), prints MERGED or FAILED with GitHub's reason, and goes on.
+//   * THE REACTION: the run's reply goes to the project's assistant (ManagerActions.Send), with HandOff after it: for each
+//     FAILED line, the task that owns that pull request, found by code from the tasks' pull requests, so the assistant
+//     only has to comment there (or file a task for a pull request no open task has). The assistant never merges, rebases
+//     or pushes: the pull request's own session does the rebase, the user merges.
+public static class MergeLoop
+{
+    /// <summary>The project line's button label.</summary>
+    public const string Label = "Merge loop";
+
+    /// <summary>How many pull requests one repository's listing asks GitHub for; more than any project has open.</summary>
+    public const int ListLimit = 100;
+
+    // A repository as gh takes it: owner/name, letters, digits, '.', '_' and '-' only. Anything else is left out of the
+    // script, so nothing a task stored can put shell syntax into a command the user runs.
+    static readonly Regex RepositoryShape = new(@"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", RegexOptions.Compiled);
+
+    // A failure line the script prints: "FAILED owner/name#12 (CONFLICTING): what gh said".
+    static readonly Regex FailedLine = new(@"^FAILED (?<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?<n>\d+)\b.*$", RegexOptions.Compiled | RegexOptions.Multiline);
+
+    /// <summary>
+    /// The repositories the loop covers: every "owner/name" the given tasks (one project's, open or closed) have a pull
+    /// request or a deploy pull request in, lower-cased, each once, sorted.
+    /// </summary>
+    public static IReadOnlyList<string> Repositories(IEnumerable<TaskItem> tasks) =>
+        tasks.SelectMany(t => t.PullRequests.Concat(t.DeployPullRequests))
+            .Select(p => p.Repository)
+            .Where(r => RepositoryShape.IsMatch(r))
+            .Distinct()
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
+    /// <summary>
+    /// The bash script: for each repository, every open pull request that is not a draft, oldest first, merged with Rebase
+    /// and merge one at a time; a failure is printed with GitHub's reason and the loop goes on. Exits 1 when any failed.
+    /// </summary>
+    public static string Script(IReadOnlyList<string> repositories) =>
+        $$"""
+        # Every open pull request that is not a draft, found on GitHub now, merged one at a time with Rebase and merge.
+        merged=0; failed=0
+        for repo in {{string.Join(' ', repositories)}}; do
+          if ! numbers=$(gh pr list --repo "$repo" --state open --limit {{ListLimit}} --json number,isDraft --jq '[.[] | select(.isDraft | not) | .number] | sort | .[]' 2>&1); then
+            echo "FAILED $repo#0 (LIST): $(echo "$numbers" | tr '\n' ' ')"; failed=$((failed+1)); continue
+          fi
+          [ -z "$numbers" ] && echo "$repo: no open pull requests"
+          for n in $numbers; do
+            # GitHub works mergeability out again after each merge: wait for it to settle, up to a minute.
+            for i in $(seq 1 12); do
+              mergeable=$(gh pr view "$n" --repo "$repo" --json mergeable --jq .mergeable 2>/dev/null)
+              [ "$mergeable" != "UNKNOWN" ] && break
+              sleep 5
+            done
+            if out=$(gh pr merge "$n" --repo "$repo" --rebase 2>&1); then
+              echo "MERGED $repo#$n"; merged=$((merged+1))
+            else
+              echo "FAILED $repo#$n ($mergeable): $(echo "$out" | tr '\n' ' ')"; failed=$((failed+1))
+            fi
+            sleep 3
+          done
+        done
+        echo "merged $merged, failed $failed"
+        [ "$failed" -eq 0 ]
+        """;
+
+    /// <summary>
+    /// The card Deskbar posts on the project assistant's page: what the loop does, and the script in a bash block, which
+    /// the page draws with a Run here button.
+    /// </summary>
+    public static string Message(string project, IReadOnlyList<string> repositories) =>
+        $"""
+        **Merge loop for {project}.** Run here merges every open pull request that is not a draft in {Listed(repositories)}, one at a time with Rebase and merge, whatever its checks say. One GitHub refuses (a conflict, a required check, branch protection) is skipped and listed; when the run ends I hand each of those to its pull request's own task.
+
+        ```bash
+        {Script(repositories)}
+        ```
+        """;
+
+    /// <summary>What a press says when the project's tasks name no repository, so there is nothing to loop over.</summary>
+    public static string NoRepositories(string project) =>
+        $"No task in {project} has a pull request yet, so Deskbar does not know which repositories to merge in.";
+
+    /// <summary>The FAILED lines of a run's output (the script's own, MergeLoop.Script), each pull request once.</summary>
+    public static IReadOnlyList<MergeLoopFailure> Failures(string output) =>
+        FailedLine.Matches(output)
+            .Select(m => new MergeLoopFailure(m.Groups["repo"].Value, int.Parse(m.Groups["n"].Value), m.Value.Trim()))
+            .DistinctBy(f => f.Key)
+            .ToArray();
+
+    /// <summary>
+    /// What follows the run's reply to the project's assistant: nothing when every pull request merged, else the rule (hand
+    /// each failure to its pull request's task, never merge or rebase itself) and, per failure, the task code found for it.
+    /// </summary>
+    public static string HandOff(string output, IReadOnlyList<TaskItem> tasks)
+    {
+        var failures = Failures(output);
+        if (failures.Count == 0) return "";
+        var lines = failures.Select(f => $"- {f.Line}\n  {Owner(f, tasks)}");
+        return $"""
+            This was the merge loop from your page (Deskbar wrote it; the user pressed Run here). Hand each failure below to the pull request's own task: `task comment <id> -` on it, quoting the FAILED line and asking its session to rebase (or fix what GitHub names) and push. A pull request with no open task gets a new one: `task add -`, titled for the pull request, the FAILED line and its link in the description, then `task start <id>` it. A FAILED line with #0 is a repository gh could not list: say so to the user. Never merge, rebase or push anything yourself. Then answer in a few lines: what merged, what failed, and where each failure went.
+
+            {string.Join("\n", lines)}
+            """;
+    }
+
+    // The task that owns a failed pull request, as the hand-off names it: an open one first, else the newest closed one.
+    static string Owner(MergeLoopFailure failure, IReadOnlyList<TaskItem> tasks)
+    {
+        if (failure.Number == 0) return "no pull request: the repository could not be listed";
+        var owners = tasks.Where(t => t.PullRequests.Concat(t.DeployPullRequests).Any(p => p.Key == failure.Key)).ToArray();
+        var open = owners.Where(t => t.IsOpen).ToArray();
+        var url = $"https://github.com/{failure.Repository}/pull/{failure.Number}";
+        return open.Length > 0
+            ? $"its task: {string.Join(", ", open.Select(t => $"{t.Id} \"{t.Title}\""))} ({url})"
+            : owners.Length > 0
+                ? $"its task {owners[^1].Id} \"{owners[^1].Title}\" is closed: file a new task for it ({url})"
+                : $"no task has it: file a new task for it ({url})";
+    }
+
+    static string Listed(IReadOnlyList<string> repositories) =>
+        repositories.Count == 1 ? repositories[0] : $"{string.Join(", ", repositories.Take(repositories.Count - 1))} and {repositories[^1]}";
+}

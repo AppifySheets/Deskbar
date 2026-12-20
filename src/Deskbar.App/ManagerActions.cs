@@ -97,6 +97,12 @@ public sealed class ManagerActions : IDisposable
 
     void Store(ManagerRecord record)
     {
+        // Deskbar's cards posted before this assistant had any record (Post) go on the first one stored.
+        if (unstoredPosts.Count > 0)
+        {
+            record = unstoredPosts.Aggregate(record, ManagerSession.WithMessage);
+            unstoredPosts.Clear();
+        }
         if (project is { } id) manager.SetAssistant(id, record);
         else manager.SetManagerSession(record);
     }
@@ -144,6 +150,9 @@ public sealed class ManagerActions : IDisposable
     // allow rule and the briefing must name exactly what the manager runs, and Git Bash wants forward slashes (probes).
     // A path with a space is its short form, or quoted (ShimCommand).
     readonly string folder;
+
+    /// <summary>The assistant's own folder, where its session runs and its page's Run here runs (Deskbar task e9aff00f).</summary>
+    public string Folder => folder;
     readonly string shim;
 
     // The state folder, for the pictures (task d6317e51): a page message's image lines are stored relative to it and
@@ -358,7 +367,9 @@ public sealed class ManagerActions : IDisposable
     /// </summary>
     /// <param name="openTask">The task whose page was open when the manager's page was opened, named to the manager as
     /// "the current task" (ManagerSession.OpenTaskLine), or none.</param>
-    public Result Send(string text, Maybe<TaskItem> openTask)
+    /// <param name="fromDeskbar">Deskbar task e9aff00f: Deskbar wrote it (a merge loop run's reply), so the page draws its
+    /// bubble as Deskbar's (ManagerMessage.FromDeskbar); it is delivered as any page message is.</param>
+    public Result Send(string text, Maybe<TaskItem> openTask, bool fromDeskbar = false)
     {
         if (!manager.State.ClaudeTasksInEffect) return Result.Failure(ClaudeTaskActions.FeatureOff);
         if (inbox is null) return Result.Failure("The manager cannot be written to in this copy.");
@@ -369,7 +380,7 @@ public sealed class ManagerActions : IDisposable
         // A voice note's recording line (TaskAudio) stays on the page for its play chip but is taken out of what the manager
         // reads: Claude cannot hear it, and the note's words are already in the message as text.
         var delivered = ManagerSession.PageMessage(TaskImages.Expand(TaskAudio.Strip(words), stateDir), ManagerSession.OpenTaskLine(Maybe.From(words), openTask));
-        var message = new ManagerMessage(Guid.NewGuid(), scheduler.Now, words);
+        var message = new ManagerMessage(Guid.NewGuid(), scheduler.Now, words, fromDeskbar);
         // Today's record takes it now. With none (the first message of the day, the page opened before midnight) the
         // record the start makes takes it (Started).
         var writtenAtSend = Record is { } current && current.Day == today();
@@ -385,6 +396,23 @@ public sealed class ManagerActions : IDisposable
             Store(ManagerSession.WithMessage(older, message));
         queuedSends.Enqueue((delivered, message, writtenAtSend));
         if (!pending) Settled();
+        return Result.Success();
+    }
+
+    // Deskbar's cards with no record to sit on yet (Post), stored with the first record (Store).
+    readonly List<ManagerMessage> unstoredPosts = [];
+
+    /// <summary>
+    /// Deskbar task e9aff00f: a card Deskbar writes on the page (the merge loop, MergeLoop.Message), drawn as Deskbar's
+    /// bubble and NOT delivered: no model turn reads it or is started by it. It sits on the record as the user's messages
+    /// do (the page draws today's wherever they sit, ManagerSession.TodaysMessages); before this assistant has any record
+    /// it waits for the first one (Store).
+    /// </summary>
+    public Result Post(string text)
+    {
+        var message = new ManagerMessage(Guid.NewGuid(), scheduler.Now, text.Trim(), FromDeskbar: true);
+        if (Record is { } record) Store(ManagerSession.WithMessage(record, message));
+        else unstoredPosts.Add(message);
         return Result.Success();
     }
 

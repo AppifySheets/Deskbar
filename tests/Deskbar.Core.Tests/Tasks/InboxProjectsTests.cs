@@ -217,6 +217,7 @@ public class InboxProjectsTests
         Assert.Equal([
             new ProjectAction(ProjectActionKind.Assistant, "Assistant", 0),
             new ProjectAction(ProjectActionKind.WhatElse, "What else do I need to do here", 0),
+            new ProjectAction(ProjectActionKind.MergeLoop, "Merge loop", 0),
             new ProjectAction(ProjectActionKind.CloseFinished, "Close finished", 0),
         ], summary.Actions);
     }

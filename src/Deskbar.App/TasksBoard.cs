@@ -357,6 +357,11 @@ public sealed partial class TasksBoard : IDisposable
     internal Func<Guid, Result>? OpenAssistant { get; init; }
     internal Func<Guid, Result>? AskAssistant { get; init; }
 
+    // Deskbar task e9aff00f: the project line's Merge loop (App.MergeLoop: the assistant's page with Deskbar's card), and
+    // Run here on that page (App.RunOnAssistant: the run on the page, its reply to the assistant shown).
+    internal Func<Guid, Result>? MergeLoop { get; init; }
+    internal Func<CommandToRun, Result>? RunOnAssistant { get; init; }
+
     // The shown assistant's name for the page's title ("Gepha assistant"); none before one is opened.
     internal Func<string?>? ShownName { get; init; }
 
@@ -734,6 +739,8 @@ public sealed partial class TasksBoard : IDisposable
             // A project line's assistant actions (step 2 of the project assistant design; App.OpenAssistant, AskAssistant).
             OpenAssistant = id => Report(OpenAssistant?.Invoke(id) ?? Result.Failure("The assistant is not available.")),
             AskAssistant = id => Report(AskAssistant?.Invoke(id) ?? Result.Failure("The assistant is not available.")),
+            MergeLoop = id => Report(MergeLoop?.Invoke(id) ?? Result.Failure("The assistant is not available.")),
+            RunOnAssistant = run => Report(RunOnAssistant?.Invoke(run) ?? Result.Failure("The assistant is not available.")),
             // A project line's Close finished and its Undo (Deskbar task d1e06aa0; TasksBoard.Inbox.cs).
             CloseFinished = (project, ids) => CloseFinished(project, ids),
             UndoClosing = project => UndoClosing(project),
@@ -4512,6 +4519,12 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>Step 2: a project line's "What else do I need to do here", by the project's id.</summary>
     public Action<Guid>? AskAssistant { get; init; }
+
+    /// <summary>Deskbar task e9aff00f: a project line's Merge loop, by the project's id (App.MergeLoop).</summary>
+    public Action<Guid>? MergeLoop { get; init; }
+
+    /// <summary>Deskbar task e9aff00f: Run here on the assistant's page; its reply goes to the assistant shown (App.RunOnAssistant).</summary>
+    public Action<CommandToRun>? RunOnAssistant { get; init; }
 
     /// <summary>Deskbar task d1e06aa0: a project line's Close finished, the project and the tasks it closes (TasksBoard.CloseFinished).</summary>
     public Action<Guid, IReadOnlyList<Guid>>? CloseFinished { get; init; }

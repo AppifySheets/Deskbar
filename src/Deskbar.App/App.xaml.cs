@@ -4938,6 +4938,8 @@ public partial class App : Application
                     ? $"{shownProject.Name} assistant" : null,
                 OpenAssistant = OpenAssistant,
                 AskAssistant = AskAssistant,
+                MergeLoop = MergeLoop,
+                RunOnAssistant = RunOnAssistant,
                 // A task page whose session is on its way to a server says so, not that it ran there (Deskbar task 2c5aea16).
                 // Read at each choice, since the mover is made with the remote link, after the board.
                 // The restart's target, not SessionMover.Moving: that holds the task through a move AWAY from a server too, while

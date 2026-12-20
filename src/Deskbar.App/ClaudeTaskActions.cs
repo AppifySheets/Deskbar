@@ -2458,9 +2458,26 @@ public sealed class ClaudeTaskActions : IDisposable
                     why => scheduler.Schedule(() => page.Fail(why)),
                     Stoppable: stop => scheduler.Schedule(() => page.StopWith(stop))))
                 .TapError(page.Fail);
+        return Result.Success(Headless(page, RunFolderOf(task), run));
+    }
+
+    /// <summary>
+    /// Deskbar task e9aff00f: Run here on a project assistant's page (its merge loop card), keyed by ManagerSession.PageId:
+    /// headless on this PC in <paramref name="folder"/> (the assistant's own), its output on the page as it comes, and,
+    /// as every run answers, the reply its output makes, once, when it ends.
+    /// </summary>
+    public IObservable<string> RunOnPage(Guid page, string folder, CommandToRun run)
+    {
+        ClickTrace.Write($"run here: page {page.ToString()[..8]}, {CommandRun.NameOf(run.Shell)}, {run.Command.Length} characters");
+        return Headless(PageRuns.Shared.Start(page, run), folder, run);
+    }
+
+    // A run on this PC with no window, shown in its page run (RunInPage's road for a session on this PC, and RunOnPage's).
+    IObservable<string> Headless(PageRun page, string folder, CommandToRun run)
+    {
         var headless = seams.RunHeadless ?? new Remote.HostedCommandRuns(seams.RunTools, message => trace?.Invoke(message)).Run;
-        var request = new Deskbar.Hosting.HostedRunRequest(run.Shell.ToString(), run.Command, RunFolderOf(task), run.Private);
-        return Result.Success(Observable.Create<string>(observer =>
+        var request = new Deskbar.Hosting.HostedRunRequest(run.Shell.ToString(), run.Command, folder, run.Private);
+        return Observable.Create<string>(observer =>
         {
             var output = new System.Text.StringBuilder();
             var subscription = new SerialDisposable();
@@ -2493,7 +2510,7 @@ public sealed class ClaudeTaskActions : IDisposable
                 observer.OnCompleted();
             });
             return subscription;
-        }));
+        });
     }
 
     static void DeleteLater(string folder, TimeSpan after) =>
