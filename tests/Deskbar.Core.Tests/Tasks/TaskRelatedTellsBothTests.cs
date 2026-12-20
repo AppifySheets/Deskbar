@@ -118,6 +118,17 @@ public sealed class TaskRelatedTellsBothTests
         Assert.DoesNotContain("Since your last turn", SessionBriefing.Commented(Of(s, a.Id), "this one", related: s.RelatedSince(a.Id)));
     }
 
+    [Fact]
+    public void A_task_with_no_session_of_its_own_lists_nothing()
+    {
+        var s = NewService();
+        var a = s.AddNote("A", ws).Value;
+        var b = s.AddNote("B", ws).Value;
+        s.Relate(a.Id, b.Id);
+
+        Assert.Empty(s.RelatedSince(a.Id));
+    }
+
     sealed class InMemoryStore : ITaskStore
     {
         TaskBoard stored = TaskBoard.Empty;
