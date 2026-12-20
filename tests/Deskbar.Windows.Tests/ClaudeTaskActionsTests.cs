@@ -2292,6 +2292,8 @@ public class ClaudeTaskActionsTests
         rig.Clock.AdvanceBy(1);
         Assert.Equal(0, page.ExitCode);
         Assert.Equal([CommandRun.ReplyOf(new CommandToRun("git status", CommandShell.GitBash), "On branch main\nnothing to commit\n", 0)], replies);
+        // Exit 0 with its output in the reply: the block closes itself (Deskbar task 0c30019d).
+        Assert.Empty(PageRuns.Shared.Of(task.Id));
 
         // Run here again, then Stop: no reply, and the page says it was stopped.
         var again = rig.Actions.RunCommand(task.Id, new CommandToRun("git status", CommandShell.GitBash, InPage: true));
@@ -2351,7 +2353,8 @@ public class ClaudeTaskActionsTests
         rig.Clock.AdvanceBy(1);
         Assert.Equal(0, raced.ExitCode);
         Assert.Null(raced.Failed);
-        PageRuns.Shared.Close(raced);
+        // Its clean end took it off the page by itself (Deskbar task 0c30019d).
+        Assert.Empty(PageRuns.Shared.Of(task.Id));
     });
 
     sealed class LaunchComparer : IEqualityComparer<ProgramLaunch>

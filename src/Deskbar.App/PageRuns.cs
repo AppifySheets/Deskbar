@@ -1,4 +1,5 @@
 using System.Reactive;
+using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Text;
 using Deskbar.Core.Tasks;
@@ -144,6 +145,12 @@ internal sealed class PageRuns
         runs.RemoveAll(r => r.Task == task && !r.Running && r.Run.Command == run.Command);
         var started = new PageRun(task, run);
         runs.Add(started);
+        // A CLEAN END CLOSES ITSELF (Deskbar task 0c30019d). Petre, on the merge loop's "Exit 0" block: "close this
+        // automatically as soon as it finishes, it's already in the results". A run that exits 0 with its output sent
+        // on (to the session as the reply, or to the assistant) has nothing left to show that the chat does not already
+        // hold, so its block leaves the page the moment it ends. What stays for a × is what the chat cannot show: a
+        // nonzero exit, a run that did not finish or was stopped, and a private run, whose output went nowhere else.
+        started.Changed.Where(_ => started is { ExitCode: 0, Run.Private: false }).Take(1).Subscribe(_ => Close(started));
         changed.OnNext(task);
         return started;
     }
