@@ -534,7 +534,7 @@ sealed class CommentWaker : IDisposable
         // answer has its task handed to him (StalledTasks). When no session can be reached at all, nobody can answer, so
         // the task is handed to him at once (TaskService.NudgeUndelivered) instead of after the answer's five minutes.
         var stalled = tasks.StalledNudges.Select(taskId => new Delivery(taskId, "a stalled task's ask",
-            task => SessionBriefing.StalledNudge(task, tasks.MergeIsEnoughOf(task)))
+            task => SessionBriefing.StalledNudge(task, tasks.MergeIsEnoughOf(task), tasks.StalledAskOf(taskId)))
         {
             Unsent = "No session of this task could be reached to ask whether it waits on you, so it came to you.",
             Reason = WakeReason.StallAsk,

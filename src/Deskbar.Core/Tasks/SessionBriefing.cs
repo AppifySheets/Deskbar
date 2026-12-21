@@ -126,6 +126,16 @@ public static class SessionBriefing
             .Any(opening => prompt.Contains(opening, StringComparison.Ordinal));
 
     /// <summary>
+    /// Whether a prompt gives the session something to do, for StalledTasks' answered asks (Deskbar task 94286255): the
+    /// user's words, a message of Deskbar's or another session's. Not Claude Code's notice about a job, nor the
+    /// stalled ask or a Stop nudge alone, which only ask where the work stands.
+    /// </summary>
+    public static bool GivesWork(string prompt) =>
+        !(prompt.TrimStart().StartsWith("<task-notification>", StringComparison.Ordinal) && HarnessNoticeOnly(prompt))
+        && !(DeskbarOpenings.Any(opening => prompt.Contains(opening, StringComparison.Ordinal))
+            && !DeskbarOpenings.Except([StalledOpening, StopNudgeOpening]).Any(opening => prompt.Contains(opening, StringComparison.Ordinal)));
+
+    /// <summary>
     /// The first words of Deskbar's keep-warm message (task c7626c04, KeepWarm): the hooks find them in a prompt to tell a
     /// round, whose turn they must stay out of (KeepWarmDesk), from work. Followed by the task's short id, so a copy the
     /// round's resume starts joins its task (TaskNamedIn), as after any of Deskbar's messages.
@@ -691,8 +701,11 @@ public static class SessionBriefing
     // WHY THE STATUS LINE COUNTS EVEN UNCHANGED: a session waiting on a long CI run may already have "waiting on CI" as its
     // line. TaskService.SetStatusLine hears the same line again as an answer, so the session need not invent new words.
     // <paramref name="mergeIsEnough"/> as in Reevaluate (Deskbar#1409).
-    public static string StalledNudge(TaskItem task, IReadOnlyList<string>? mergeIsEnough = null) =>
-        $"{StalledOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\" for {StalledTasks.After.TotalMinutes:0} minutes. "
+    // <paramref name="ask"/> (Deskbar task 94286255, report #177): how long the task was quiet, since every ask said 15
+    // minutes whatever the wait had been, and whether the session has a job of its own running, whose answer then holds
+    // until that job ends.
+    public static string StalledNudge(TaskItem task, IReadOnlyList<string>? mergeIsEnough = null, AskStreak? ask = null) =>
+        $"{StalledOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\" for {(ask is { Waited.Ticks: > 0 } made ? made.Waited : StalledTasks.After).TotalMinutes:0} minutes. "
         + $"Say what it is waiting on, or Deskbar hands it to the user in {StalledTasks.Answer.TotalMinutes:0} minutes as waiting on them.\n"
         + (task.StatusLine.Length > 0 ? $"Its status line now: \"{task.StatusLine}\"\n" : "")
         + $"- the next move is the user's (a pull request they merge, something to try, a decision): run {Shim} task ask - --session <your session id>, what they must do on stdin, with the pull request or page as a markdown link to click\n"
@@ -702,6 +715,9 @@ public static class SessionBriefing
         // something else, not the user's move. Worded from the user's side, never "someone else's merge": to a session its
         // user IS someone else, and an owner's session must keep asking its user for the merge.
         + $"- you are waiting on something else (a CI run, a release, a deploy you can watch, a merge that is not the user's to make, a background job, another session, a time): run {Shim} task status-line - --session <your session id> with what and until when, even if the line already says it. Deskbar asks again later, less often each time\n"
+        + (ask is { Jobs: not null }
+            ? "- if that is your own background command or Monitor, still running: the same status line is enough. Deskbar does not ask again while it runs and you get no new work\n"
+            : "")
         // Deskbar task ac886ef1 (report #75): a snoozed task is not asked, and the snooze's end is the wake a session
         // waiting on a time wants, so a long timed wait is put off with the snooze instead of answered every few hours.
         + $"- if that is a time more than an hour away, also run {Shim} task snooze {task.Id} <n>h|<n>d|tomorrow so Deskbar asks again only once it is due\n"

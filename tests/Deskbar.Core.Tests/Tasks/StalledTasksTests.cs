@@ -784,6 +784,122 @@ public sealed class StalledTasksTests
         Assert.Empty(step.OnOwnJob);
     }
 
+    // DESKBAR TASK 94286255 (report #177): a session watching a main branch with its own background command answered the same
+    // ask four times in three hours. Its answer now holds while that command runs.
+    static readonly IReadOnlyDictionary<string, IReadOnlySet<string>> Watcher = Runs("watch1");
+
+    static IReadOnlyDictionary<string, IReadOnlySet<string>> Runs(params string[] jobs) =>
+        new Dictionary<string, IReadOnlySet<string>> { ["s1"] = jobs.ToHashSet() };
+
+    static StalledStep OnOwnJobStep(TaskBoard board, StalledStep? before, int minutes, IReadOnlyDictionary<string, IReadOnlySet<string>>? jobs,
+        int? heardAt = null, int? workGivenAt = null) =>
+        StalledTasks.Step(board, S1Works, S1Works, before?.LastBusy ?? NoneBusy, At(minutes), before?.Nudged,
+            heard: heardAt is { } heard ? new Dictionary<Guid, DateTimeOffset> { [id1] = At(heard) } : null,
+            ownJob: S1Works, streaks: before?.Streaks, jobs: jobs,
+            workGiven: workGivenAt is { } given ? new Dictionary<string, DateTimeOffset> { ["s1"] = At(given) } : null);
+
+    [Fact]
+    public void An_answered_ask_is_not_repeated_while_the_same_job_runs()
+    {
+        var board = Claudes(TaskBoard.Empty, id1);
+        var asked = OnOwnJobStep(board, null, 50, Watcher);
+        Assert.Equal([id1], asked.Nudge);
+        Assert.Equal(TimeSpan.FromMinutes(50), asked.Streaks[id1].Waited);
+
+        var hours = Enumerable.Range(1, 48).Aggregate(asked, (step, n) =>
+        {
+            var next = OnOwnJobStep(board, step, 50 + n * 30, Watcher, heardAt: 51);
+            Assert.Empty(next.Nudge);
+            Assert.Empty(next.HandedBack);
+            return next;
+        });
+
+        // The job is over: a full wait from then, and it is asked again.
+        var ended = 50 + 48 * 30;
+        Assert.Empty(OnOwnJobStep(board, hours, ended + 49, Runs(), heardAt: 51).Nudge);
+        Assert.Equal([id1], OnOwnJobStep(board, hours, ended + 50, Runs(), heardAt: 51).Nudge);
+    }
+
+    // Its answer was about the job it had then, so another job does not carry it on, nor does a transcript nobody could read.
+    [Fact]
+    public void Another_job_or_an_unknown_one_is_asked_about_as_usual()
+    {
+        var board = Claudes(TaskBoard.Empty, id1);
+        var asked = OnOwnJobStep(board, null, 50, Watcher);
+
+        Assert.Equal([id1], OnOwnJobStep(board, asked, 101, Runs("other"), heardAt: 51).Nudge);
+        Assert.Equal([id1], OnOwnJobStep(board, asked, 101, null, heardAt: 51).Nudge);
+    }
+
+    // One failed read of the transcript only holds the clock from the last good one; it does not set off an ask.
+    [Fact]
+    public void One_poll_without_the_job_does_not_ask()
+    {
+        var board = Claudes(TaskBoard.Empty, id1);
+        var watching = OnOwnJobStep(board, OnOwnJobStep(board, null, 50, Watcher), 300, Watcher, heardAt: 51);
+
+        var blind = OnOwnJobStep(board, watching, 301, null, heardAt: 51);
+
+        Assert.Empty(blind.Nudge);
+        Assert.Empty(OnOwnJobStep(board, blind, 400, Watcher, heardAt: 51).Nudge);
+    }
+
+    // A running job is no answer by itself: a session that says nothing still has its task handed back.
+    [Fact]
+    public void An_unanswered_ask_hands_the_task_back_though_the_job_runs()
+    {
+        var board = Claudes(TaskBoard.Empty, id1);
+
+        Assert.Equal([id1], OnOwnJobStep(board, OnOwnJobStep(board, null, 50, Watcher), 55, Watcher).HandedBack);
+    }
+
+    // New work after the answer: a dev server left running must not keep what came of it out of sight.
+    [Fact]
+    public void New_work_after_the_answer_ends_it()
+    {
+        var board = Claudes(TaskBoard.Empty, id1);
+        var asked = OnOwnJobStep(board, null, 50, Watcher);
+
+        Assert.Empty(OnOwnJobStep(board, asked, 120, Watcher, heardAt: 51, workGivenAt: 40).Nudge);
+        Assert.Equal([id1], OnOwnJobStep(board, asked, 120, Watcher, heardAt: 51, workGivenAt: 60).Nudge);
+    }
+
+    // A CI watch that ended beside a dev server: what came of it may be the user's move, so the ask comes again.
+    [Fact]
+    public void One_of_the_jobs_ending_ends_the_answer()
+    {
+        var board = Claudes(TaskBoard.Empty, id1);
+        var asked = OnOwnJobStep(board, null, 50, Runs("server", "ci"));
+
+        Assert.Empty(OnOwnJobStep(board, asked, 120, Runs("server", "ci", "later"), heardAt: 51).Nudge);
+        Assert.Equal([id1], OnOwnJobStep(board, asked, 120, Runs("server"), heardAt: 51).Nudge);
+    }
+
+    // A change somebody else made to the task is not the session saying what it waits on.
+    [Fact]
+    public void Only_the_sessions_own_status_line_is_the_answer()
+    {
+        var board = Claudes(TaskBoard.Empty, id1);
+        var asked = OnOwnJobStep(board, null, 50, Watcher);
+        var touched = new TaskBoard([Get(board, id1) with { UpdatedAt = At(51) }]);
+
+        Assert.Equal([id1], OnOwnJobStep(touched, asked, 120, Watcher).Nudge);
+    }
+
+    // The ask after a snooze is the wake the session snoozed for, its watcher running or not.
+    [Fact]
+    public void The_end_of_a_snooze_asks_though_the_job_runs()
+    {
+        var board = Claudes(TaskBoard.Empty, id1);
+        var asked = OnOwnJobStep(board, null, 50, Watcher);
+        var snoozed = OnOwnJobStep(new TaskBoard([Get(board, id1) with { SnoozedUntil = At(200) }]), asked, 60, Watcher, heardAt: 51);
+        Assert.Empty(snoozed.Nudge);
+
+        var over = new TaskBoard([Get(board, id1) with { UpdatedAt = At(200) }]);
+        Assert.Empty(OnOwnJobStep(over, snoozed, 249, Watcher, heardAt: 51).Nudge);
+        Assert.Equal([id1], OnOwnJobStep(over, snoozed, 250, Watcher, heardAt: 51).Nudge);
+    }
+
     // remote sessions step 3
     [Fact]
     public void A_task_whose_latest_session_runs_on_the_paired_server_is_neither_asked_nor_handed_back()

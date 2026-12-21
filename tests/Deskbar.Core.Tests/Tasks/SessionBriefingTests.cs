@@ -982,4 +982,32 @@ public sealed class SessionBriefingTests
         Assert.DoesNotContain("\u2014", hosted);
         Assert.DoesNotContain("\u2014", SessionBriefing.HostedRunLine("X"));
     }
+
+    // Deskbar task 94286255 (report #177): every ask said 15 minutes, whatever the wait had been.
+    [Fact]
+    public void The_stalled_ask_names_the_wait_it_had_and_the_sessions_own_job()
+    {
+        var task = Task("Tasks board");
+        var watching = new AskStreak(DateTimeOffset.UnixEpoch, 1) { Waited = TimeSpan.FromMinutes(50), Jobs = new HashSet<string> { "b1" } };
+
+        Assert.Contains("for 50 minutes. ", SessionBriefing.StalledNudge(task, ask: watching));
+        Assert.Contains("does not ask again while it runs", SessionBriefing.StalledNudge(task, ask: watching));
+        Assert.DoesNotContain("does not ask again while it runs", SessionBriefing.StalledNudge(task, ask: watching with { Jobs = null }));
+        Assert.Contains("for 15 minutes. ", SessionBriefing.StalledNudge(task));
+    }
+
+    [Fact]
+    public void Only_the_users_words_and_deskbars_requests_give_work()
+    {
+        var ask = SessionBriefing.StalledNudge(Task("Tasks board"));
+        string Wrapped(string text) => $"<task-notification>\n<summary>Deskbar woke this session</summary>\n</task-notification>\n{text}";
+
+        Assert.False(SessionBriefing.GivesWork(ask));
+        Assert.False(SessionBriefing.GivesWork(Wrapped(ask)));
+        Assert.False(SessionBriefing.GivesWork("<task-notification>\n<task-id>b1</task-id>\n<summary>Background command \"x\" is still running after 30m</summary>\n</task-notification>"));
+        Assert.True(SessionBriefing.GivesWork("fix the header too"));
+        Assert.True(SessionBriefing.GivesWork("Another Claude session sent a message:\nplease take the header too"));
+        Assert.True(SessionBriefing.GivesWork(Wrapped(SessionBriefing.WatchNudge(Task("Tasks board"), "merged"))));
+        Assert.True(SessionBriefing.GivesWork(Wrapped(ask + SessionBriefing.WatchNudge(Task("Tasks board"), "merged"))));
+    }
 }

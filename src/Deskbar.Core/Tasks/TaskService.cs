@@ -2427,6 +2427,18 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         turnsStarted.TryGetValue(sessionId, out var started)
         && (!turnsEnded.TryGetValue(sessionId, out var ended) || ended < started);
 
+    // When each session was last given work: a prompt of the user's or a message of Deskbar's that asks for some
+    // (SessionBriefing.GivesWork). StalledTasks reads it (Deskbar task 94286255): "I wait on my own watcher" holds until
+    // then. In memory only, like the asks it is compared with.
+    ImmutableDictionary<string, DateTimeOffset> workGiven = ImmutableDictionary<string, DateTimeOffset>.Empty;
+
+    /// <summary>A prompt that gives the session something to do was submitted in it (RemoteControl.TurnBegan).</summary>
+    public void WorkGiven(string sessionId)
+    {
+        var at = now();
+        ImmutableInterlocked.Update(ref workGiven, map => map.SetItem(sessionId, at));
+    }
+
     /// <summary>Whether the session's current turn began with a Stop nudge, so its Stop must not nudge again.</summary>
     public bool TurnFromNudge(string sessionId) => turnsFromNudge.Contains(sessionId);
 
@@ -2570,6 +2582,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// CommentWaker to deliver on a comment's roads with SessionBriefing.StalledNudge.
     /// </summary>
     public IObservable<Guid> StalledNudges => stalledNudges;
+
+    /// <summary>The task's latest stalled ask, for its words (SessionBriefing.StalledNudge); null when none is remembered.</summary>
+    public AskStreak? StalledAskOf(Guid id) => askStreaks.TryGetValue(id, out var ask) ? ask : null;
 
     /// <summary>
     /// Whether the task's session is still to be asked whether it waits on Petre: the ask stands (StalledNudges) and the task
@@ -2996,8 +3011,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // ownJob (Deskbar task 8a915875): the sessions of polledBusy whose turn is over and that only wait on a background job
     // of their own. Only the stalled step reads them apart (asked after StalledTasks.AfterOwnJob); the other rules here still
     // see them busy, as before.
+    // jobs (Deskbar task 94286255): the commands and Monitors each of those still has running (BackgroundWork.WaitJobs).
     public void Stalled(IReadOnlySet<string> polledBusy, IReadOnlySet<string> working, IReadOnlySet<string>? limitHeld = null, bool holdAsks = false,
-        bool askInTurn = false, IReadOnlySet<string>? turnHeld = null, IReadOnlySet<string>? ownJob = null, bool? holdDeployChecks = null)
+        bool askInTurn = false, IReadOnlySet<string>? turnHeld = null, IReadOnlySet<string>? ownJob = null, bool? holdDeployChecks = null,
+        IReadOnlyDictionary<string, IReadOnlySet<string>>? jobs = null)
     {
         // A session just handed a Stop nudge through its inbox (task 8710ac09, RemoteControl.Nudge) is idle for a second or
         // two until its waiter wakes it. Counted busy for NudgeGrace, so a poll in that gap does not take it for a session
@@ -3043,23 +3060,25 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .Where(t => t is { IsOpen: true, Status: TaskStatus.InProgress } && t.Assignee.IsClaude && MergePermissions.Awaits(t, StateOf, CanMerge))
             .Select(t => t.Id).ToHashSet();
         var step = StalledTasks.Step(Board, busy, working, lastBusy, now(), nudged, statusLinesHeard,
-            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks, askInTurn, turnHeld, slotted, waitingOnOwnJob, othersMerge, askStreaks);
+            Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks, askInTurn, turnHeld, slotted, waitingOnOwnJob, othersMerge, askStreaks,
+            jobs, workGiven);
         lastBusy = step.LastBusy;
-        askStreaks = step.Streaks;
         // A task whose session is asked to write its set-aside question afresh is not ALSO asked whether it is stalled
         // (review of task 0cac3082): after a Deskbar restart the quiet clock starts from UpdatedAt, so a task set aside long
         // ago would get both requests in one poll. The regenerate request has its own fallback (RegenerateGrace).
         var asking = regenerating.Keys.ToHashSet();
         nudged = step.Nudged.RemoveRange(asking);
+        // An ask that is not sent leaves no streak either: with no ask standing it would read as answered (Deskbar task 94286255).
+        askStreaks = step.Streaks.RemoveRange(step.Nudge.Where(asking.Contains));
         step = step with { Nudge = step.Nudge.Where(id => !asking.Contains(id)).ToArray() };
         // Only the tasks still watched keep their heard time; the rest would only grow the map.
         statusLinesHeard = statusLinesHeard.RemoveRange(statusLinesHeard.Keys.Where(id => !step.Board.Tasks.Any(t => t.Id == id && t.IsOpen)).ToArray());
         step.Nudge.Select(id => step.OnOwnJob.Contains(id)
                 // Deskbar task 8a915875: its session ended its turn and only waits on a job of its own, so it had the hour.
-                ? $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, its session ended its turn and waited on a job of its own for {StalledTasks.AfterOwnJob.TotalMinutes:0} minutes"
+                ? $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, its session ended its turn and waited on a job of its own for {step.Streaks[id].Waited.TotalMinutes:0} minutes"
                 // Deskbar task ac886ef1: the wait doubles with each ask answered in a row, so the trace names the one it had.
                 : step.Streaks.TryGetValue(id, out var run) && run.Count > 1
-                    ? $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, no session worked on it for {StalledTasks.Backoff(run.Count - 1).TotalMinutes:0} minutes, ask {run.Count} in a row"
+                    ? $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, no session worked on it for {run.Waited.TotalMinutes:0} minutes, ask {run.Count} in a row"
                     : $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, no session worked on it for {StalledTasks.After.TotalMinutes:0} minutes")
             // Since Deskbar task bb52a87a every hand-back here follows an ask that went unanswered.
             .Concat(step.HandedBack.Select(id => $"tasks: handed back {Line(step.Board, id)}, its session did not answer the ask in {StalledTasks.Answer.TotalMinutes:0} minutes"))
