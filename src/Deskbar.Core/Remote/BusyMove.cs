@@ -22,6 +22,10 @@ namespace Deskbar.Core.Remote;
 //     purpose (HostedStarts.RoomFor checks the wanted place is auto). An automatic move does NOT pin the task where it went
 //     (a "Restart on" by hand does), so its later sessions are still placed afresh.
 //   * NEVER WITH HIS TERMINAL OPEN on the task, nor inside a keep-warm round (ClaudeSessions.WaitingOutBusy).
+//   * NEVER OVER WORK STILL RUNNING: a session on this PC with a background command, a Monitor or a subagent of its own keeps
+//     its place, because the move ends its process (ClaudeSessions.RunsInBackground, Deskbar-reports #173).
+//   * NOT TO A MACHINE THAT CANNOT BUILD THE REPOSITORY: one without the credentials its NuGet.Config reads from the
+//     environment (BuildNeeds, SessionMover.CannotBuild, the same report). Refused quietly, as unpushed work is.
 //   * THE TARGET is placement's own answer for an auto start (SessionPlacement.Place, not clicked), with the machine the
 //     session is on skipped: a server with room, most free memory first, or this PC when it is under its overflow line and
 //     would launch at once. Placement's "wait" means nowhere has room, and the session keeps waiting where it is. (TargetOf.)
@@ -73,10 +77,17 @@ public static class BusyMove
 
     /// <summary>
     /// The servers placement must not pick for a session on <paramref name="from"/>: the server it runs on, for good (it is
-    /// the busy one). None for a session on this PC.
+    /// the busy one), and those in <paramref name="cannotBuild"/>, which lack what its repository's packages need (BuildNeeds),
+    /// so another server with room is picked instead of the same one again.
     /// </summary>
-    public static IReadOnlyDictionary<Guid, DateTimeOffset> Skipping(Maybe<Guid> from) =>
-        from.Match(id => new Dictionary<Guid, DateTimeOffset> { [id] = DateTimeOffset.MaxValue }, () => new Dictionary<Guid, DateTimeOffset>());
+    public static IReadOnlyDictionary<Guid, DateTimeOffset> Skipping(Maybe<Guid> from, IEnumerable<Guid>? cannotBuild = null) =>
+        (cannotBuild ?? []).Concat(from.Match(id => new[] { id }, () => [])).Distinct().ToDictionary(id => id, _ => DateTimeOffset.MaxValue);
+
+    /// <summary>
+    /// How long a server found unable to build a task's repository is left out for that task. Then it is asked again: its
+    /// person may have set the variables since.
+    /// </summary>
+    public static readonly TimeSpan CannotBuildFor = TimeSpan.FromHours(2);
 
     /// <summary>
     /// Where a session on <paramref name="from"/> (none: this PC) goes, from placement's answer for an auto start: a server
