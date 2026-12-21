@@ -385,9 +385,11 @@ public static class ControlUsage
                 "the session's own merge broke main: its task takes main's fix from the task Deskbar named, which is\n"
                 + "      told to leave it. --repo picks the repository when main is red in more than one of the task's"),
             // Deskbar-reports #139: a red run with more than one cause, and this session's merge broke a part of it.
-            new("task", "red-main share [--repo owner/name] --session <session>",
+            new("task", "red-main share [--repo owner/name] [--pr <number>[,<number>]] --session <session>",
                 "the session's own merge broke a part of what fails on main: its task fixes that part alongside the\n"
-                + "      task that owns the fix, which keeps the rest. --repo as for take"),
+                + "      task that owns the fix, which keeps the rest. --repo as for take. Run by the task that owns the fix\n"
+                + "      (Deskbar-reports #171), it asks the tasks whose merges are on main to fix what they broke; --pr asks\n"
+                + "      only the tasks of the pull requests named"),
             new("task", "comment-settle <comment-id> --session <session>",
                 "settle one of the session's own comments: it stays but folds away in the tasks window. task answered\n"
                 + "      settles the session's comments written since its question was asked; another session's is refused"),

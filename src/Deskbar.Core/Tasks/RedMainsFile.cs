@@ -27,7 +27,8 @@ public static class RedMainsFile
     sealed record Waiter(Guid TaskId, string Owner, string Repo, int Number, bool Merged);
 
     sealed record Entry(string Repository, string Branch, string Since, string[] Checks, string Url, DateTimeOffset At, string Head,
-        Guid? Owner, Guid? Awaits, string? Held, Waiter[]? Told, string[]? Landed = null, Guid[]? Sharers = null, Guid? FixTask = null, bool FixTaskReleased = false);
+        Guid? Owner, Guid? Awaits, string? Held, Waiter[]? Told, string[]? Landed = null, Guid[]? Sharers = null, Guid? FixTask = null, bool FixTaskReleased = false,
+        Guid[]? HandedBack = null);
 
     /// <summary>The red mains saved at <paramref name="path"/>, by "owner/repo" lower case; none when there is no file or it cannot be read.</summary>
     public static IReadOnlyDictionary<string, RedMain> Read(string path, Action<string>? trace = null) =>
@@ -50,7 +51,9 @@ public static class RedMainsFile
                 [.. kv.Value.Sharers],
                 // The task Deskbar made to fix it when no task could own it (task adf1e10d); absent in a file from before it.
                 kv.Value.FixTask.HasValue ? kv.Value.FixTask.Value : null,
-                kv.Value.FixTaskReleased))
+                kv.Value.FixTaskReleased,
+                // The tasks the owner asked at this red head (report #171); absent in a file from before it.
+                [.. kv.Value.HandedBack]))
             .ToArray());
 
     public static IReadOnlyDictionary<string, RedMain> Parse(string json) =>
@@ -70,5 +73,6 @@ public static class RedMainsFile
                     Sharers = (e.Sharers ?? []).ToValueList(),
                     FixTask = e.FixTask is { } fix ? Maybe.From(fix) : Maybe<Guid>.None,
                     FixTaskReleased = e.FixTaskReleased,
+                    HandedBack = (e.HandedBack ?? []).ToValueList(),
                 });
 }
