@@ -2474,6 +2474,9 @@ public sealed partial class ClaudeSessions : IDisposable
             // ...and only when the pace, not the plain setting, holds the slots: with pacing off the old rule stands.
             askInTurn: CurrentPace() is { Binds: true, Mode: not (PaceMode.Off or PaceMode.NoReading) },
             ownJob: ownJob,
+            // Which commands and Monitors those still have running, as the last poll read their transcripts: a session that said
+            // it waits on one is not asked again while it runs (Deskbar task 94286255).
+            jobs: ownJob.ToDictionary(id => id, id => BackgroundOf(id).WaitJobs),
             // The deploy checks are not held by the busy machine (Deskbar task c200edf4, UsagePace.BesideBusy): while it is
             // what holds the pace they wait only for the slots the usage would leave; otherwise for the cap, as the asks.
             holdDeployChecks: CurrentPace().Mode == PaceMode.Busy ? FreeSlotsBesideBusy() <= 0 : AtCap());

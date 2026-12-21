@@ -644,6 +644,10 @@ Manage ticked. Use a throwaway folder Claude Code already trusts, not a real rep
     in it first), its status line names that, the task stays off the bar, and 15 quiet minutes later it is asked again,
     never handed back while it keeps answering. A task whose sessions have no transcript left, so nothing can be
     resumed: the task comes to you right at the ask, and its thread says no session could be reached.
+89b2. A session with its own watcher (report #177). As 89b, but have the session start a background command that runs for
+    hours and end its turn. 50 minutes later it is asked once, and the ask says 50 minutes, not 15. Once it has answered
+    with its status line, the trace has no further `asked the session of <id>` while the command runs. Stop the command
+    or send the session a prompt: it is asked again after its next quiet wait.
 89c. Quiet Stop nudge (task 8710ac09). In a VS Code or terminal session with a task, let a turn end without
     `task ask` or `task done`. Under the reply there is no yellow "Stop hook reported a problem": one line reads
     "● Deskbar", then the session's short answer, and the session then stops (no second "Deskbar" line after it).

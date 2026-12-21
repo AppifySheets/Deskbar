@@ -73,6 +73,20 @@ public sealed class BackgroundWorkTests
     public void An_unknown_turn_end_never_counts() =>
         Assert.False(BackgroundWork.WroteSinceTurnEnded([t0], Maybe<DateTimeOffset>.None, t0));
 
+    // The jobs an "I wait on my own job" is about (Deskbar task 94286255): commands and Monitors still inside their timeout.
+    [Fact]
+    public void Wait_jobs_are_the_commands_and_the_monitors_still_running()
+    {
+        var jobs = new[]
+        {
+            Job("agent1", BackgroundKind.Agent, t0), Job("bash1", BackgroundKind.Command, t0),
+            Job("watch", BackgroundKind.Monitor, t0), Job("expired", BackgroundKind.Monitor, t0) with { Until = t0.AddMinutes(10) },
+        };
+
+        Assert.Equal(["bash1", "watch"], BackgroundWork.Of(jobs, Wrote(t0), t0.AddMinutes(10)).WaitJobs.Order());
+        Assert.Empty(SessionBackground.None.WaitJobs);
+    }
+
     // The page's words for an idle session's wait: a command first, then a Monitor still inside its timeout, else none.
     [Fact]
     public void Wait_words_name_a_command_first_then_a_monitor_else_none()

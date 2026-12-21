@@ -1231,7 +1231,8 @@ the same in two lines, so the Manager can tell you why a session waits.
 The same list says whether each session is working or idle. When no session has worked on a Claude task
 for 15 minutes, Deskbar first asks its session what the task is waiting on. If the next move is yours, the
 session asks you, and the task shows under Waiting on you. If it is waiting on something else, like a CI run,
-a background job or another session, it says so in its status line and the task stays with Claude. Only a
+a background job or another session, it says so in its status line and the task stays with Claude. A session
+watching something with its own background command is asked once, and not again while that command runs. Only a
 session that says nothing within 5 minutes, or one Deskbar cannot reach, has its task handed back to you. It
 then shows on the bar with Claude's last status line, so a session that stopped with "ready to merge" without
 asking you is not left out of sight. It goes back to Claude by itself once its session works on it again. A

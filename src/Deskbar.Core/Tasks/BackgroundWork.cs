@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using CSharpFunctionalExtensions;
 
 namespace Deskbar.Core.Tasks;
@@ -40,6 +41,12 @@ public sealed record SessionBackground(bool AgentsOut)
 
     /// <summary>The page's words for the wait (see the header); null with no command or Monitor running.</summary>
     public string? WaitWords { get; init; }
+
+    /// <summary>
+    /// The ids of the commands and Monitors <see cref="WaitWords"/> speaks of, for StalledTasks: a session that said it
+    /// waits on one of them is not asked again while it runs (Deskbar task 94286255). Empty with none running.
+    /// </summary>
+    public IReadOnlySet<string> WaitJobs { get; init; } = ImmutableHashSet<string>.Empty;
 }
 
 public static class BackgroundWork
@@ -62,7 +69,11 @@ public static class BackgroundWork
     /// <paramref name="agentWrote"/> gives a subagent's own file's last write, none when it has no file yet.
     /// </summary>
     public static SessionBackground Of(IReadOnlyList<BackgroundJob> jobs, Func<string, Maybe<DateTimeOffset>> agentWrote, DateTimeOffset now) =>
-        new(jobs.Any(job => job.Kind == BackgroundKind.Agent && AliveWithin(job, agentWrote, now))) { WaitWords = WaitWordsOf(jobs, now) };
+        new(jobs.Any(job => job.Kind == BackgroundKind.Agent && AliveWithin(job, agentWrote, now))) 
+        {
+            WaitWords = WaitWordsOf(jobs, now),
+            WaitJobs = jobs.Where(job => job.Kind == BackgroundKind.Command || Watches(job, now)).Select(job => job.Id).ToImmutableHashSet(StringComparer.Ordinal),
+        };
 
     public const string CommandWords = "Command is running";
     public const string WatchWords = "Watching, wakes by itself";
@@ -70,8 +81,12 @@ public static class BackgroundWork
     /// <summary>The page's words for a session waiting on a job of its own (see the header); null with none running.</summary>
     public static string? WaitWordsOf(IReadOnlyList<BackgroundJob> jobs, DateTimeOffset now) =>
         jobs.Any(job => job.Kind == BackgroundKind.Command) ? CommandWords
-        : jobs.Any(job => job.Kind == BackgroundKind.Monitor && !job.Until.Map(until => until <= now).GetValueOrDefault(false)) ? WatchWords
+        : jobs.Any(job => Watches(job, now)) ? WatchWords
         : null;
+
+    // A Monitor still inside its timeout.
+    static bool Watches(BackgroundJob job, DateTimeOffset now) =>
+        job.Kind == BackgroundKind.Monitor && !job.Until.Map(until => until <= now).GetValueOrDefault(false);
 
     // The later of the subagent's last write and its launch (a subagent just launched or started again may not have
     // written yet) within StaleAfter. Neither known: not counted, the turn's word stands.

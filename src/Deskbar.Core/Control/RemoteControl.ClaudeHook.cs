@@ -946,8 +946,13 @@ public sealed partial class RemoteControl
     {
         if (hook.Event != "UserPromptSubmit" || tasks is not { } service) return;
         if (!hook.FromSubagent)
+        {
             service.NudgedTurn(hook.SessionId, hook.Prompt.Map(SessionBriefing.OnlyStopNudge).GetValueOrDefault(false),
                 hook.Prompt.Map(SessionBriefing.HarnessNoticeOnly).GetValueOrDefault(false));
+            // New work ends what the session said about waiting on its own job (Deskbar task 94286255, StalledTasks). A
+            // hook with no prompt field counts as work: the cost is one more ask.
+            if (hook.Prompt.Map(SessionBriefing.GivesWork).GetValueOrDefault(true)) service.WorkGiven(hook.SessionId);
+        }
         service.TurnStarted(hook.SessionId);
     }
 
