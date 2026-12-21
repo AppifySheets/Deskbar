@@ -28,6 +28,17 @@ public sealed partial class WorkspaceManager
             .Bind(r => SetTeamIntakeRepos(State.TeamIntakeRepos.Where(kept => !string.Equals(kept, r, StringComparison.OrdinalIgnoreCase))));
 
     /// <summary>
+    /// The user's Claude Duet chat (AppState.DuetChatId, DuetChat): its id or claude.ai link, kept as the id; blank or "off"
+    /// removes it. Anything else is refused and changes nothing.
+    /// </summary>
+    public Result SetDuetChat(string address) =>
+        (IsOff(address) ? Result.Success<string?>(null) : DuetChat.Id(address).Map(id => (string?)id))
+            .Tap(id => { if (State.DuetChatId != id) Persist(State with { DuetChatId = id }); });
+
+    static bool IsOff(string address) =>
+        string.IsNullOrWhiteSpace(address) || address.Trim().Equals("off", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
     /// Remembers that the Claude inbox leaves the thread <paramref name="key"/> (IssueLink.Key) for good, across restarts.
     /// A key already kept writes nothing.
     /// </summary>

@@ -87,7 +87,7 @@ public sealed class SessionBriefingTests
     [Fact]
     public void Every_briefing_leaves_the_Duet_chat_to_the_assistant()
     {
-        var rule = "Never message the user's Claude Duet chat yourself: task ask reaches them, and your project's assistant passes on to Duet what needs them (a task in no project may send it there itself).";
+        var rule = "Never message the user's Claude Duet chat yourself: task ask reaches them, and your project's assistant passes on to Duet what needs them.";
 
         Assert.Contains(rule, SessionBriefing.Start(Start(), Task("Stock export"), []));
         Assert.Contains(rule, SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []));

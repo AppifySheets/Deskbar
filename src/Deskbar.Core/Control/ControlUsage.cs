@@ -701,6 +701,10 @@ public static class ControlUsage
                 "Settings' \"Team intake\" box: the repositories whose open issues with the label claude and no assignee\n"
                 + "      this PC's Claude inbox takes, assigning each to your gh login, claiming it and starting a task on it.\n"
                 + "      list, or no word, shows them; add and remove change one (any case; a repository is kept once)"),
+            new("duet-chat", "[<id or link> | off | status]",
+                "Settings' \"Claude Duet chat\" box: the chat your project assistants message when a task needs you, by its\n"
+                + "      session id (session_...) or its claude.ai link. Until it is set, and after off, they send Duet nothing.\n"
+                + "      status, or no word, says what is set"),
             new("main-pc", "[status | this]",
                 "Settings' \"Main PC\": the one PC of your gh login that takes GitHub issues and pull requests labelled claude\n"
                 + "      (and the team intake); every other PC leaves them alone, and until you pick one, no PC takes them. this\n"

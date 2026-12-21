@@ -429,6 +429,11 @@ public sealed record AppState(
     // blanks, no malformed lines and no repository twice in two cases. Empty in every state.json that predates it.
     public IReadOnlyList<string> TeamIntakeRepos { get; init; } = [];
 
+    // THE USER'S CLAUDE DUET CHAT (Deskbar-reports #174 and #175, DuetChat in Core): the id of the cloud session the project
+    // assistants send what needs the user. Settings' "Claude Duet chat" box and `duet-chat <id or link>|off` set it, both
+    // through DuetChat.Id. Null in every state.json that predates it and while it is off: nothing is sent to Duet.
+    public string? DuetChatId { get; init; }
+
     // The threads this PC's Claude inbox leaves for good, by IssueLink.Key ("owner/repo#n", lower case): another PC's claim
     // on them was earlier than this PC's (ClaudeInbox's take, "this PC lost"). Kept here so a restart does not take the
     // thread again and post a second claim; ClaudeInbox reads it back as a set every tick. Only ever grows: a lost thread is

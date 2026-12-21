@@ -509,6 +509,15 @@
                         </CheckBox>
                         <TextBlock TextWrapping="Wrap" Margin="60,2,0,0" Opacity="0.75"
                                    Text="Windows' notification sound, once, when a task starts waiting on you or asks permission. Several at once ring once."/>
+                        <!-- THE CLAUDE DUET CHAT (Deskbar-reports #174 and #175, AppState.DuetChatId, ManageWindow.DuetChat.cs):
+                             where the project assistants send what needs the user, by its id, because no session can look
+                             it up. Saved on Enter, when the box loses focus and when Settings closes; a link is kept as its id, empty means off.
+                             `duet-chat <id or link>|off` is its twin. -->
+                        <TextBlock Text="Claude Duet chat" Margin="0,14,0,0"/>
+                        <TextBox x:Name="DuetChatBox" Margin="0,4,0,0" Width="320" HorizontalAlignment="Left"
+                                 LostFocus="OnDuetChatLostFocus" KeyDown="OnDuetChatKeyDown"/>
+                        <TextBlock TextWrapping="Wrap" Margin="0,2,0,0" Opacity="0.75"
+                                   Text="Your project assistants message this chat when a task needs you. Paste the chat's claude.ai link or its session id (session_...). Leave it empty and they send Duet nothing."/>
                     </StackPanel>
                     </ScrollViewer>
                 </DockPanel>

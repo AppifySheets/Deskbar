@@ -51,8 +51,9 @@ public static class AssistantWakes
     /// <param name="scoped">The board limited to the project (TaskProjects.Scope).</param>
     /// <param name="permissions">The project's tasks with a permission question pending.</param>
     /// <param name="findings">The inspector's findings routed to this project (TaskInspection.Route).</param>
+    /// <param name="duetChat">The id of the user's Claude Duet chat (AppState.DuetChatId); null while none is set.</param>
     public static AssistantWake Plan(AssistantWatch? watch, TaskBoard scoped, IReadOnlyCollection<Guid> permissions,
-        IReadOnlyList<Finding> findings, DateTimeOffset now)
+        IReadOnlyList<Finding> findings, DateTimeOffset now, string? duetChat = null)
     {
         // Pruning reads every open task of the project, snoozed ones included, so a snooze does not make its question news
         // again when it ends (review finding); only the waiting things leave snoozed tasks out.
@@ -69,7 +70,7 @@ public static class AssistantWakes
         var pruned = kept.Count == watch.Seen.Count ? Maybe<AssistantWatch>.None : watch with { Seen = kept };
         if (fresh.Count == 0) return new AssistantWake.Nothing(pruned);
         if (watch.LastWake is { } last && now - last < MinGap) return new AssistantWake.Nothing(pruned);
-        return new AssistantWake.Wake(Message(fresh), new AssistantWatch(Bounded(kept.Concat(fresh.Select(f => f.Key)).Distinct().ToList()), now));
+        return new AssistantWake.Wake(Message(fresh, duetChat), new AssistantWatch(Bounded(kept.Concat(fresh.Select(f => f.Key)).Distinct().ToList()), now));
     }
 
     /// <summary>Everything in the project that waits on the user or stalls, one entry per wake key (see the header).</summary>
@@ -106,11 +107,17 @@ public static class AssistantWakes
     public const string Prefix = ManagerWakes.Prefix;
 
     // The wake's text: what is new, one line each with the task's short id, then what to do, which the briefing repeats.
-    static string Message(IReadOnlyList<Waiting> fresh) =>
+    // The Duet address goes in every wake and never in the briefing (Deskbar-reports #174 and #175): a running assistant
+    // keeps the briefing it started with, so an address there would outlive the user's change. An assistant from before
+    // this holds a briefing that says to look the chat up by name, hence "never to a session picked by its title".
+    static string Message(IReadOnlyList<Waiting> fresh, string? duetChat) =>
         $"{Prefix} New in your project since you last looked:\n"
         + string.Join("\n", fresh.Select(w => $"- {w.Task.ToString()[..8]} \"{w.Title}\": {w.What}"))
         + "\n\nRun task overview, then write the do-next list with task project-next - (short, ordered, the user's own steps). "
-        + "Nudge a stalled session with task comment <id> -. Send the user's Claude Duet chat what needs them now, one message (the briefing says how). "
+        + "Nudge a stalled session with task comment <id> -. "
+        + (duetChat is null
+            ? "Send nothing to the user's Claude Duet chat: they have set no address for it, and a session with Duet in its title is not it. "
+            : $"Send the user's Claude Duet chat what needs them now, one message: SendMessage to {duetChat}, the address they set, never to a session picked by its title (the briefing says what to write). ")
         + "Say nothing else in your reply unless the user must decide something.";
 }
 

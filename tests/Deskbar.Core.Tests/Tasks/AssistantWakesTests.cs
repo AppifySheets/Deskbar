@@ -17,8 +17,8 @@ public class AssistantWakesTests
     static TaskItem Asking(string question, string title = "asks") => Task(title) with { Question = question };
 
     static AssistantWake Plan(AssistantWatch? watch, IEnumerable<TaskItem> tasks, DateTimeOffset now, IReadOnlyCollection<Guid>? permissions = null,
-        IReadOnlyList<Finding>? findings = null) =>
-        AssistantWakes.Plan(watch, new TaskBoard(tasks.ToArray()), permissions ?? [], findings ?? [], now);
+        IReadOnlyList<Finding>? findings = null, string? duetChat = null) =>
+        AssistantWakes.Plan(watch, new TaskBoard(tasks.ToArray()), permissions ?? [], findings ?? [], now, duetChat);
 
     [Fact]
     public void The_first_look_seeds_silently()
@@ -44,6 +44,21 @@ public class AssistantWakesTests
         Assert.StartsWith(ManagerWakes.Prefix, wake.Message);
         Assert.Equal(At.AddMinutes(1), wake.After.LastWake);
         Assert.IsType<AssistantWake.Nothing>(Plan(wake.After, [old, fresh], At.AddHours(2)));
+    }
+
+    // Deskbar-reports #174 and #175: the wake names the address the user set, and with none set says to send nothing, so an
+    // assistant that started before the setting changed does not go by its older briefing.
+    [Fact]
+    public void A_wake_names_the_Duet_address_or_says_to_send_nothing()
+    {
+        var seed = ((AssistantWake.Nothing)Plan(null, [], At)).Store.Value;
+
+        var set = Assert.IsType<AssistantWake.Wake>(Plan(seed, [Asking("one")], At, duetChat: "session_01Duet")).Message;
+        var unset = Assert.IsType<AssistantWake.Wake>(Plan(seed, [Asking("one")], At)).Message;
+
+        Assert.Contains("SendMessage to session_01Duet, the address they set", set);
+        Assert.Contains("Send nothing to the user's Claude Duet chat", unset);
+        Assert.DoesNotContain("SendMessage", unset);
     }
 
     [Fact]

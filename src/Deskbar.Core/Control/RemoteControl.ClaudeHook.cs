@@ -2097,6 +2097,23 @@ public sealed partial class RemoteControl
 
     object DescribeIntake() => new { teamIntake = manager.State.TeamIntakeRepos };
 
+    // `duet-chat [<id or link> | off]` (AppState.DuetChatId, DuetChat): Manage's "Claude Duet chat" box. No word says what is
+    // set. The project assistants send the user's questions to this address, so only the user sets it: a change from inside a
+    // Claude session is refused, as `task remote-control` is (SessionRemoteControlRefusal); reading it is not.
+    ControlReply DuetChatCommand(string[] words) => words switch
+    {
+        [] or ["status"] => Success(DescribeDuetChat()),
+        [_] when caller is not null => ControlReply.Fail(SessionDuetChatRefusal),
+        [var address] => Reply(manager.SetDuetChat(address), DescribeDuetChat),
+        _ => ControlReply.Fail(ControlUsage.LineFor("duet-chat")),
+    };
+
+    /// <summary>What a Claude session is told when it tries to change the user's Claude Duet chat.</summary>
+    public const string SessionDuetChatRefusal =
+        "The Claude Duet chat's address is set by the user, not by a session: \"Claude Duet chat\" on Settings' Claude Code page, or this command in a terminal of their own.";
+
+    object DescribeDuetChat() => new { duetChat = manager.State.DuetChatId ?? "off" };
+
     // `main-pc [status] | this` (Deskbar task 8875a256, MainPc in Core): status, or no word, says which PC this one last read
     // as the main one; `this` makes this PC the main one through the app (makeMainPc), answered once GitHub has the gist
     // (a Later reply, as the write takes a second or two), or refused on a PC that runs sessions for another one.

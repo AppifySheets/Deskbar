@@ -146,6 +146,8 @@ public partial class ManageWindow : Window
         // The team intake box (ManageWindow.Intake.cs): filled now, kept in step with the setting until the window closes.
         StartMainPc();
         StartTeamIntake();
+        // The Claude Duet chat's address (ManageWindow.DuetChat.cs), kept in step the same way.
+        StartDuetChat();
         // The task issue switches (ManageWindow.TaskIssues.cs): rows built now, rebuilt on a state change and on activation.
         StartTaskIssues();
         // Ruling 20. ClaudeSessions publishes on the UI thread, where this window lives, and gives its current value
