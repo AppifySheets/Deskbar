@@ -599,7 +599,8 @@ public sealed class HostedStarts : IDisposable
     // transcript names (its last cwd and the worktrees it entered, SessionMove.WorkFolders), less the repo's main checkout
     // when it last worked in a worktree, whose stray changes are not its work, as a move rules (Deskbar-reports #170).
     // Pooling every session's folders, as this did before, refused a start over uncommitted changes in the main checkout
-    // that a session had only joined from. Transcripts are read off the UI thread.
+    // that a session had only joined from. A session that worked in the main checkout itself, as a recurring task's runs do,
+    // answers only for the changes there it made (SessionEdits, Deskbar-reports #176). Transcripts are read off the UI thread.
     async Task<Maybe<string>> EarlierWorkLeft(TaskItem task)
     {
         var local = task.Sessions.Where(s => !s.Hosted && s.Folder.Length > 0).ToList();
@@ -607,11 +608,25 @@ public sealed class HostedStarts : IDisposable
         {
             var transcript = transcriptOf(session);
             var lines = await Task.Run(() => transcript.Match(SessionMove.LinesOf, () => []));
-            var left = await SessionMove.LeftBehind(git, session.Folder, lines, Directory.Exists);
+            var left = await Task.Run(() => SessionMove.LeftBehind(git, session.Folder, lines, Directory.Exists,
+                (folder, changed) => lines.Count > 0
+                    ? SessionEdits.Of(lines.Concat(transcript.Match(path => SubagentLines(path, session.Id), () => [])), folder, changed, WrittenAt)
+                    : SessionEdits.Within(session.FirstJoined.GetValueOrDefault(session.Joined), session.Ended.GetValueOrDefault(DateTimeOffset.UtcNow), folder, changed, WrittenAt)));
             if (left.HasValue) return left;
         }
         return Maybe<string>.None;
     }
+
+    // The lines of the session's subagents' transcripts, which Claude Code keeps beside the session's own, in
+    // <session id>\subagents: a subagent's edits are the session's work and are written only there.
+    static IEnumerable<string> SubagentLines(string transcript, string sessionId) =>
+        Path.Combine(Path.GetDirectoryName(transcript) ?? "", sessionId, "subagents") is var folder && Directory.Exists(folder)
+            ? Directory.EnumerateFiles(folder, "*.jsonl", SearchOption.AllDirectories).SelectMany(SessionMove.LinesOf)
+            : [];
+
+    // When a file or folder was last written; none when it is not there.
+    static Maybe<DateTimeOffset> WrittenAt(string path) =>
+        Path.Exists(path) ? new DateTimeOffset(File.GetLastWriteTimeUtc(path)) : Maybe<DateTimeOffset>.None;
 
     // Starts that no longer apply go; every start not sent yet is placed again (see the header); every sent start whose
     // time has come is sent again while the link to its server is up.

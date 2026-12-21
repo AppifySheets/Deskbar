@@ -581,20 +581,26 @@ public sealed class SessionMoveTests : IDisposable
     [Fact]
     public async Task An_earlier_session_that_worked_in_a_worktree_does_not_answer_for_the_main_checkouts_changes()
     {
+        IReadOnlyList<string> All(string folder, IReadOnlyList<string> changed) => changed;
+        IReadOnlyList<string> None(string folder, IReadOnlyList<string> changed) => [];
         var main = @"E:\repos\x";
         var worktree = @"E:\repos\x\.claude\worktrees\topic";
         var tops = new Dictionary<string, string> { [main] = main, [worktree] = worktree };
         var dirtyMain = new PlacingGit(tops, new() { [main] = (true, "0"), [worktree] = (false, "0") });
 
         // The task's case: joined from the dirty main checkout, last worked in its clean worktree.
-        Assert.True((await SessionMove.LeftBehind(dirtyMain, main, [Line(main), Line(worktree)], _ => true)).HasNoValue);
+        Assert.True((await SessionMove.LeftBehind(dirtyMain, main, [Line(main), Line(worktree)], _ => true, All)).HasNoValue);
         // Its worktree removed since: the transcript still says it last worked there.
-        Assert.True((await SessionMove.LeftBehind(dirtyMain, main, [Line(main), Line(worktree)], folder => folder != worktree)).HasNoValue);
-        // A session that never left the main checkout: its changes there are its own.
-        Assert.Contains("uncommitted", (await SessionMove.LeftBehind(dirtyMain, main, [Line(main)], _ => true)).Value);
-        // Work in the worktree itself still counts.
+        Assert.True((await SessionMove.LeftBehind(dirtyMain, main, [Line(main), Line(worktree)], folder => folder != worktree, All)).HasNoValue);
+        // A session that never left the main checkout answers for the changes there it made, and only for those (#176).
+        Assert.Contains("uncommitted", (await SessionMove.LeftBehind(dirtyMain, main, [Line(main)], _ => true, All)).Value);
+        Assert.True((await SessionMove.LeftBehind(dirtyMain, main, [Line(main)], _ => true, None)).HasNoValue);
+        // Commits origin lacks there still refuse, and the reason is the commits, not the changes that are not its own.
+        var committed = new PlacingGit(tops, new() { [main] = (true, "2"), [worktree] = (false, "0") });
+        Assert.Contains("2 commits", (await SessionMove.LeftBehind(committed, main, [Line(main)], _ => true, None)).Value);
+        // Work in the worktree itself still counts, whoever made it.
         var dirtyWorktree = new PlacingGit(tops, new() { [main] = (false, "0"), [worktree] = (true, "0") });
-        Assert.True((await SessionMove.LeftBehind(dirtyWorktree, main, [Line(main), Line(worktree)], _ => true)).HasValue);
+        Assert.True((await SessionMove.LeftBehind(dirtyWorktree, main, [Line(main), Line(worktree)], _ => true, None)).HasValue);
     }
 
     [Fact]

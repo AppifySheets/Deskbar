@@ -402,7 +402,7 @@ public static class SessionMove
 
     // A backslashed folder and each one above it, nearest first. Cut at backslashes by hand, not Path.GetDirectoryName:
     // Core's tests also run on Linux, where a backslash is no separator and the walk would stop at the folder itself.
-    static IEnumerable<string> Ancestors(string folder)
+    internal static IEnumerable<string> Ancestors(string folder)
     {
         for (var at = folder; at.Length > 0; at = at.LastIndexOf('\\') is var cut and > 0 ? at[..cut] : "")
             yield return at;
@@ -425,13 +425,23 @@ public static class SessionMove
     /// A last worktree that is gone from this PC (removed after the session's last turn) still sets its main checkout
     /// aside: the transcript says the session last worked there, and MovingHeld needs only the path to name the main
     /// checkout. A move differs: there the last worktree is also the folder the session resumes from, so it must exist.
+    ///
+    /// A session that worked in the main checkout itself answers only for the uncommitted changes it made there
+    /// (Deskbar-reports #176): <paramref name="edited"/> gets a checkout and its changed files and returns those
+    /// (SessionEdits). A worktree is the session's own, so everything in it counts, and so do commits origin lacks.
     /// </remarks>
-    public static async Task<Maybe<string>> LeftBehind(IGit git, string joined, IReadOnlyList<string> transcriptLines, Func<string, bool> exists)
+    public static async Task<Maybe<string>> LeftBehind(IGit git, string joined, IReadOnlyList<string> transcriptLines, Func<string, bool> exists,
+        Func<string, IReadOnlyList<string>, IReadOnlyList<string>> edited)
     {
         var lastWorktree = (await LastWorktree(git, transcriptLines, exists).ConfigureAwait(false))
             .Or(() => LastCwd(transcriptLines).Where(WorktreeOwnership.IsWorktree).Map(WorktreeOwnership.WorktreeRoot));
         var held = await Held(git, WorkFolders(joined, transcriptLines), exists).ConfigureAwait(false);
-        return MovingHeld(held, lastWorktree).Moving.Select(h => h.Why).TryFirst();
+        return MovingHeld(held, lastWorktree).Moving
+            .Select(h => !h.Facts.Dirty || WorktreeOwnership.IsWorktree(h.Folder) ? h.Why
+                : edited(h.Folder, h.Facts.Changed) is var own ? NotPushed(h.Folder, h.Facts with { Dirty = own.Count > 0, Changed = own })
+                : Maybe<string>.None)
+            .TryFirst(why => why.HasValue)
+            .Bind(why => why);
     }
 
     /// <summary>
