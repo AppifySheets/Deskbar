@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 
@@ -15,16 +16,18 @@ namespace Deskbar.Core.Remote;
 //   1. an editing call that did not fail names it (Edit, Write, Serena's edits), or
 //   2. it was last written while one of its calls that can write was running. A shell command does not say what it writes,
 //      so the clock stands in for that.
-// A deleted file has no write time: it is the session's when such a call names it, or when the nearest folder above it
-// that is still there was last changed during one.
+// A deleted file has no write time: it is the session's when a shell command that deletes or moves names it or a folder
+// above it, or when the nearest folder above it that is still there was last changed during a call that can write. Only
+// naming it is not enough: a run that wrote "Foo.cs is deleted there" in a comment would hold the start for good.
 //
 // WHERE IT IS WRONG. Someone else's write in the same seconds as a call counts as the session's: the start stays on this
-// PC, which is safe. A file the session changed by shell, and somebody else changed again later, does not count: the start
+// PC, which is safe. So does a `git stash` and `git stash pop` (or a pull with --autostash) by the session, which writes
+// every changed file again. A file the session changed by shell, and somebody else changed again later, does not count: the start
 // goes, and the change is still in the checkout, where nothing touches it.
 public static class SessionEdits
 {
     // One tool call: when it ran, whether it failed, where, and with what words.
-    sealed record Call(string Name, string Cwd, DateTimeOffset From, DateTimeOffset To, bool Failed, IReadOnlyList<string> Paths, IReadOnlyList<string> Words);
+    sealed record Call(string Name, string Cwd, DateTimeOffset From, DateTimeOffset To, bool Failed, IReadOnlyList<string> Paths, string Command);
 
     // A file's time and a transcript line's are taken by different clocks reads; this much apart is still the same moment.
     static readonly TimeSpan Slack = TimeSpan.FromSeconds(1);
@@ -75,14 +78,27 @@ public static class SessionEdits
         var full = Full(folder, path);
         if (writtenAt(full).TryGetValue(out var at)) return during(at);
         // Deleted (see the header).
-        var name = full[(full.LastIndexOf('\\') + 1)..];
-        return calls.Any(call => call.Words.Any(word => word.Contains(name, StringComparison.OrdinalIgnoreCase)))
+        return calls.Any(call => Deletes(call, folder, path))
             || SessionMove.Ancestors(full).Skip(1)
                 .TakeWhile(above => above.Length >= Slashed(folder).Length)
                 .Select(writtenAt)
                 .TryFirst(time => time.HasValue)
                 .Match(time => during(time.Value), () => false);
     }
+
+    static readonly Regex DeletingWord = new(@"\b(rm|rmdir|rd|mv|move|del|erase|ren|unlink|Remove-Item|Move-Item|Rename-Item|git\s+clean)\b",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    // Whether a shell command deletes or moves the file or a folder above it: it has such a word, and one of its arguments
+    // is that path, from the checkout's top or in full. A path given any other way is left to the folder's time (Written).
+    static bool Deletes(Call call, string folder, string path) =>
+        !call.Failed && DeletingWord.IsMatch(call.Command)
+        && SessionMove.Ancestors(Slashed(path)).ToList() is var targets
+        && call.Command.Split([' ', '\t', '\r', '\n', '"', '\'', ';', '|', '&', '(', ')', ','], StringSplitOptions.RemoveEmptyEntries)
+            .Select(Slashed)
+            .Select(word => word.StartsWith(@".\", StringComparison.Ordinal) ? word[2..] : word)
+            .Any(word => targets.Any(target => Same(word, Full(folder, target))
+                || (Same(word, target) && !WorktreeOwnership.IsWorktree(call.Cwd))));
 
     // Whether an editing call names the file: by its full path, or by a path from the checkout's top (Serena's
     // relative_path), which only counts when the call was not made from a worktree, where the same path is another file.
@@ -98,11 +114,13 @@ public static class SessionEdits
     static string Full(string folder, string path) => Slashed(folder) + "\\" + Slashed(path);
 
     // Every tool call of the transcripts, from the line that made it to the line with its result. A call with no result
-    // (the session was stopped during it), or one sent to the background, may have run until the transcripts' last line.
+    // (the session was stopped during it), or one in the background, may have run until the transcripts' last line. Claude
+    // Code moves a long command to the background by itself too: its input does not say so, its result's line does
+    // (toolUseResult.backgroundTaskId). A Monitor's result always comes back at once.
     static IReadOnlyList<Call> Calls(IEnumerable<string> lines)
     {
         var made = new List<(string Id, Call Call, bool Background)>();
-        var results = new Dictionary<string, (DateTimeOffset At, bool Failed)>(StringComparer.Ordinal);
+        var results = new Dictionary<string, (DateTimeOffset At, bool Failed, bool Background)>(StringComparer.Ordinal);
         var last = DateTimeOffset.MinValue;
         foreach (var line in lines)
         {
@@ -120,18 +138,20 @@ public static class SessionEdits
                         made.Add((Text(block, "id"),
                             new Call(Text(block, "name"), Text(root, "cwd"), at, at, false,
                                 new[] { "file_path", "notebook_path", "relative_path" }.Select(key => Text(input, key)).Where(path => path.Length > 0).ToList(),
-                                WorktreeOwnership.Strings(input).ToList()),
-                            input.TryGetProperty("run_in_background", out var background) && background.ValueKind == JsonValueKind.True));
+                                Text(input, "command")),
+                            Text(block, "name") == "Monitor" || input.TryGetProperty("run_in_background", out var background) && background.ValueKind == JsonValueKind.True));
                     else if (Text(block, "type") == "tool_result")
-                        results[Text(block, "tool_use_id")] = (at, block.TryGetProperty("is_error", out var error) && error.ValueKind == JsonValueKind.True);
+                        results[Text(block, "tool_use_id")] = (at, block.TryGetProperty("is_error", out var error) && error.ValueKind == JsonValueKind.True,
+                            root.TryGetProperty("toolUseResult", out var outcome) && outcome.ValueKind == JsonValueKind.Object
+                                && Text(outcome, "backgroundTaskId").Length > 0);
             }
-            catch (JsonException)
+            catch (Exception e) when (e is JsonException or InvalidOperationException)
             {
-                // Not JSON (a line cut off mid-write): it says nothing.
+                // Not JSON (a line cut off mid-write), or text that is not valid Unicode: it says nothing.
             }
         }
         return made.Select(m => results.TryGetValue(m.Id, out var result)
-                ? m.Call with { To = m.Background ? last : result.At, Failed = result.Failed }
+                ? m.Call with { To = m.Background || result.Background ? last : result.At, Failed = result.Failed }
                 : m.Call with { To = last })
             .ToList();
     }

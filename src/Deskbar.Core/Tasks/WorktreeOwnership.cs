@@ -163,7 +163,7 @@ public static class WorktreeOwnership
         (path.Length >= 2 && char.IsAsciiLetter(path[0]) && path[1] == ':') || path.StartsWith('\\') || path.StartsWith('/');
 
     // Every string value inside a JSON element, depth first (a tool call's input is an object of strings, arrays, objects).
-    internal static IEnumerable<string> Strings(JsonElement element) =>
+    static IEnumerable<string> Strings(JsonElement element) =>
         element.ValueKind switch
         {
             JsonValueKind.String => [element.GetString()!],
