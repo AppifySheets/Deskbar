@@ -47,6 +47,13 @@ public class SessionEditsTests
         // One sent to the background, or cut off before its result, may have written until the transcript's end.
         var background = Call(0, 1, "Bash", new { command = "x", run_in_background = true }).Concat(Call(90, 91, "Read", new { file_path = "z" })).ToArray();
         Assert.Single(Own(background, ["a.cs"], ("a.cs", 60)));
+        // Claude Code moved it to the background itself: only the result's line says so.
+        var moved = new[]
+        {
+            Call(0, 1, "Bash", new { command = "x" })[0],
+            JsonSerializer.Serialize(new { timestamp = At(1), toolUseResult = new { backgroundTaskId = "b1" }, message = new { content = new[] { new { type = "tool_result", tool_use_id = "Bash0" } } } }),
+        }.Concat(Call(90, 91, "Read", new { file_path = "z" })).ToArray();
+        Assert.Single(Own(moved, ["a.cs"], ("a.cs", 60)));
         var cutOff = Call(0, 1, "Bash", new { command = "x" }).Take(1).Concat(Call(90, 91, "Read", new { file_path = "z" })).ToArray();
         Assert.Single(Own(cutOff, ["a.cs"], ("a.cs", 60)));
     }
@@ -64,11 +71,15 @@ public class SessionEditsTests
     }
 
     [Fact]
-    public void A_deleted_file_is_the_sessions_when_a_command_names_it_or_its_folder_changed_during_one()
+    public void A_deleted_file_is_the_sessions_when_a_command_deletes_it_or_its_folder_changed_during_one()
     {
         Assert.Single(Own(Call(0, 10, "Bash", new { command = "rm src/a.cs" }), ["src/a.cs"], ("src", 5000)));
         Assert.Single(Own(Call(0, 10, "Bash", new { command = "rm -r src/old" }), ["src/old/a.cs"], ("src", 5)));
-        Assert.Empty(Own(Call(0, 10, "Bash", new { command = "ls" }), ["src/old/a.cs"], ("src", 5000)));
+        Assert.Single(Own(Call(0, 10, "Bash", new { command = "git rm -r ./src/old/" }), ["src/old/a.cs"], ("src", 5000)));
+        // Naming it, or deleting another file of that name, is not deleting it.
+        Assert.Empty(Own(Call(0, 10, "Bash", new { command = "echo src/old/a.cs is deleted" }), ["src/old/a.cs"], ("src", 5000)));
+        Assert.Empty(Own(Call(0, 10, "Bash", new { command = "rm other/a.cs" }), ["src/old/a.cs"], ("src", 5000)));
+        Assert.Empty(Own(Call(0, 10, "Edit", new { file_path = "notes.md", new_string = "rm src/old/a.cs" }), ["src/old/a.cs"], ("src", 5000)));
     }
 
     // Serena rewrites its own project file when it opens a project, so only an edit by name makes it the session's.
