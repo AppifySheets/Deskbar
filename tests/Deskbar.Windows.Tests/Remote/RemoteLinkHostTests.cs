@@ -53,6 +53,8 @@ public sealed class RemoteLinkHostTests
     }
 
     // A scheduler that passes everything to another and counts the timers asked for.
+    // Counted only once the inner scheduler holds the timer: counted before, WaitForScheduled could let the test advance the
+    // clock in between, past a timer not queued yet, which then never fired (CI, 2026-12-20 and 2026-12-21).
     sealed class CountingScheduler(IScheduler inner) : IScheduler
     {
         int scheduled;
@@ -61,20 +63,23 @@ public sealed class RemoteLinkHostTests
 
         public IDisposable Schedule<TState>(TState state, Func<IScheduler, TState, IDisposable> action)
         {
+            var timer = inner.Schedule(state, action);
             Interlocked.Increment(ref scheduled);
-            return inner.Schedule(state, action);
+            return timer;
         }
 
         public IDisposable Schedule<TState>(TState state, TimeSpan dueTime, Func<IScheduler, TState, IDisposable> action)
         {
+            var timer = inner.Schedule(state, dueTime, action);
             Interlocked.Increment(ref scheduled);
-            return inner.Schedule(state, dueTime, action);
+            return timer;
         }
 
         public IDisposable Schedule<TState>(TState state, DateTimeOffset dueTime, Func<IScheduler, TState, IDisposable> action)
         {
+            var timer = inner.Schedule(state, dueTime, action);
             Interlocked.Increment(ref scheduled);
-            return inner.Schedule(state, dueTime, action);
+            return timer;
         }
     }
 
