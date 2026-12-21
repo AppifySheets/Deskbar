@@ -930,6 +930,10 @@ repositories (`deskbar.cmd intake add owner/repo`) whose open issues with the la
 by whoever's Claude gets there first. To ask a colleague's Claude yourself, assign them the issue or pull request with
 the label `claude`; your own sessions know how, and the reply wakes them.
 
+Project assistants can message your Claude Duet chat when a task needs you. Give Deskbar the chat's address first: paste
+its claude.ai link or session id under Claude Duet chat on Settings' Claude Code page, or run
+`deskbar.cmd duet-chat <link or id>`. They use only that address and send Duet nothing until it is set.
+
 When the manager needs a decision from you, its question shows as a violet line at the top of the bar's task list and
 of the tasks panel, above every task's question. Click it to open the manager; your reply clears it.
 

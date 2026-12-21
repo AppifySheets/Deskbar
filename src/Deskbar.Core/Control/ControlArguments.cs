@@ -225,7 +225,8 @@ public static class ControlArguments
     // `move` (Deskbar task 683b662c, a task's own workspace), which is about this PC's windows and runs here, never
     // carried: RemoteControl.Move reads the caller to note the moved windows as its task's and to land them in the
     // task's own workspace (Tasks/OwnWorkspace.cs). RemoteControl.HostedCommand still carries only AboutTheCallerSession.
-    public static readonly IReadOnlyList<string> CarriesCallerSession = [.. AboutTheCallerSession, "move"];
+    // `duet-chat` runs here too: only the user sets it, so RemoteControl.DuetChatCommand refuses a change from a session.
+    public static readonly IReadOnlyList<string> CarriesCallerSession = [.. AboutTheCallerSession, "move", "duet-chat"];
 
     public static IReadOnlyList<string> WithCallerSession(IReadOnlyList<string> args, string? sessionId) =>
         args.Count > 0 && CarriesCallerSession.Contains(args[0], StringComparer.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(sessionId)

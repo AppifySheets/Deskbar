@@ -374,6 +374,8 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         // The team intake the Claude inbox takes labelled, unassigned issues from (PR comment watch part 2,
         // RemoteControl.ClaudeHook.cs): Manage's "Team intake" box.
         ("intake", var intakeWords) => IntakeCommand(intakeWords),
+        // The user's Claude Duet chat, which the project assistants message (Deskbar-reports #174, #175): Manage's box.
+        ("duet-chat", var duetChatWords) => DuetChatCommand(duetChatWords),
         // The main PC, the one PC of this gh login that takes labelled threads (Deskbar task 8875a256, MainPc in Core).
         ("main-pc", var mainPcWords) => MainPcCommand(mainPcWords),
         // The per-owner and per-repository switches for a GitHub issue per task (task-issue design, TaskIssueRepos).

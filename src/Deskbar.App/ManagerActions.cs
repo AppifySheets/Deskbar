@@ -971,7 +971,7 @@ public sealed class ManagerActions : IDisposable
         // SettledOnTask below).
         if (tasks is null || tasks.LoadProblem.HasValue || manager.State.Projects.FirstOrDefault(p => p.Id == own) is not { } mine) return false;
         var watch = manager.State.AssistantWatches?.GetValueOrDefault(own);
-        switch (AssistantWakes.Plan(watch, TaskProjects.Scope(tasks.Board, mine), permissionTasks(), StallFindings(listed, mine), scheduler.Now))
+        switch (AssistantWakes.Plan(watch, TaskProjects.Scope(tasks.Board, mine), permissionTasks(), StallFindings(listed, mine), scheduler.Now, manager.State.DuetChatId))
         {
             case AssistantWake.Nothing(var store):
                 store.Tap(kept => manager.SetAssistantWatch(own, kept));

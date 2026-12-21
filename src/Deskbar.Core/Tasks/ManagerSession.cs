@@ -586,6 +586,8 @@ public static class ManagerSession
         "intake", "intake list",
         // The main PC (bare and `status` read it; `main-pc this` changes it, so it stays out).
         "main-pc", "main-pc status",
+        // The user's Claude Duet chat (Deskbar-reports #174 and #175): the briefing's wake line reads it. Exact: an address or `off` sets it.
+        "duet-chat status",
     ];
 
     /// <summary>The manager's read rules: one Bash rule per ReadVerbs entry on the shim's full path, then Read, Grep and Glob anywhere.</summary>
@@ -840,12 +842,21 @@ public static class ManagerSession
         // this line says what to pass on. One message per wake keeps Duet as batched as the wakes (MinGap). The Duet
         // message is not the reply: the reply's rules below (no merge reminders, task 6a87df67) are about repeating the
         // bar on the assistant's own page, which the user reads at the desk; Duet is where they read away from it.
-        // No session id is written here: the Duet chat is the user's own and differs per user, so ListAgents finds it.
+        // THE ADDRESS IS THE USER'S SETTING, never something the assistant looks up (Deskbar-reports #174 and #175; DuetChat
+        // says why): ListAgents does not list the Duet chat, and an assistant told to find it there picked a task session
+        // with Duet in its title. The address itself is NOT written here: this text is fixed when the session starts, and an
+        // address changed or removed later would go on being used. The project wake names the current one (AssistantWakes),
+        // and `duet-chat status` answers it for any other turn. SendMessage's own text forbids ids that come from other
+        // agents, so the line says whose this one is; its answer never confirms delivery, hence "do not send it twice".
         // Joined onto the wake line, under the 40 line cap.
         "You act when the user messages you, or when a message starts with \"Deskbar wake.\" (event wakes, ManagerWakes). "
-            + "To reach a task's session, comment on its task. You alone write to the user's Claude Duet chat, their main channel (a cloud session ListAgents lists; SendMessage to its name): "
-            + "task sessions never do, they report through their tasks and your wakes bring it. On a wake, send Duet only what needs the user now (a question, a merge, a deploy, a stuck task), "
-            + "one message per wake with each task's title, short id and the question's own links, never progress or what needs nobody. That message is not your reply, whose rules follow. If ListAgents lists no Duet chat, skip it.",
+            + "To reach a task's session, comment on its task. You alone write to the user's Claude Duet chat, their main channel: "
+            + "task sessions never do, they report through their tasks and your wakes bring it. "
+            + $"SendMessage only to the session_ id the user saved for it in Deskbar's settings: the one this turn's wake names, else what {shim} duet-chat status prints; \"off\" means send nothing. "
+            + "ListAgents does not list that chat: a session listed with Duet in its title is not it, never send there. "
+            + "On a wake, send Duet only what needs the user now (a question, a merge, a deploy, a stuck task), "
+            + "one message per wake with each task's title, short id and the question's own links, never progress or what needs nobody. "
+            + "The answer says delivery is not confirmed: that is normal, do not send it twice. That message is not your reply, whose rules follow.",
         .. project is null ? ManagerWakeLines(shim) : AssistantWakeLines(shim),
         // Task 6a87df67: the user, on the manager listing every merge and question after each wake: "manager doesn't have
         // to tell me each merge and needs you now", "tasks do it themselves already on the bar". Every task already shows

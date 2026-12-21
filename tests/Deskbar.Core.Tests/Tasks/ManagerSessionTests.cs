@@ -576,7 +576,10 @@ public class ManagerSessionTests
         Assert.Contains("You alone write to the user's Claude Duet chat", text);
         Assert.Contains("task sessions never do, they report through their tasks and your wakes bring it.", text);
         Assert.Contains("one message per wake", text);
-        Assert.Contains("If ListAgents lists no Duet chat, skip it.", text);
+        // Deskbar-reports #174 and #175: by the address the user saved, read fresh, never by a name in ListAgents.
+        Assert.Contains($"else what {Shim} duet-chat status prints; \"off\" means send nothing.", text);
+        Assert.Contains("duet-chat status", ManagerSession.ReadVerbs);
+        Assert.Contains("a session listed with Duet in its title is not it, never send there.", text);
         Assert.True(text.Split('\n').Length < 40);
     }
 

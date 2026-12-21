@@ -205,10 +205,13 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
   former name, TaskSpaces, and the candidates Spacebar and Virtual Taskbar were rejected. Do
   not reopen it.
 - The user's Claude Duet chat (their main channel, a cloud session) has one writer per project:
-  that project's assistant, through SendMessage to the name ListAgents gives it (Deskbar
-  task 1b38d16d). Task sessions never write to it. They report the way they always have, `task ask`
+  that project's assistant, through SendMessage to the session id the user saved (Deskbar
+  task 1b38d16d; `AppState.DuetChatId`, Settings' "Claude Duet chat" box, `duet-chat`). Task sessions never write to it. They report the way they always have, `task ask`
   and comments, which wake the assistant (`AssistantWakes`); the assistant sends Duet only what needs
-  the user now, one message per wake. A task in no project has no assistant, so its session may
-  still send to Duet itself. The rule lives in two briefing lines: the wake line of
+  the user now, one message per wake. A task in no project has no assistant, so its question
+  stays on the board: a task session runs without Remote Control, which a send to a cloud session needs. The rule lives in two briefing lines: the wake line of
   `ManagerSession.Briefing` and the colleague line of `SessionBriefing`. No Duet session id is written
-  into the code, because the chat is each user's own.
+  into the code, because the chat is each user's own. It is never looked up by name either: ListAgents
+  does not list the Duet chat, and assistants told to find it there sent the user's alerts to a task
+  session with Duet in its title ([reports 174](https://github.com/AppifySheets/Deskbar-reports/issues/174)
+  and [175](https://github.com/AppifySheets/Deskbar-reports/issues/175)). With no address set, nothing is sent.
