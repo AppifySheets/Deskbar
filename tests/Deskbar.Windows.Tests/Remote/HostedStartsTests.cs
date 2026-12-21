@@ -644,6 +644,30 @@ public class HostedStartsTests
         Assert.Equal("PR 12 open, waiting on CI", LineOf(rig, spoke.Id));
     }
 
+    // Deskbar-reports #172: a session already on the task when its rows say running (its own first call put it there) ran on
+    // under "Starting on A…", which read as a start that hung. The rows put the line right; one the session wrote stays.
+    [Fact]
+    public void A_live_session_does_not_keep_the_starting_line()
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Already live");
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        const string id = "33333333-0000-0000-0000-000000000003";
+        var running = new HostedRow(task.Id, HostedState.Running, id[..8], id, true, null, rig.Clock.Now);
+        rig.Rows(a, running);
+        Assert.True(rig.Tasks.SetStatusLine(task.Id, "Starting on A…").IsSuccess);
+
+        rig.Rows(a, running);
+
+        Assert.Equal("Running on A.", LineOf(rig, task.Id));
+        Assert.True(rig.Tasks.SetStatusLine(task.Id, "PR 12 open, waiting on CI").IsSuccess);
+        rig.Rows(a, running);
+        Assert.Equal("PR 12 open, waiting on CI", LineOf(rig, task.Id));
+    }
+
     // Review finding 1: the first ended row can carry the job's mid-turn record, whose detail is a progress line. It is no
     // reason, so the line stays bare and the final record that follows still fills it.
     [Fact]

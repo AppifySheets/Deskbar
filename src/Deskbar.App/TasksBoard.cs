@@ -3280,7 +3280,7 @@ public sealed partial class TasksBoard : IDisposable
         // lead words and the page's band, so a red pull request that only waits on main's fix does not read as ignored CI.
         RedWithMain = RedMainWaits.Of(task, tasks.Watch, tasks.Board)
             .Map(wait => (RedWithMainView?)new RedWithMainView(RedMainWaits.WordsOf(wait), wait.Fixer.Id, wait.Fixer.Title,
-                RedMainWaits.FixPull(wait).Map(fix => fix.Label).GetValueOrDefault(), wait.WaitsOnMerge))
+                RedMainWaits.FixPull(wait).Map(fix => fix.Label).GetValueOrDefault(), wait.WaitsOnMerge, wait.Merged))
             .GetValueOrDefault(),
         // Whether a Done task's change runs in this Deskbar yet: the ring and the outlined chip until it does (task 8470d176).
         Delivery = tasks.DeliveryOf(task),
@@ -4160,9 +4160,10 @@ internal enum TaskLinkKind { DuplicateOf, Duplicate, Related, FixedBy, Fixes }
 /// <summary>
 /// A task's red pull request waiting on main's fix (Deskbar-reports #169, RedMainWaits): the line's words, the task fixing
 /// main (its id and title, for the page's band), the fix pull request's label ("Deskbar #1994", null while it has none open)
-/// and whether that task waits only on the user's merge.
+/// and whether that task waits only on the user's merge. <paramref name="Merged"/>: the task's own pull request is merged and
+/// its release waits for main (Deskbar-reports #172), so the band says that instead of "red with main".
 /// </summary>
-internal sealed record RedWithMainView(string Words, Guid FixerId, string FixerTitle, string? FixLabel, bool WaitsOnMerge);
+internal sealed record RedWithMainView(string Words, Guid FixerId, string FixerTitle, string? FixLabel, bool WaitsOnMerge, bool Merged = false);
 
 /// <summary>
 /// A linked task as a thread or the link picker lists it (task links): id, first line of its title, its status in words

@@ -124,7 +124,12 @@ public static class ControlUsage
             // line until 2026-12-16.
             new("task", "merge-commands [--repo <owner/name>]",
                 "the pull requests your tasks ask you to merge, with links, and the gh commands that merge them\n"
-                + "      (Rebase and merge), as text; --repo keeps one repository's. Prints them; merges nothing"),
+                + "      (Rebase and merge), as text; --repo keeps one repository's. While a main is red, the ones that\n"
+                + "      do not fix it are listed as held, with no command. Prints them; merges nothing"),
+            // Deskbar-reports #172: the Merge loop's script asks this before each merge.
+            new("task", "red-main holds <owner/name>#<number> [--base <branch>]",
+                "why that pull request should not merge now (its main is red and it does not fix it), as one line;\n"
+                + "      an empty line when it may merge. --base is the branch it merges into: only the red one holds"),
             new("task", "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--on <where>] [--session <session>]",
                 "add a note to the backlog (with --session, linked as related to that session's own task);\n"
                 + "      --on pins where its sessions start, as task start --on does;\n"
@@ -496,7 +501,8 @@ public static class ControlUsage
             new("project", "merge-loop <name>",
                 "the loop the Merge loop button on the project's line posts on its assistant's page: every open pull\n"
                 + "      request that is not a draft, in the repositories the project owns (those its tasks have the most pull\n"
-                + "      requests in), merged one at a time with Rebase and merge. Prints it; merges nothing"),
+                + "      requests in), merged one at a time with Rebase and merge; while a main is red it holds the ones that do\n"
+                + "      not fix it. Prints it; merges nothing"),
             new("project", "snooze <name> <when>|--weekends on|off|--wake",
                 "snooze a project with every open task under it, as its line's Snooze menu: until <when> (1h, 3h,\n"
                 + "      tomorrow, monday, or a time); --weekends on puts it to sleep every Saturday 00:00 to Monday 09:00;\n"

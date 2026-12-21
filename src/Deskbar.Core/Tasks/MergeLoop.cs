@@ -27,6 +27,11 @@ public sealed record MergeLoopFailure(string Repository, int Number, string Line
 //   * ONE AT A TIME, never stopping on a failure: after each merge GitHub works the next one's mergeability out again
 //     (a conflict can appear only once the one before landed), so the loop waits for that to settle (UNKNOWN), tries a
 //     Rebase and merge (the repositories' rule: never squash), prints MERGED or FAILED with GitHub's reason, and goes on.
+//   * HELD WHILE MAIN IS RED (Deskbar-reports #172): right before each merge the script asks Deskbar whether the pull
+//     request's main is red (`task red-main holds`, RepoWatch.HeldByRedMain). One that does not fix it is printed as HELD
+//     with the reason and skipped, so a loop stops piling merges onto a red main; the fix itself goes through. Asked per
+//     merge, not once when the card is written, since main can go red while the loop runs. When Deskbar gives no answer
+//     the loop says so and merges as before. A run that held any exits 1, so its block stays for the run after green.
 //   * THE REACTION: the run's reply goes to the project's assistant (ManagerActions.Send), with HandOff after it: for each
 //     FAILED line, the task that owns that pull request, found by code from the tasks' pull requests, so the assistant
 //     only has to comment there (or file a task for a pull request no open task has). The assistant never merges, rebases
@@ -45,6 +50,9 @@ public static class MergeLoop
 
     // A failure line the script prints: "FAILED owner/name#12 (CONFLICTING): what gh said".
     static readonly Regex FailedLine = new(@"^FAILED (?<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?<n>\d+)\b.*$", RegexOptions.Compiled | RegexOptions.Multiline);
+
+    // A line for a pull request a red main holds: "HELD owner/name#12: main is red: ...".
+    static readonly Regex HeldLine = new(@"^HELD [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d+: ", RegexOptions.Compiled | RegexOptions.Multiline);
 
     /// <summary>
     /// Every "owner/name" the given tasks (open or closed) have a pull request or a deploy pull request in, lower-cased,
@@ -96,12 +104,16 @@ public static class MergeLoop
 
     /// <summary>
     /// The bash script: for each repository, every open pull request that is not a draft, oldest first, merged with Rebase
-    /// and merge one at a time; a failure is printed with GitHub's reason and the loop goes on. Exits 1 when any failed.
+    /// and merge one at a time; a failure is printed with GitHub's reason and the loop goes on, and one held by a red main
+    /// (RepoWatch.HeldByRedMain) is printed and skipped. Exits 1 when any failed or was held.
     /// </summary>
     public static string Script(IReadOnlyList<string> repositories) =>
         $$"""
         # Every open pull request that is not a draft, found on GitHub now, merged one at a time with Rebase and merge.
-        merged=0; failed=0
+        # While a repository's main is red, only the pull requests that fix it merge; Deskbar knows which those are.
+        deskbar="$APPDATA/Deskbar/deskbar.cmd"
+        tries=6
+        merged=0; failed=0; held=0
         for repo in {{string.Join(' ', repositories)}}; do
           if ! numbers=$(gh pr list --repo "$repo" --state open --limit {{ListLimit}} --json number,isDraft --jq '[.[] | select(.isDraft | not) | .number] | sort | .[]' 2>&1); then
             echo "FAILED $repo#0 (LIST): $(echo "$numbers" | tr '\n' ' ')"; failed=$((failed+1)); continue
@@ -110,10 +122,24 @@ public static class MergeLoop
           for n in $numbers; do
             # GitHub works mergeability out again after each merge: wait for it to settle, up to a minute.
             for i in $(seq 1 12); do
-              mergeable=$(gh pr view "$n" --repo "$repo" --json mergeable --jq .mergeable 2>/dev/null)
+              read -r mergeable base <<< "$(gh pr view "$n" --repo "$repo" --json mergeable,baseRefName --jq '.mergeable + " " + .baseRefName' 2>/dev/null)"
               [ "$mergeable" != "UNKNOWN" ] && break
               sleep 5
             done
+            # Deskbar can be away for half a minute while it updates itself: ask again for up to a minute, once per run.
+            for i in $(seq 1 $tries); do
+              why=$("$deskbar" task red-main holds "$repo#$n" --base "${base:-main}" 2>/dev/null </dev/null); answered=$?
+              [ $answered -eq 0 ] || [ "$i" -eq "$tries" ] && break
+              sleep 10
+            done
+            if [ $answered -eq 0 ]; then
+              if [ -n "$why" ]; then
+                echo "HELD $repo#$n: $(echo "$why" | tr -d '\r' | tr '\n' ' ')"; held=$((held+1)); continue
+              fi
+            else
+              tries=1
+              echo "$repo#$n: Deskbar did not say whether main is red, so this one is not held for it"
+            fi
             if out=$(gh pr merge "$n" --repo "$repo" --rebase 2>&1); then
               echo "MERGED $repo#$n"; merged=$((merged+1))
             else
@@ -122,8 +148,8 @@ public static class MergeLoop
             sleep 3
           done
         done
-        echo "merged $merged, failed $failed"
-        [ "$failed" -eq 0 ]
+        echo "merged $merged, failed $failed, held $held"
+        [ "$failed" -eq 0 ] && [ "$held" -eq 0 ]
         """;
 
     /// <summary>
@@ -132,7 +158,7 @@ public static class MergeLoop
     /// </summary>
     public static string Message(string project, IReadOnlyList<string> repositories) =>
         $"""
-        **Merge loop for {project}.** Run here merges every open pull request that is not a draft in {Listed(repositories)}, one at a time with Rebase and merge, whatever its checks say. One GitHub refuses (a conflict, a required check, branch protection) is skipped and listed; when the run ends I hand each of those to its pull request's own task.
+        **Merge loop for {project}.** Run here merges every open pull request that is not a draft in {Listed(repositories)}, one at a time with Rebase and merge, whatever its checks say. While a repository's main is red, only the pull requests of the task fixing it merge; the others are held and listed, for another run once main is green. One GitHub refuses (a conflict, a required check, branch protection) is skipped and listed; when the run ends I hand each of those to its pull request's own task.
 
         ```bash
         {Script(repositories)}
@@ -150,11 +176,25 @@ public static class MergeLoop
             .DistinctBy(f => f.Key)
             .ToArray();
 
+    /// <summary>Whether a run's output has a HELD line: a pull request the loop left alone because its main is red.</summary>
+    public static bool HeldAny(string output) => HeldLine.IsMatch(output);
+
+    // What the assistant does about the HELD lines: nothing on the held pull requests' own tasks, whose sessions can do
+    // nothing about main, and one word to the user about the merge that unblocks them.
+    const string HeldRule =
+        "Each HELD line is a pull request the loop left alone because its repository's main is red and it does not fix it. "
+        + "Do not hand those to their tasks and do not write merge commands for them. Tell the user which main is red, which "
+        + "task fixes it, and that Run here merges the held ones once main is green.";
+
     /// <summary>
     /// What follows the run's reply to the project's assistant: nothing when every pull request merged, else the rule (hand
-    /// each failure to its pull request's task, never merge or rebase itself) and, per failure, the task code found for it.
+    /// each failure to its pull request's task, never merge or rebase itself) and, per failure, the task code found for it;
+    /// and, when a red main held any, what to tell the user (HeldRule).
     /// </summary>
-    public static string HandOff(string output, IReadOnlyList<TaskItem> tasks)
+    public static string HandOff(string output, IReadOnlyList<TaskItem> tasks) =>
+        string.Join("\n\n", new[] { FailuresHandOff(output, tasks), HeldAny(output) ? HeldRule : "" }.Where(part => part.Length > 0));
+
+    static string FailuresHandOff(string output, IReadOnlyList<TaskItem> tasks)
     {
         var failures = Failures(output);
         if (failures.Count == 0) return "";

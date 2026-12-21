@@ -75,7 +75,8 @@ public sealed partial class RemoteControl
         if (tasks is not { } service) return ControlReply.Fail("Tasks are not available");
         return TaskProjects.Named(manager.State.Projects, name).ToResult($"There is no project named '{name}'. `project list` lists them.")
             .Map(project => MergeCommands.Text(project.Name, MergeCommands.Ready(service.Board.Tasks
-                .Where(t => t.WorkspaceId.Map(project.Workspaces.Contains).GetValueOrDefault(false)))))
+                .Where(t => t.WorkspaceId.Map(project.Workspaces.Contains).GetValueOrDefault(false))),
+                link => RepoWatch.HeldByRedMain(link, service.Watch, service.Board, service.Now)))
             .Match(text => new ControlReply(ControlReply.Ok, text), ControlReply.Fail);
     }
 

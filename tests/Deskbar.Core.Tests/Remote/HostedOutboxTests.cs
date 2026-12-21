@@ -144,6 +144,8 @@ public sealed class HostedOutboxTests : IDisposable
         Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["task", "show", "--session", "x"]));
         Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["task", "list"]));
         Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["task", "family"]));
+        Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["task", "red-main", "holds", "appifysheets/deskbar#1"]));
+        Assert.Equal(HostedAway.Road.Queue, HostedAway.RoadOf(["task", "red-main", "take", "--session", "x"]));
         // Projects and goals (Deskbar-reports #132 and #133): a project read says the PC is away and a project change
         // queues; every goal call says the PC is away, since a queued one would work out "this week" when it replays.
         Assert.Equal(HostedAway.Road.Read, HostedAway.RoadOf(["project", "list"]));

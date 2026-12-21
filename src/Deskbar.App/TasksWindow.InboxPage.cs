@@ -1112,9 +1112,14 @@ public partial class TasksWindow
         var words = wait.FixLabel is { } fix
             ? $"fix {fix} {(wait.WaitsOnMerge ? "waits for your merge" : "is open")} · {wait.FixerTitle}"
             : $"{wait.FixerTitle} fixes main";
-        var band = Band("⚠ RED WITH MAIN", ProblemInk, words, $"Red with main: {words}", () => show(wait.FixerId));
+        // A merged task's release waits on the same fix (Deskbar-reports #172), so it gets the same band under its own name.
+        var band = wait.Merged
+            ? Band("⚠ RELEASE WAITS ON RED MAIN", ProblemInk, words, $"Release waits on red main: {words}", () => show(wait.FixerId))
+            : Band("⚠ RED WITH MAIN", ProblemInk, words, $"Red with main: {words}", () => show(wait.FixerId));
         band.Tag = RedWithMainBandTag;
-        band.ToolTip = $"This task's pull request is red while main is red. Show the task fixing main: {wait.FixerTitle}";
+        band.ToolTip = wait.Merged
+            ? $"This task's change is merged, and its release waits until main is green. Show the task fixing main: {wait.FixerTitle}"
+            : $"This task's pull request is red while main is red. Show the task fixing main: {wait.FixerTitle}";
         return band;
     }
 

@@ -433,6 +433,8 @@ public static partial class RepoWatch
                 Checks = red.Checks.Concat(failed.Select(c => c.Name)).Distinct().ToValueList(),
                 // Failed on a newer commit: what fails may have changed, so the owner may ask the others again (report #171).
                 HandedBack = failed.Count > 0 && RedAt(head, failed) != red.Head ? [] : red.HandedBack,
+                // Whether it still holds merges back (RepoWatch.RedMainHold.cs): not once its check is gone from main.
+                Faded = HasFaded(red, head),
             };
             if (carried.Owner.HasValue && IsFlying(board, carried.Owner.Value))
             {
@@ -1216,6 +1218,13 @@ public sealed record RedMain(string Branch, string Since, ValueList<string> Chec
     /// fails at <see cref="Head"/>: a plain `task red-main share` asks each once per red head.
     /// </summary>
     public ValueList<Guid> HandedBack { get; init; } = [];
+
+    /// <summary>
+    /// The last look found main passing with nothing failed or running, and none of the red checks on its recent commits (a
+    /// renamed or deleted job, RepoWatch.HasFaded): the record stays, but it no longer holds merges back (report #172).
+    /// Not saved: the next look works it out again.
+    /// </summary>
+    public bool Faded { get; init; }
 
     /// <summary>Whether the fix task was told that another task owns the fix now (RepoWatch.Released), so it is told once.</summary>
     public bool FixTaskReleased { get; init; }
