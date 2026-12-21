@@ -101,6 +101,9 @@ public sealed record HostInfo(string Os, string Machine, string AppVersion, Valu
     // The names of the environment variables a session started on this server inherits (BuildNeeds.NamesHere), never their
     // values, so a client can tell whether the server can restore a repository's private packages before it moves a session
     // there by itself (Deskbar-reports #173). Null from an older server, which BuildNeeds.WhyNot reads as "does not say".
+    // Left out of the JSON while null: a written null would read back as an empty list (ValueListConverterFactory), which
+    // says "has none" instead.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ValueList<string>? EnvironmentNames { get; init; }
 }
 
