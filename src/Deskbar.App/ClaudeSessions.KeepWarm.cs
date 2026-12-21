@@ -18,7 +18,7 @@ namespace Deskbar.App;
 //        * listed, idle, with a live comment waiter and nothing in its inbox: the message goes into its inbox, and the
 //          waiter hands it over as a new turn, the way a comment reaches it (no second process, no fork);
 //        * not listed: `claude --bg --resume <id> <message>`, plain, no flag (a flag forks it and a model change misses
-//          the cache). A copy it prints is claimed for the task (NoteCopy) and told to the desk;
+//          the cache; only a session with no job here gets flags, which keep its model: RunResume, FirstResume). A copy it prints is claimed for the task (NoteCopy) and told to the desk;
 //        * listed, idle, in the background, with NO live waiter and nothing in its inbox (task 81f679fe: Claude Code's
 //          self-update restarts its sessions, which retires their waiters): `claude stop`, then the plain resume above.
 //          The stop runs inside the round, while it counts as starting, so a comment arriving meanwhile waits for it
@@ -344,7 +344,7 @@ public sealed partial class ClaudeSessions
                 // A stop that worked waits before the resume, or the resume forks a copy (StopBeforeResume, task 07603ada).
                 if (stopFirst && await StopBeforeResume(Some(session.Id)) is { IsFailure: true } stop)
                     return Result.Failure<string>($"its stop failed: {stop.Error}");
-                return await cli.Run(["--bg", "--resume", session.Id, message], session.Folder, LaunchTimeout);
+                return await RunResume(["--bg", "--resume", session.Id, message], session);
             })
             .Catch((Exception e) => Observable.Return(Result.Failure<string>(e.Message)))
             .TakeUntil(stopping)
