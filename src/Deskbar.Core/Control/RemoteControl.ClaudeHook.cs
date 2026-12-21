@@ -1532,6 +1532,16 @@ public sealed partial class RemoteControl
         Result<TaskItem> Own() => service.Board.TaskOf(session)
             .ToResult($"Session {session} has no open task. Join one (task join <id> --session {session}) or create one (task new \"<title>\" --session {session}).");
         Maybe<Guid> Here() => SessionWorkspace(service, folder, session);
+        // `task red-main share --pr 12,15` (Deskbar-reports #171): a word that is no number refuses the whole command, so a
+        // typo never turns into asking every waiting task.
+        ControlReply HandBack(Maybe<string> repository, string pulls)
+        {
+            var words = pulls.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(w => w.TrimStart('#')).ToArray();
+            var numbers = words.Select(w => int.TryParse(w, out var n) && n > 0 ? n : 0).ToArray();
+            return numbers.Length == 0 || numbers.Contains(0)
+                ? ControlReply.Fail($"--pr takes pull request numbers, comma separated (--pr 12,15), not \"{pulls}\"")
+                : Own().Bind(t => service.TakeRedMain(t.Id, repository, share: true, pulls: numbers)).Match(Said, ControlReply.Fail);
+        }
         ControlReply Changed(Result<TaskItem> task) =>
             task.Map(t => service.Board.Tasks.First(x => x.Id == t.Id)).Match(t => Success(Describe(t)), ControlReply.Fail);
         // `task ask`, a question or (deploy) a deploy hand-over (task a87891ca): the options are split off the text before
@@ -1646,6 +1656,11 @@ public sealed partial class RemoteControl
             // fixes that part alongside the owner, which keeps the rest; neither is told to drop its fix.
             ["red-main", "share"] => Own().Bind(t => service.TakeRedMain(t.Id, Maybe<string>.None, share: true)).Match(Said, ControlReply.Fail),
             ["red-main", "share", "--repo", var repository] => Own().Bind(t => service.TakeRedMain(t.Id, repository, share: true)).Match(Said, ControlReply.Fail),
+            // From the owner of the fix, share asks the tasks whose merges are on main to fix what they broke (Deskbar-reports
+            // #171); --pr asks only the tasks of the pull requests it names.
+            ["red-main", "share", "--pr", var pulls] => HandBack(Maybe<string>.None, pulls),
+            ["red-main", "share", "--repo", var repository, "--pr", var pulls] => HandBack(repository, pulls),
+            ["red-main", "share", "--pr", var pulls, "--repo", var repository] => HandBack(repository, pulls),
             // A session splits its work: a subtask of its own task, or a sibling when its task is already a subtask, and
             // a Claude session starts on it at once unless --no-start says not to (SessionSubtask, task fa056b2f).
             ["subtask", .. var rest] => SessionSubtask(service, session, folder, rest),

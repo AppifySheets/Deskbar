@@ -284,7 +284,7 @@ public sealed class RepoWatchRedMainTests
             [Repository] = new RedMain("main", "bad0000001", ["build", "test"], "https://run/1", Now)
             {
                 Head = "bad0000002", Owner = owner, Held = "Main is red", Told = [new StoodDown(waiter, Pr2), new StoodDown(waiter, Pr3) { Merged = true }], Landed = [Pr1.Key], Sharers = [Guid.NewGuid()],
-                FixTask = Guid.NewGuid(), FixTaskReleased = true,
+                FixTask = Guid.NewGuid(), FixTaskReleased = true, HandedBack = [Guid.NewGuid()],
             },
         };
 
@@ -503,6 +503,104 @@ public sealed class RepoWatchRedMainTests
         var green = Poll(shared.State, board, Open(Pr3, HeadChecks.Pending, GreenMain));
         Assert.Contains("You owned its fix", Assert.Single(green.Nudges, n => n.TaskId == ids[1]).Text);
         Assert.Contains("You fixed a part of it", Assert.Single(green.Nudges, n => n.TaskId == ids[0]).Text);
+    }
+
+    // THE OWNER GIVES BACK WHAT IT DID NOT BREAK (Deskbar-reports #171): its share asks each merged waiter once per red
+    // head, links its open fix (main's own run hides the failures behind the compile error), and keeps the owner. The
+    // asked task shares its part as any other, and the owner hears so.
+    [Fact]
+    public void TheOwnerAsksTheMergedWaitersToFixTheirParts()
+    {
+        var (board, ids) = Board(Pr1, Pr2, Pr3);
+        var state = OwnedRed(ids[0], new StoodDown(ids[1], Pr2) { Merged = true }, new StoodDown(ids[2], Pr3)) with
+        {
+            Seen = new Dictionary<string, PullRequestState> { [Pr1.Key] = PullRequestState.Open, [Pr3.Key] = PullRequestState.Open },
+        };
+
+        var asked = RepoWatch.TakeRedMain(state, board, ids[0], Maybe<string>.None, share: true).Value;
+
+        // The waiter whose pull request is still open has nothing on main, so only the merged one is asked.
+        var nudge = Assert.Single(asked.Nudges);
+        Assert.Equal(ids[1], nudge.TaskId);
+        Assert.Contains("check whether Deskbar #2 broke one of them", nudge.Text);
+        Assert.Contains($"{Pr1.Url}/checks", nudge.Text);
+        Assert.Contains("task red-main share --session", nudge.Text);
+        Assert.False(nudge.MainIsRed);
+        Assert.Contains("You still own main's fix", asked.Text);
+        Assert.Equal(ids[0], asked.State.RedMains[Repository].Owner.Value);
+
+        // The same head again: nobody is woken twice.
+        var again = RepoWatch.TakeRedMain(asked.State, board, ids[0], Maybe<string>.None, share: true).Value;
+        Assert.Empty(again.Nudges);
+        Assert.Contains("already asked", again.Text);
+
+        // Main failing on a newer commit may fail on something else, so the owner can ask again.
+        var newer = Poll(asked.State, board, Open(Pr1, HeadChecks.Pending, MainAt("bad0000002", ("build", CheckState.Failed))));
+        Assert.Single(RepoWatch.TakeRedMain(newer.State, board, ids[0], Maybe<string>.None, share: true).Value.Nudges);
+
+        var shared = RepoWatch.TakeRedMain(asked.State, board, ids[1], Maybe<string>.None, share: true).Value;
+        Assert.Equal([ids[1]], shared.State.RedMains[Repository].Sharers);
+        Assert.Equal(ids[0], Assert.Single(shared.Nudges).TaskId);
+
+        // Asking once more names the task that fixes its part, so the owner does not redo it.
+        var rest = RepoWatch.TakeRedMain(shared.State, board, ids[0], Maybe<string>.None, share: true).Value;
+        Assert.Empty(rest.Nudges);
+        Assert.Contains($"Leave to task {ids[1].ToString()[..8]}", rest.Text);
+    }
+
+    // The fix task Deskbar starts owns the red main before it has a pull request there, and can still give parts back; a
+    // merge the watch still follows is asked though no red run has put it on the waiting list yet (review findings).
+    [Fact]
+    public void AFixTaskWithoutAPullRequestAsksTheFollowedMerges()
+    {
+        var (board, ids) = Board(new PullRequestLink("AppifySheets", "Other", 1), Pr2);
+        var state = OwnedRed(ids[0]) with { Following = [new FollowedMerge(ids[1], Pr2, "merge2", Now.AddMinutes(-5)) { Base = "main" }] };
+
+        var asked = RepoWatch.TakeRedMain(state, board, ids[0], Maybe<string>.None, share: true).Value;
+
+        Assert.Equal(ids[1], Assert.Single(asked.Nudges).TaskId);
+        Assert.Equal([new StoodDown(ids[1], Pr2) { Merged = true }], asked.State.RedMains[Repository].Told);
+    }
+
+    // With --pr the owner asks only the named pull requests' tasks, waiting or not, asked before or not, and hears which
+    // ones nobody can be asked about. Only the owner may name pull requests.
+    [Fact]
+    public void TheOwnerNamesThePullRequestsThatBrokeAPart()
+    {
+        var (board, ids) = Board(Pr1, Pr2, Pr3);
+        var owned = OwnedRed(ids[0], new StoodDown(ids[1], Pr2) { Merged = true });
+        var state = owned with
+        {
+            Seen = new Dictionary<string, PullRequestState> { [Pr3.Key] = PullRequestState.Merged },
+            RedMains = new Dictionary<string, RedMain> { [Repository] = owned.RedMains[Repository] with { HandedBack = [ids[2]] } },
+        };
+
+        var asked = RepoWatch.TakeRedMain(state, board, ids[0], Maybe<string>.None, share: true, pulls: [3, 99]).Value;
+
+        var nudge = Assert.Single(asked.Nudges);
+        Assert.Equal(ids[2], nudge.TaskId);
+        Assert.True(nudge.MainIsRed);
+        Assert.Contains("has #99 merged there", asked.Text);
+
+        // Not on the waiting list before, the asked task hears when main is green, as it was told.
+        var green = Poll(asked.State, board, Open(Pr1, HeadChecks.Pending, GreenMain));
+        Assert.Contains("Main is green again", Assert.Single(green.Nudges, n => n.TaskId == ids[2]).Text);
+
+        // Its own pull request alone asks nobody.
+        Assert.Empty(RepoWatch.TakeRedMain(state, board, ids[0], Maybe<string>.None, share: true, pulls: [1]).Value.Nudges);
+        Assert.Contains("your task does not own it", RepoWatch.TakeRedMain(state, board, ids[1], Maybe<string>.None, share: true, pulls: [3]).Error);
+    }
+
+    // With no merge of another task on the red main, there is nobody to ask and the whole fix stays the owner's.
+    [Fact]
+    public void AnOwnerWithNobodyToAskKeepsTheWholeFix()
+    {
+        var (board, ids) = Board(Pr1);
+
+        var asked = RepoWatch.TakeRedMain(OwnedRed(ids[0]), board, ids[0], Maybe<string>.None, share: true).Value;
+
+        Assert.Empty(asked.Nudges);
+        Assert.Contains("what nobody fixes yet stays yours", asked.Text);
     }
 
     // Sharing a red main nobody owns is taking it: someone must own the rest of the fix.

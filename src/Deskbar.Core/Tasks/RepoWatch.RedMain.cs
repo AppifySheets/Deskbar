@@ -187,7 +187,8 @@ public static partial class RepoWatch
     // a feature pull request waits on that feature's review, and the other tasks wait with it.
     static string OwnerDuty(string branch) =>
         $"Fix main's failure in a pull request of its own off {branch} (gh pr create puts it on your task), so it can merge before "
-        + "anything else. Deskbar tells the other tasks' sessions to leave it to you, and tells you when main is green again.";
+        + "anything else. Deskbar tells the other tasks' sessions to leave it to you, and tells you when main is green again."
+        + HandBackHint;
 
     // HELD WHILE THE OWNER ASKS THE USER (Deskbar task 78a8fdf9, 2026-12-14). The red main lives in memory, so every
     // Deskbar restart (each auto-update) sees main "just went red" again and tells the owner afresh. FixOpen below covers
@@ -265,7 +266,9 @@ public static partial class RepoWatch
         + "it stays yours. Update your task's "
         + "status line, which no longer waits for main's build."
         // Report #139: a failure a sharer's merge caused is that task's to fix, not the owner's to redo.
-        + (sharers.Length > 0 ? $" Leave to {sharers} the failures its merge caused: it fixes that part (task red-main share)." : "");
+        + (sharers.Length > 0 ? $" Leave to {sharers} the failures its merge caused: it fixes that part (task red-main share)." : "")
+        // Report #171: a fix that lands can bare failures of other merges, which no task was asked about.
+        + HandBackHint;
 
     // A TASK WHOSE MERGE WAITS ON THE RED MAIN (Deskbar-reports #123, task 66341b34). The user: Deskbar should be
     // "reporting to all tasks that depend on those releases". While personalized-health's main was red for seven hours on
@@ -428,6 +431,8 @@ public static partial class RepoWatch
                 Head = failed.Count > 0 ? RedAt(head, failed) : red.Head,
                 Url = failed.Count > 0 ? failed[0].Url : red.Url,
                 Checks = red.Checks.Concat(failed.Select(c => c.Name)).Distinct().ToValueList(),
+                // Failed on a newer commit: what fails may have changed, so the owner may ask the others again (report #171).
+                HandedBack = failed.Count > 0 && RedAt(head, failed) != red.Head ? [] : red.HandedBack,
             };
             if (carried.Owner.HasValue && IsFlying(board, carried.Owner.Value))
             {
@@ -878,10 +883,15 @@ public static partial class RepoWatch
     /// Share: this task joins the red main's sharers and fixes its part; the owner keeps the rest and hears so. With no
     /// owner, sharing is taking.
     /// </para>
+    /// <para>
+    /// Share by the owner itself (report #171): the tasks whose merges are on the red main are asked to fix what they broke
+    /// (HandedBack); <paramref name="pulls"/>, only the owner's to give, narrows that to the tasks of those pull requests.
+    /// </para>
     /// The text is what the session reads: what main's red is and its duty. Refused when no red main Deskbar knows of is in
     /// the task's repositories, or the task is not in flight.
     /// </summary>
-    public static Result<RedMainTaken> TakeRedMain(RepoWatchState state, TaskBoard board, Guid taskId, Maybe<string> repository, bool share = false)
+    public static Result<RedMainTaken> TakeRedMain(RepoWatchState state, TaskBoard board, Guid taskId, Maybe<string> repository, bool share = false,
+        IReadOnlyCollection<int>? pulls = null)
     {
         if (board.Tasks.FirstOrDefault(t => t.Id == taskId) is not { } task)
             return Result.Failure<RedMainTaken>($"There is no task {taskId}.");
@@ -889,7 +899,9 @@ public static partial class RepoWatch
             return Result.Failure<RedMainTaken>("Only a task under way can own main's fix: this one is closed, Done or between runs.");
         var mine = task.PullRequests.Select(RepositoryOf).ToHashSet();
         var reds = state.RedMains
-            .Where(kv => mine.Contains(kv.Key) && repository.Map(r => string.Equals(r.Trim(), kv.Key, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(true))
+            // A red main it owns already counts without a pull request there (report #171, review finding): the fix task Deskbar
+            // starts has none yet, and its duty names this command.
+            .Where(kv => (mine.Contains(kv.Key) || kv.Value.Owner.HasValue && kv.Value.Owner.Value == taskId) && repository.Map(r => string.Equals(r.Trim(), kv.Key, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(true))
             .ToArray();
         var verb = share ? "share" : "take";
         if (reds.Length == 0)
@@ -902,7 +914,10 @@ public static partial class RepoWatch
                 + $"task red-main {verb} --repo <owner/name> --session <id> ({string.Join(", ", reds.Select(kv => kv.Key).Order(StringComparer.Ordinal))}).");
         var (key, red) = (reds[0].Key, reds[0].Value);
         if (red.Owner.HasValue && red.Owner.Value == taskId)
-            return Result.Success(new RedMainTaken(state, [], $"You own main's fix already: {RedWords(red)}. {OwnerDuty(red.Branch)}"));
+            return Result.Success(share ? HandedBack(state, board, task, key, red, pulls ?? []) : new RedMainTaken(state, [], $"You own main's fix already: {RedWords(red)}. {OwnerDuty(red.Branch)}"));
+        if (pulls is { Count: > 0 })
+            return Result.Failure<RedMainTaken>("--pr names the pull requests the owner of main's fix asks about, and your task does not own it. "
+                + "To fix the part your own merge broke, run task red-main share without --pr.");
         // Sharing with nobody to share with is taking: someone must own the rest of the fix. A culprit awaited while
         // snoozed (RedMain.Awaits) counts as that someone (review finding): it owns the rest once its snooze ends.
         return share && (red.Owner.HasValue || red.Awaits.HasValue)
@@ -1195,6 +1210,12 @@ public sealed record RedMain(string Branch, string Since, ValueList<string> Chec
     /// RepoWatch.FixTasksWanted): made once per red main, awaited (Awaits) until its session has joined, then the owner.
     /// </summary>
     public Maybe<Guid> FixTask { get; init; }
+
+    /// <summary>
+    /// The tasks the owner has asked to fix what their merges broke (Deskbar-reports #171, RepoWatch.HandedBack), while main
+    /// fails at <see cref="Head"/>: a plain `task red-main share` asks each once per red head.
+    /// </summary>
+    public ValueList<Guid> HandedBack { get; init; } = [];
 
     /// <summary>Whether the fix task was told that another task owns the fix now (RepoWatch.Released), so it is told once.</summary>
     public bool FixTaskReleased { get; init; }
