@@ -62,6 +62,9 @@ public sealed class HostLoadTests
             Host = new HostInfo(HostOs.Linux, "vps-1", "2.6.300", ["big"]),
         };
         Assert.Equal(welcome, LinkJson.Read(LinkJson.Write(welcome)).Value);
+        // With the environment names (Deskbar-reports #173); without them, above, they stay null and never turn into "none".
+        var named = welcome with { Host = welcome.Host with { EnvironmentNames = ["FEED_USER", "PATH"] } };
+        Assert.Equal(named, LinkJson.Read(LinkJson.Write(named)).Value);
     }
 
     // A server that predates host-info sends no Host: it still reads, as null (the client takes it for Windows).
