@@ -296,7 +296,7 @@ public class InboxProjectsTests
 
         Assert.Equal(["appifysheets/stock#792"], ready.Select(p => p.Link.Key));
         Assert.Equal("gh pr merge 792 --repo AppifySheets/stock --rebase", MergeCommands.Command(ready[0].Link));
-        var text = MergeCommands.Text("AppifySheets/stock", ready);
+        var text = MergeCommands.Text("AppifySheets/stock", ready, _ => Maybe<string>.None);
         Assert.StartsWith("AppifySheets/stock: 1 pull request ready to merge", text);
         Assert.Contains("stock #792: Stock fix", text);
         Assert.Contains("https://github.com/AppifySheets/stock/pull/792", text);
@@ -319,7 +319,30 @@ public class InboxProjectsTests
 
     [Fact]
     public void Merge_commands_say_so_when_nothing_is_ready() =>
-        Assert.Equal("Gepha: nothing is ready to merge.", MergeCommands.Text("Gepha", []));
+        Assert.Equal("Gepha: nothing is ready to merge.", MergeCommands.Text("Gepha", [], _ => Maybe<string>.None));
+
+    // Deskbar-reports #172: a pull request a red main holds is listed with the reason, once per main, and gets no command.
+    [Fact]
+    public void Merge_commands_give_no_command_for_a_pull_request_a_red_main_holds()
+    {
+        var ready = MergeCommands.Ready([
+            AsksToMerge(Gph, "Merge [PR 792](https://github.com/AppifySheets/stock/pull/792): CI is green", "Stock fix"),
+            AsksToMerge(Gph, "Merge [PR 793](https://github.com/AppifySheets/stock/pull/793): CI is green", "Second"),
+            AsksToMerge(Gph, "Merge [PR 800](https://github.com/AppifySheets/stock/pull/800): CI is green", "Fix main"),
+        ]);
+
+        var text = MergeCommands.Text("Gepha", ready, link => link.Number == 800 ? Maybe<string>.None : "main is red: Build failed");
+
+        Assert.StartsWith("Gepha: 1 pull request ready to merge", text);
+        Assert.Single(text.Split("HELD, 2 pull requests: main is red: Build failed.").Skip(1));
+        Assert.Contains("https://github.com/AppifySheets/stock/pull/792", text);
+        Assert.Single(text.Split("gh pr merge").Skip(1));
+        Assert.EndsWith("gh pr merge 800 --repo AppifySheets/stock --rebase", text);
+
+        var none = MergeCommands.Text("Gepha", ready, _ => "main is red");
+        Assert.StartsWith("Gepha: nothing to merge while main is red", none);
+        Assert.DoesNotContain("gh pr merge", none);
+    }
 
     // --- The kind chips and the ages (Deskbar task e72c3610) ----------------------------------------------------------
 

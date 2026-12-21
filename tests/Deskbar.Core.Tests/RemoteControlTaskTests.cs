@@ -1721,6 +1721,19 @@ public partial class RemoteControlTaskTests
 
     static void Ok(ControlReply reply) => Assert.True(reply.ExitCode == ControlReply.Ok, reply.Output);
 
+    // Deskbar-reports #172: nothing on stdout and exit 0 mean "merge it"; a name that is no pull request is refused, so the
+    // loop says it got no answer instead of reading an error as a reason.
+    [Fact]
+    public void Red_main_holds_prints_nothing_when_main_is_not_red_and_refuses_what_is_no_pull_request()
+    {
+        var manager = Started();
+
+        var reply = Run(manager, "task", "red-main", "holds", "appifysheets/deskbar#12");
+        Assert.Equal((ControlReply.Ok, ""), (reply.ExitCode, reply.Output));
+        Assert.Equal(ControlReply.Ok, Run(manager, "task", "red-main", "holds", "appifysheets/deskbar#12", "--base", "main").ExitCode);
+        Assert.NotEqual(ControlReply.Ok, Run(manager, "task", "red-main", "holds", "deskbar 12").ExitCode);
+    }
+
     [Fact]
     public void Task_is_in_the_help() =>
         Assert.Equal(
@@ -1734,6 +1747,8 @@ public partial class RemoteControlTaskTests
              "overview", "overview --project <name>", "project-next <text>|- [--project <name>]", "show <id>",
              // Deskbar task 093f597f: the merge-commands skill's read, once a button on a project's line.
              "merge-commands [--repo <owner/name>]",
+             // Deskbar-reports #172: what the merge loop asks before each merge.
+             "red-main holds <owner/name>#<number> [--base <branch>]",
              "add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--on <where>] [--session <session>]", "close <id> [--stop-claude|--anyway]",
              // Task e58a63c4: the Stop button's twin.
              "stop-claude <id>",

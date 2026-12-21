@@ -460,6 +460,9 @@ public sealed record ReadyPullRequest(PullRequestLink Link, Guid Task, string Ta
 // (AskedPullRequests.WaitsOnOthersMerge).
 // THE COMMAND is gh's, with "Rebase and merge" (the repositories' rule: PRs merge with Rebase and merge, never squash).
 // Deskbar only writes the text: Claude never merges, and neither does this.
+// WHILE MAIN IS RED (Deskbar-reports #172) a pull request that does not fix it gets no command: it is listed apart, with
+// why it waits (RepoWatch.HeldByRedMain), so neither a pasted block nor a merge loop a session writes from this text merges
+// onto the red main.
 public static class MergeCommands
 {
     /// <summary>The pull requests the tasks ask him to merge, each once, in the tasks' order.</summary>
@@ -483,14 +486,36 @@ public static class MergeCommands
 
     /// <summary>
     /// The text the skill prints: a heading naming the scope (a repository, or "Every repository"), each pull request with
-    /// its task and link, then every command, one per line, so the block can be pasted into a shell as it is.
+    /// its task and link, then the ones a red main holds with the reason and no command (<paramref name="heldBy"/>,
+    /// RepoWatch.HeldByRedMain), then every command, one per line, so the block can be pasted into a shell as it is.
     /// </summary>
-    public static string Text(string scope, IReadOnlyList<ReadyPullRequest> ready) =>
-        ready.Count == 0
-            ? $"{scope}: nothing is ready to merge."
-            : string.Join("\n", new[] { $"{scope}: {ready.Count} pull request{(ready.Count == 1 ? "" : "s")} ready to merge", "" }
-                .Concat(ready.SelectMany(p => new[] { $"{p.Link.Label}: {p.TaskTitle}", p.Link.Url, "" }))
-                .Concat(ready.Select(p => Command(p.Link))));
+    public static string Text(string scope, IReadOnlyList<ReadyPullRequest> asked, Func<PullRequestLink, Maybe<string>> heldBy)
+    {
+        var judged = asked.Select(p => (Pull: p, Why: heldBy(p.Link))).ToArray();
+        var ready = judged.Where(x => x.Why.HasNoValue).Select(x => x.Pull).ToArray();
+        var held = judged.Where(x => x.Why.HasValue).ToArray();
+        if (judged.Length == 0) return $"{scope}: nothing is ready to merge.";
+        return string.Join("\n", new[]
+            {
+                ready.Length == 0 ? $"{scope}: nothing to merge while main is red" : $"{scope}: {Counted(ready.Length)} ready to merge",
+                "",
+            }
+            .Concat(ready.SelectMany(Listed))
+            // One paragraph per red main: the reason once, then the pull requests it holds.
+            .Concat(held.GroupBy(x => x.Why.Value).SelectMany(g => new[]
+                {
+                    $"HELD, {Counted(g.Count())}: {g.Key}.",
+                    "Leave these out of any merge command or loop until main is green again:",
+                    "",
+                }.Concat(g.SelectMany(x => Listed(x.Pull)))))
+            .Concat(ready.Select(p => Command(p.Link))))
+            .TrimEnd('\n');
+    }
+
+    static string Counted(int count) => $"{count} pull request{(count == 1 ? "" : "s")}";
+
+    // A pull request as the text lists it: its label with its task's title, its link, and a blank line.
+    static IEnumerable<string> Listed(ReadyPullRequest p) => [$"{p.Link.Label}: {p.TaskTitle}", p.Link.Url, ""];
 }
 
 /// <summary>

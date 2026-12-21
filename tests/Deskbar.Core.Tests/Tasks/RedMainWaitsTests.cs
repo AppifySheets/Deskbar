@@ -73,12 +73,96 @@ public sealed class RedMainWaitsTests
     }
 
     [Fact]
-    public void Green_running_or_merged_pull_requests_show_nothing()
+    public void Green_or_running_pull_requests_show_nothing()
     {
         Assert.True(RedMainWaits.Of(Waiter, Watch(waiterChecks: HeadChecks.Success), Board).HasNoValue);
         Assert.True(RedMainWaits.Of(Waiter, Watch(waiterChecks: HeadChecks.Pending), Board).HasNoValue);
-        Assert.True(RedMainWaits.Of(Waiter, Watch(merged: true), Board).HasNoValue);
         Assert.True(RedMainWaits.Of(Waiter, Watch(waiterState: PullRequestState.Merged), Board).HasNoValue);
+    }
+
+    // Deskbar-reports #172: a merged task whose release waits for the red main names the fix too, while it is still at work.
+    [Fact]
+    public void A_merged_task_says_its_release_waits_on_the_fix()
+    {
+        var watch = Watch(waiterChecks: HeadChecks.Success, merged: true, waiterState: PullRequestState.Merged);
+        var wait = RedMainWaits.Of(Waiter, watch, Board);
+
+        Assert.True(wait.HasValue && wait.Value.Merged);
+        Assert.Equal("Release waits on red main · fix personalized-health #1994 waits for your merge", RedMainWaits.WordsOf(wait.Value));
+        var done = Waiter with { Status = TaskStatus.Done };
+        Assert.True(RedMainWaits.Of(done, watch, new TaskBoard([Owner, done])).HasNoValue);
+        // Being marked merged repaints the board.
+        Assert.NotEqual(RedMainWaits.SignatureOf(Watch(waiterChecks: HeadChecks.Success)), RedMainWaits.SignatureOf(Watch(waiterChecks: HeadChecks.Success, merged: true)));
+    }
+
+    // --- What a red main holds back from merging (RepoWatch.HeldByRedMain, Deskbar-reports #172) -------------------------
+
+    static RepoWatchState SeenAt(RepoWatchState watch, DateTimeOffset at) =>
+        watch with { LastSuccess = new Dictionary<string, DateTimeOffset> { ["appifysheets/personalized-health"] = at } };
+
+    [Fact]
+    public void A_red_main_holds_every_pull_request_but_the_fixers()
+    {
+        var watch = SeenAt(Watch(), At);
+
+        var why = RepoWatch.HeldByRedMain(Css, watch, Board, At);
+        Assert.True(why.HasValue);
+        Assert.StartsWith("main is red: Build failed on main", why.Value);
+        Assert.Contains($"task {Owner.Id.ToString()[..8]} \"{Owner.Title}\" fixes it in {Fix.Url}", why.Value);
+        Assert.DoesNotContain('\n', why.Value);
+        // One no task has is held as well; the fix is not, nor a pull request in another repository.
+        Assert.True(RepoWatch.HeldByRedMain(Css with { Number = 5 }, watch, Board, At).HasValue);
+        Assert.True(RepoWatch.HeldByRedMain(Fix, watch, Board, At).HasNoValue);
+        Assert.True(RepoWatch.HeldByRedMain(new PullRequestLink("AppifySheets", "Deskbar", 1998), watch, Board, At).HasNoValue);
+    }
+
+    [Fact]
+    public void A_sharers_and_an_awaited_tasks_pull_requests_are_not_held()
+    {
+        RepoWatchState With(Func<RedMain, RedMain> change) => SeenAt(Watch() with
+        {
+            RedMains = Watch().RedMains.ToDictionary(kv => kv.Key, kv => change(kv.Value)),
+        }, At);
+
+        Assert.True(RepoWatch.HeldByRedMain(Css, With(r => r with { Sharers = [Waiter.Id] }), Board, At).HasNoValue);
+        Assert.True(RepoWatch.HeldByRedMain(Css, With(r => r with { Owner = Maybe<Guid>.None, Awaits = Waiter.Id }), Board, At).HasNoValue);
+        var nobody = RepoWatch.HeldByRedMain(Css, With(r => r with { Owner = Maybe<Guid>.None }), Board, At);
+        Assert.EndsWith("no task fixes it yet", nobody.Value);
+    }
+
+    // Right after a restart nothing was looked at yet: a saved red main holds when a task in flight there means a look is
+    // coming, and not in a repository nobody works in any more.
+    [Fact]
+    public void A_red_main_saved_before_a_restart_holds_until_the_first_look()
+    {
+        Assert.True(RepoWatch.HeldByRedMain(Css, Watch(), Board, At).HasValue);
+        var finished = new TaskBoard([Owner with { Status = TaskStatus.Done }, Waiter with { Status = TaskStatus.Done }]);
+        Assert.True(RepoWatch.HeldByRedMain(Css, Watch(), finished, At).HasNoValue);
+    }
+
+    [Fact]
+    public void A_pull_request_into_another_branch_is_not_held()
+    {
+        var watch = SeenAt(Watch(), At);
+        Assert.True(RepoWatch.HeldByRedMain(Css, watch, Board, At, "main").HasValue);
+        Assert.True(RepoWatch.HeldByRedMain(Css, watch, Board, At, "feature/stack").HasNoValue);
+    }
+
+    // A fix the owner asks to merge counts as its own even when it was never recorded on the task.
+    [Fact]
+    public void A_fix_only_named_in_the_owners_merge_question_is_not_held()
+    {
+        var owner = Owner with { PullRequests = [], Question = $"Merge [the fix]({Fix.Url}): CI is green" };
+        var board = new TaskBoard([owner, Waiter]);
+        Assert.True(RepoWatch.HeldByRedMain(Fix, SeenAt(Watch(), At), board, At).HasNoValue);
+        Assert.True(RepoWatch.HeldByRedMain(Css, SeenAt(Watch(), At), board, At).HasValue);
+    }
+
+    // A record nobody has checked lately, as the red chip's rule has it, holds nothing: main may be green for days.
+    [Fact]
+    public void A_red_main_not_seen_lately_holds_nothing()
+    {
+        Assert.True(RepoWatch.HeldByRedMain(Css, SeenAt(Watch(), At - InboxProjects.RedMainFreshFor - TimeSpan.FromMinutes(1)), Board, At).HasNoValue);
     }
 
     [Fact]

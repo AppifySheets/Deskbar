@@ -227,7 +227,11 @@ public static class HostedAway
             };
         }
         if (args[0].Equals("task", StringComparison.OrdinalIgnoreCase))
-            return args.Count > 1 && Reads.Contains(args[1], StringComparer.OrdinalIgnoreCase) ? Road.Read : Road.Queue;
+            // `red-main holds` is a read too (Deskbar-reports #172), though red-main take and share change the task: queued, its
+            // "queued" line would read as a reason to hold the merge.
+            return args.Count > 1 && Reads.Contains(args[1], StringComparer.OrdinalIgnoreCase)
+                || args.Count > 2 && args[1].Equals("red-main", StringComparison.OrdinalIgnoreCase) && args[2].Equals("holds", StringComparison.OrdinalIgnoreCase)
+                ? Road.Read : Road.Queue;
         // `project` and `goal` (Deskbar-reports #132 and #133): their reads have no copy on this PC to answer from, so they
         // take the read road and say the PC that owns the tasks is away; queued, `project list` would answer "queued" with
         // no list. A project's changes (open, fold, snooze) queue like a task's.

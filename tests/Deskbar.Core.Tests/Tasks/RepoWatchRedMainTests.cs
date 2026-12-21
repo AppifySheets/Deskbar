@@ -153,6 +153,23 @@ public sealed class RepoWatchRedMainTests
         Assert.Empty(step.State.RedMains[Repository].Told);
     }
 
+    // Deskbar-reports #172: a red main holds merges back until its check passes, so one whose fix renamed the job would hold
+    // them for good. Once the red check is gone from main and main passes, it lets go; a skipped or running one does not.
+    [Fact]
+    public void ARedMainWhoseCheckIsGoneFromMainHoldsNoMerge()
+    {
+        var (board, _) = Board(Pr1);
+        var red = Poll(RepoWatchState.Empty, board, Open(Pr1, HeadChecks.Pending, RedMain)).State;
+        bool Held(MainFacts main) =>
+            RepoWatch.HeldByRedMain(Pr2, Poll(red, board, Open(Pr1, HeadChecks.Pending, main)).State, board, Now).HasValue;
+
+        Assert.True(Held(RedMain));
+        Assert.True(Held(MainAt("docs000001", ("plan", CheckState.Passed), ("build", CheckState.Other))));
+        Assert.True(Held(MainAt("runs000001", ("plan", CheckState.Passed), ("compile", CheckState.Running))));
+        Assert.False(Held(MainAt("renamed001", ("plan", CheckState.Passed), ("compile", CheckState.Passed))));
+        Assert.False(Held(GreenMain));
+    }
+
     // A red main not seen for a while (Deskbar restarted, the PC slept) still tells its waiters when main is green (task
     // 53e2e06b): on 2026-12-14 iam.ge tasks told to wait never heard the green, because each restart dropped the waiting list.
     [Fact]

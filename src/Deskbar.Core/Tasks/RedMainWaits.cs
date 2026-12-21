@@ -24,6 +24,12 @@ namespace Deskbar.Core.Tasks;
 // told it to), and a session that found a failure of its own fixes it and pushes, after which the new head's checks are
 // no longer red and the line goes. A pull request whose checks are running or green shows nothing.
 //
+// A MERGED TASK WAITING FOR ITS RELEASE SAYS WHICH TASK IT WAITS ON (Deskbar-reports #172). About twenty merged tasks each
+// read "release waits for the red main" in words of their own, and none named the task that fixed it, so the board showed
+// twenty waits for one blocker. The watch has them on the same waiting list, marked merged (StoodDown.Merged,
+// RepoWatch.ReleaseBlocked), so they get the same line and band, reading "Release waits on red main · fix ...". A task with
+// both an open red pull request and a merged one shows the open one, since that is the one the user sees red.
+//
 // Pure, from the watch's memory (TaskService.Watch) and the board; the app asks it once per row.
 
 /// <summary>
@@ -31,14 +37,19 @@ namespace Deskbar.Core.Tasks;
 /// repository ("owner/repo" lower case), the task's pull request, the red main, the fixing task (the owner, or the task it
 /// is handed to next), that task's open pull requests and whether it waits only on the user's merge.
 /// </summary>
-public sealed record RedMainWait(string Repository, PullRequestLink Pull, RedMain Red, TaskItem Fixer, IReadOnlyList<RedMainFixPull> Fixes, bool WaitsOnMerge);
+public sealed record RedMainWait(string Repository, PullRequestLink Pull, RedMain Red, TaskItem Fixer, IReadOnlyList<RedMainFixPull> Fixes, bool WaitsOnMerge)
+{
+    /// <summary>The task's pull request is merged, and its release waits for main to be green (Deskbar-reports #172).</summary>
+    public bool Merged { get; init; }
+}
 
 public static class RedMainWaits
 {
     /// <summary>
     /// The red main <paramref name="task"/> waits on, if any: a red main whose waiting list holds one of the task's pull
-    /// requests (not a merged one), which the watch last saw open with failed checks, and whose owner (or awaited task) is
-    /// another task still at work. With more than one, the first by repository, so the line is stable.
+    /// requests, either last seen open with failed checks or merged with its release waiting (only while the task itself is
+    /// still at work), and whose owner (or awaited task) is another task still at work. With more than one, an open red pull
+    /// request before a merged one, then the first by repository, so the line is stable.
     /// </summary>
     public static Maybe<RedMainWait> Of(TaskItem task, RepoWatchState watch, TaskBoard board) =>
         watch.RedMains
@@ -49,14 +60,17 @@ public static class RedMainWaits
                 // The task's pull request on the waiting list, still open and red as the watch last saw it.
                 Pull: x.Red.Told
                     // Still one of the task's own: a pull request moved to another task leaves its entry behind (review).
-                    .Where(s => s.TaskId == task.Id && !s.Merged && task.PullRequests.Any(l => l.Key == s.Link.Key) && RedAndOpen(s.Link, watch))
-                    .Select(s => s.Link)
+                    .Where(s => s.TaskId == task.Id && task.PullRequests.Any(l => l.Key == s.Link.Key)
+                        && (s.Merged ? RepoWatch.Flying(task) : RedAndOpen(s.Link, watch)))
+                    .OrderBy(s => s.Merged)
                     .TryFirst()))
             // Only a fixer still at work (RepoWatch.Flying): the red main outlives restarts (RedMainsFile), and pointing
             // at a done or closed task would send the user to a task that fixes nothing.
             .Where(x => x.Pull.HasValue && x.Fixer.HasValue && RepoWatch.Flying(x.Fixer.Value))
             .Select(x => (x.Repository, x.Pull, x.Red, x.Fixer, Fixes: FixesIn(x.Repository, x.Fixer.Value, watch)))
-            .Select(x => new RedMainWait(x.Repository, x.Pull.Value, x.Red, x.Fixer.Value, x.Fixes, WaitsOnMerge(x.Fixer.Value, x.Fixes)))
+            .Select(x => new RedMainWait(x.Repository, x.Pull.Value.Link, x.Red, x.Fixer.Value, x.Fixes, WaitsOnMerge(x.Fixer.Value, x.Fixes))
+                { Merged = x.Pull.Value.Merged })
+            .OrderBy(wait => wait.Merged)
             .TryFirst();
 
     /// <summary>
@@ -67,7 +81,7 @@ public static class RedMainWaits
     /// </summary>
     public static string SignatureOf(RepoWatchState watch) =>
         string.Join(';', watch.RedMains.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv =>
-            $"{kv.Key}:" + string.Join(',', kv.Value.Told.Select(t => $"{t.TaskId}{t.Link.Key}{(RedAndOpen(t.Link, watch) ? "!" : "")}"))
+            $"{kv.Key}:" + string.Join(',', kv.Value.Told.Select(t => $"{t.TaskId}{t.Link.Key}{(t.Merged ? "m" : RedAndOpen(t.Link, watch) ? "!" : "")}"))
             // Every pull request's checks in the red repository, the fixes among them: only while main is red, and only a
             // change of checks (a few a minute at most) repaints.
             + ":" + string.Join(',', watch.ChecksSeen.Where(c => c.Key.StartsWith(kv.Key + "#", StringComparison.Ordinal))
@@ -90,10 +104,11 @@ public static class RedMainWaits
     /// <summary>
     /// The line's words: "Red with main · fix Deskbar #1994 waits for your merge" when the fixer waits only on the user's
     /// merge of a green pull request, "Red with main · fix Deskbar #1994 is open" while it is open but not green yet, or
-    /// "Red with main · task 1234abcd fixes it" while the fixer has no pull request open.
+    /// "Red with main · task 1234abcd fixes it" while the fixer has no pull request open. A merged one opens with "Release
+    /// waits on red main" instead.
     /// </summary>
     public static string WordsOf(RedMainWait wait) =>
-        "Red with main · " + (FixPull(wait) is { HasValue: true } fix
+        (wait.Merged ? "Release waits on red main · " : "Red with main · ") + (FixPull(wait) is { HasValue: true } fix
             ? $"fix {fix.Value.Label} {(wait.WaitsOnMerge ? "waits for your merge" : "is open")}"
             : $"task {wait.Fixer.Id.ToString()[..8]} fixes it");
 

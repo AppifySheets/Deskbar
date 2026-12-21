@@ -93,6 +93,37 @@ public class MergeLoopTests
         Assert.DoesNotContain("--squash", script);
     }
 
+    // Deskbar-reports #172: Deskbar is asked before every merge, inside the loop, since main can go red while it runs.
+    [Fact]
+    public void The_script_asks_whether_a_red_main_holds_each_pull_request_before_merging_it()
+    {
+        var script = MergeLoop.Script(["appifysheets/deskbar"]).ReplaceLineEndings("\n");
+        var asks = script.IndexOf("task red-main holds \"$repo#$n\"", StringComparison.Ordinal);
+
+        Assert.InRange(asks, script.IndexOf("for n in $numbers", StringComparison.Ordinal), script.IndexOf("gh pr merge", StringComparison.Ordinal));
+        Assert.Contains("echo \"HELD $repo#$n: ", script);
+        // A run that held any is not finished: exit 0 would close its block, and the held ones need it again.
+        Assert.EndsWith("[ \"$failed\" -eq 0 ] && [ \"$held\" -eq 0 ]", script);
+    }
+
+    // The assistant tells the user about the red main; it sends nothing to the held pull requests' own tasks.
+    [Fact]
+    public void Held_pull_requests_are_told_to_the_user_and_not_handed_to_their_tasks()
+    {
+        var held = Task("Held work", new PullRequestLink("AppifySheets", "Deskbar", 12));
+        const string output = "HELD appifysheets/deskbar#12: main is red: Build failed\nmerged 0, failed 0, held 1";
+
+        var handOff = MergeLoop.HandOff(output, [held]);
+
+        Assert.Empty(MergeLoop.Failures(output));
+        Assert.Contains("Do not hand those to their tasks", handOff);
+        Assert.DoesNotContain(held.Id.ToString(), handOff);
+        // With a failure beside it, both parts are there.
+        var both = MergeLoop.HandOff($"{output}\nFAILED appifysheets/deskbar#13 (CONFLICTING): no", [held]);
+        Assert.Contains("FAILED appifysheets/deskbar#13", both);
+        Assert.Contains("Do not hand those to their tasks", both);
+    }
+
     // The card holds the script in a bash block, which the page draws with Run here.
     [Fact]
     public void The_message_carries_the_script_in_a_bash_block()

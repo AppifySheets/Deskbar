@@ -1274,9 +1274,14 @@ public sealed class HostedStarts : IDisposable
         if (waits) StartWaits?.Invoke(row.TaskId, id, server, machine, [.. row.McpPending]);
         else StartGoes?.Invoke(row.TaskId, id);
         var next = waits ? Waits(machine) : Running(machine);
-        var ours = waits
+        // "Starting on …" on a session its rows call running is over too (Deskbar-reports #172): when the session's own first
+        // call put it on the task, or its start's entry went before the rows named it, no Join of this class wrote "Running
+        // on …" after it, and the task read as a start that hung while its session was already asking for a merge. Not while
+        // an entry is there: then another start of this task is on its way, and the line is that one's.
+        var startOver = !waits && line == Starting(machine) && !entries.ContainsKey(row.TaskId);
+        var ours = startOver || (waits
             ? line.Length == 0 || line == Running(machine) || line == Starting(machine) || line.StartsWith($"Ran on {machine} and ended", StringComparison.Ordinal)
-            : line == Waits(machine);
+            : line == Waits(machine));
         if (line == next || !ours) return;
         tasks.SetStatusLine(row.TaskId, next).TapError(e => trace($"hosted starts: no status line on {row.TaskId}: {e}"));
     }

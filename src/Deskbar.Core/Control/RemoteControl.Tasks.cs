@@ -259,6 +259,8 @@ public sealed partial class RemoteControl
             // Read-only, so the manager and the assistants may run it too. Every open task's merge asks, then one repo's.
             ["merge-commands"] => MergeCommandsReply(service, ""),
             ["merge-commands", "--repo", var repository] => MergeCommandsReply(service, repository),
+            ["red-main", "holds", var pull] => RedMainHolds(service, pull, Maybe<string>.None),
+            ["red-main", "holds", var pull, "--base", var branch] => RedMainHolds(service, pull, branch),
             ["add", .. var more] => TaskAdd(service, more, from),
             // A task Claude is still working on refuses a plain close (task 37cd7081, TaskBoard.Close), and the refusal
             // names the flag; `--stop-claude` is the menus' "Stop Claude and close", through the app (ClaudeTaskActions).
@@ -746,7 +748,21 @@ public sealed partial class RemoteControl
     // (HostedCommand), so the skill reads the same list on a server.
     static ControlReply MergeCommandsReply(TaskService service, string repository) =>
         new(ControlReply.Ok, MergeCommands.Text(string.IsNullOrWhiteSpace(repository) ? "Every repository" : repository.Trim(),
-            MergeCommands.In(MergeCommands.Ready(service.Board.Tasks), repository)));
+            MergeCommands.In(MergeCommands.Ready(service.Board.Tasks), repository),
+            link => RepoWatch.HeldByRedMain(link, service.Watch, service.Board, service.Now)));
+
+    // `task red-main holds owner/name#12 [--base <branch>]`: why that pull request should not merge now, or nothing when it may (exit 0 either
+    // way). The merge loop's script asks it before each merge (MergeLoop.Script, Deskbar-reports #172), so the answer is one
+    // line and an empty one means go.
+    static ControlReply RedMainHolds(TaskService service, string pull, Maybe<string> baseBranch) =>
+        PullOf(pull).ToResult($"'{pull}' is not a pull request: write owner/name#number")
+            .Match(link => new ControlReply(ControlReply.Ok, RepoWatch.HeldByRedMain(link, service.Watch, service.Board, service.Now, baseBranch).GetValueOrDefault("")),
+                ControlReply.Fail);
+
+    static Maybe<PullRequestLink> PullOf(string text) =>
+        System.Text.RegularExpressions.Regex.Match(text.Trim(), @"^(?<owner>[A-Za-z0-9_.-]+)/(?<repo>[A-Za-z0-9_.-]+)#(?<n>\d{1,9})$") is { Success: true } m
+            ? new PullRequestLink(m.Groups["owner"].Value, m.Groups["repo"].Value, int.Parse(m.Groups["n"].Value))
+            : Maybe<PullRequestLink>.None;
 
     static bool FinishesATask(string[] args) => args switch
     {

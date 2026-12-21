@@ -991,6 +991,9 @@ static class ClaudeSkill
         2. Run `deskbar.cmd task merge-commands --repo <owner/name>` (or without `--repo` for every repo):
            - PowerShell: `& "$env:APPDATA\Deskbar\deskbar.cmd" task merge-commands --repo <owner/name>`
            - Git Bash: `"$APPDATA/Deskbar/deskbar.cmd" task merge-commands --repo <owner/name>`
+           While a repository's main is red, the pull requests that do not fix it are listed as HELD, with why and with
+           no command. Leave them out of the commands and of any loop, and say in the ask which are held and which
+           task fixes main; run this again once main is green.
         3. When two or more pull requests of one repository are listed, check whether any two change the same files:
            `gh pr diff <n> --repo <owner/name> --name-only` for each. Name every such pair in the ask: the later one
            will likely fail on a conflict once the earlier one merges. When both change the same lines toward
