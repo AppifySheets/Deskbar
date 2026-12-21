@@ -160,6 +160,9 @@ public sealed class ClaudeWaitScriptTests : IDisposable
         File.WriteAllText(Beside(script, "words.txt"), "back again\n");
 
         using var process = Started(script);
+        // The 6 seconds are for a second call that must not come, so they start once the first one was made: on a slow
+        // runner cmd had not got that far within them, and the count was 0 (CI, 2026-12-21).
+        Assert.True(SpinWait.SpinUntil(() => File.Exists(Beside(script, "calls.txt")), Limit), "the script never called the client");
         Thread.Sleep(TimeSpan.FromSeconds(6));
         var whileDown = Calls(script).Count;
         using var deskbar = Running(script);
