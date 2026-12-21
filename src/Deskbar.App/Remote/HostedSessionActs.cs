@@ -634,7 +634,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         var turn = await Task.Run(() => sessions.LastTurnIdOf(session));
         stoppedTurns = turn.HasValue ? stoppedTurns.SetItem(request.SessionId, turn.Value) : stoppedTurns.Remove(request.SessionId);
         inbox.Retire(request.SessionId);
-        var back = await sessions.RunAndFind(["--bg", "--resume", request.SessionId], request.Folder, request.SessionId);
+        var back = await sessions.ResumeAndFind(["--bg", "--resume", request.SessionId], session);
         if (back.IsSuccess)
             escaped = escaped.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary().SetItem(request.SessionId, DateTimeOffset.UtcNow);
         return back.IsSuccess
@@ -708,7 +708,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     async Task<Result<string>> ResumedWith(HostedActRequest request, string road)
     {
         inbox.Retire(request.SessionId);
-        var resumed = await sessions.RunAndFind(ClaudeSessions.MessageArguments(request.SessionId, request.Text, chrome: false), request.Folder, request.SessionId,
+        var session = new TaskSession(request.SessionId, request.Folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
+        var resumed = await sessions.ResumeAndFind(ClaudeSessions.MessageArguments(request.SessionId, request.Text, chrome: false), session,
             launched: () => Launched(request.SessionId));
         return resumed.IsSuccess ? Result.Success(road) : Result.Failure<string>($"the session could not be resumed: {resumed.Error}");
     }

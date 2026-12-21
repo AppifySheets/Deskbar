@@ -1795,7 +1795,7 @@ public sealed partial class ClaudeSessions : IDisposable
                 // everything it will: its last turn is the one that was stopped.
                 var turn = LastTurnIdOf(session);
                 retireWaiter(session.Id);
-                return (Stop: Result.Success(), Turn: turn, Resume: await cli.Run(["--bg", "--resume", session.Id], session.Folder, LaunchTimeout));
+                return (Stop: Result.Success(), Turn: turn, Resume: await RunResume(["--bg", "--resume", session.Id], session));
             })
             // A fault the CLI did not turn into a Result is a failure like any other, never a dispatcher crash.
             .Catch((Exception e) => Observable.Return((Stop: Result.Failure(e.Message), Turn: Maybe<string>.None, Resume: Result.Failure<string>(e.Message))))
@@ -1900,7 +1900,7 @@ public sealed partial class ClaudeSessions : IDisposable
                 // Whether the compaction worked or not, a session that was running must run again (step 5), but only once
                 // no list shows it; still listed, it runs already (opened by hand), and a resume would fork it.
                 var resume = running && await Gone(session.Id, RestoreChecks)
-                    ? Maybe.From(await cli.Run(["--bg", "--resume", session.Id], session.Folder, LaunchTimeout))
+                    ? Maybe.From(await RunResume(["--bg", "--resume", session.Id], session))
                     : Maybe<Result<string>>.None;
                 return (Compacted: compacted, Running: running, Resume: resume);
             })
@@ -2037,6 +2037,21 @@ public sealed partial class ClaudeSessions : IDisposable
         return stopped;
     }
 
+    // EVERY RESUME OF A TASK'S SESSION ON THIS PC GOES THROUGH HERE (Deskbar task 512f8981), never with a bare
+    // cli.Run(["--bg", "--resume", ...]): `bare` runs as it is while Claude Code has a job of the session here, whose saved
+    // options it comes back with, and carries a task session's options and the model it last ran on when there is none
+    // (FirstResume says why). A transcript that names no model leaves the resume bare, as before. The bypass flag gets
+    // the same second try as a start's (RunStart). Off the UI thread, like every cli call.
+    async Task<Result<string>> RunResume(IReadOnlyList<string> bare, TaskSession session)
+    {
+        var model = File.Exists(FirstResume.JobFile(claudeHome, session.Id)) ? Maybe<string>.None : TranscriptOf(session).Bind(ModelIn);
+        if (model.HasNoValue) return await cli.Run(bare, session.Folder, LaunchTimeout);
+        trace?.Invoke($"claude sessions: {session.Id} has no job here, so its resume names its options, on {model.Value}");
+        var (launched, withoutBypass) = await RunStart(FirstResume.WithOptions(bare, model.Value), session.Folder);
+        if (withoutBypass) trace?.Invoke($"claude sessions: {session.Id} resume retried without {ClaudeStart.BypassInCycle}, because this machine has not accepted it");
+        return launched;
+    }
+
     // The turns the Stop button ended (TaskSession.StoppedTurn), from every session on the board, not only the one being
     // resumed: a resume can bring a conversation back under a NEW session id (NoteCopy), and that copy's transcript ends
     // on the same entry. Read on `scheduler`.
@@ -2127,7 +2142,7 @@ public sealed partial class ClaudeSessions : IDisposable
                 if (prepared.Compacted.IsFailure)
                     return Observable.Return((prepared.CutOff, Compaction: NoCompaction, Resume: Maybe<Result<string>>.None, ResumedAt: at));
                 var resumedAt = scheduler.Now;
-                return OffThread(() => cli.Run(ResumeArguments(taskId, session.Id, prepared.CutOff), session.Folder, LaunchTimeout))
+                return OffThread(() => RunResume(ResumeArguments(taskId, session.Id, prepared.CutOff), session))
                     .Select(resumed => (prepared.CutOff, Compaction: prepared.Compacted.Value, Resume: Maybe.From(resumed), ResumedAt: resumedAt));
             })
             // A fault the CLI did not turn into a Result is a failure like any other (Ruling 13), not a dispatcher crash.
@@ -2211,7 +2226,7 @@ public sealed partial class ClaudeSessions : IDisposable
                 if (prepared.Compacted.IsFailure)
                     return Observable.Return((prepared.CutOff, Compaction: NoCompaction, Resume: Maybe<Result<string>>.None, Why: prepared.Compacted.Error, ResumedAt: at));
                 var resumedAt = scheduler.Now;
-                return OffThread(() => cli.Run(MessageArguments(session.Id, message, chrome), session.Folder, LaunchTimeout))
+                return OffThread(() => RunResume(MessageArguments(session.Id, message, chrome), session))
                     .Select(resumed => (prepared.CutOff, Compaction: prepared.Compacted.Value, Resume: Maybe.From(resumed), Why: "", ResumedAt: resumedAt));
             })
             // A fault the CLI did not turn into a Result is a failure like any other (Ruling 13), not a dispatcher crash.
@@ -3692,7 +3707,7 @@ public sealed partial class ClaudeSessions : IDisposable
     {
         var session = resume.Session;
         var resumedAt = scheduler.Now;
-        resumeCall.Disposable = OffThread(() => cli.Run(ResumeArguments(resume.TaskId, session.Id, cutOff, resume.AfterLimit, resume.AfterLogin), session.Folder, LaunchTimeout))
+        resumeCall.Disposable = OffThread(() => RunResume(ResumeArguments(resume.TaskId, session.Id, cutOff, resume.AfterLimit, resume.AfterLogin), session))
             .Subscribe(
                 result =>
                 {
@@ -3773,13 +3788,19 @@ public sealed partial class ClaudeSessions : IDisposable
     // file cannot be read.
     const long ReadBackLimit = 32L * 1024 * 1024;
 
-    static IReadOnlyList<string> ReadBack(string path)
+    static IReadOnlyList<string> ReadBack(string path) => ReadBack(path, ResumeCompaction.HasAnchor);
+
+    /// <summary>The model a transcript's session last ran on (FirstResume.ModelOf), read as far back as it takes. Off the UI thread.</summary>
+    internal static Maybe<string> ModelIn(string path) => FirstResume.ModelOf(ReadBack(path, lines => FirstResume.ModelOf(lines).HasValue));
+
+    // `enough`: whether the lines read so far hold what the caller looks for.
+    static IReadOnlyList<string> ReadBack(string path, Func<IReadOnlyList<string>, bool> enough)
     {
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             IReadOnlyList<string> From(long window) =>
-                Window(stream, window) is var lines && (window >= stream.Length || window >= ReadBackLimit || ResumeCompaction.HasAnchor(lines))
+                Window(stream, window) is var lines && (window >= stream.Length || window >= ReadBackLimit || enough(lines))
                     ? lines
                     : From(Math.Min(window * 4, ReadBackLimit));
             return From(TailBytes);
@@ -4467,7 +4488,17 @@ public sealed partial class ClaudeSessions : IDisposable
     /// the session (Deskbar task 9edfdc92: a resume's turn has begun by then, while the find can take seconds more).
     /// </param>
     public Task<Result<ClaudeAgent>> RunAndFind(IReadOnlyList<string> arguments, string folder, string? sessionId = null, Action? launched = null) =>
-        OffThread(() => cli.Run(arguments, folder, LaunchTimeout))
+        RunAndFind(() => cli.Run(arguments, folder, LaunchTimeout), folder, sessionId, launched);
+
+    /// <summary>
+    /// RunAndFind for the resume of a task's session hosted here (HostedSessionActs): <paramref name="bare"/> goes through
+    /// RunResume, so a session with no job of its own (one a /clear typed in it began) keeps its model (task 512f8981).
+    /// </summary>
+    public Task<Result<ClaudeAgent>> ResumeAndFind(IReadOnlyList<string> bare, TaskSession session, Action? launched = null) =>
+        RunAndFind(() => RunResume(bare, session), session.Folder, session.Id, launched);
+
+    Task<Result<ClaudeAgent>> RunAndFind(Func<Task<Result<string>>> run, string folder, string? sessionId, Action? launched) =>
+        OffThread(run)
             .Do(result => { if (result.IsSuccess) launched?.Invoke(); })
             .SelectMany(ran => ran
                 .Bind(output => sessionId is not null

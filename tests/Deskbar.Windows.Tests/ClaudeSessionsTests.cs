@@ -98,6 +98,8 @@ public class ClaudeSessionsTests
             {
                 ["agents", "--json"] => Agents?.Invoke() ?? Result.Success(Json()),
                 ["--bg", "--resume", var id, ..] => Resume?.Invoke(id) ?? Woken(id, workingDirectory),
+                // A resume that names its options, for a session with no job here (FirstResume, task 512f8981).
+                ["--bg", "--model", .., "--resume", var id, _] => Resume?.Invoke(id) ?? Woken(id, workingDirectory),
                 // The start, with its 400K auto-compaction window (tasks 1dd62279, bb2edec8) and its --name=<task title> (task
                 // 3ed1c569) between the settings and the message.
                 ["--bg", "--model", _, "--autocompact", _, "--settings", _, .., var message] => Start?.Invoke(message, workingDirectory) ?? Result.Failure<string>("no start scripted"),
@@ -524,6 +526,11 @@ public class ClaudeSessionsTests
     // a prompt nothing answered (cut off) unless told otherwise, since the keeper resumes only such a session (task 5c939199).
     static void BigTranscript(Rig rig, string sessionId, long prompt, DateTimeOffset at, string model = "claude-opus-5-5", bool cutOff = true)
     {
+        // Claude Code has a background job of it, as of every session Deskbar started here, so its resumes are bare; the
+        // tests of FirstResume take it away.
+        var job = FirstResume.JobFile(rig.Home, sessionId);
+        Directory.CreateDirectory(Path.GetDirectoryName(job)!);
+        File.WriteAllText(job, "{}");
         var path = ClaudeTranscript.PathOf(rig.Home, @"E:\repos\Work", sessionId);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllLines(path,
@@ -1520,6 +1527,37 @@ public class ClaudeSessionsTests
         Assert.True(rig.Cli.Calls.IndexOf(compaction) < rig.Cli.Calls.IndexOf(resume));
         Assert.Contains(rig.Task(taskId).Comments, c => c.ByDeskbar && c.Markdown
             == "Resumed with the message sent to it. Its conversation was compacted first, from 300K to 20K tokens, so the resume did not resend all of it.");
+    }
+
+    // Task 512f8981: a session Claude Code has no background job of here (moved from a server, or run in a terminal) is
+    // resumed with a task session's options and the model it last ran on, or the job the resume makes keeps this
+    // machine's default model and the next resume switches to it. The big Opus one is compacted first, so its last call
+    // sits behind the boundary, and the Sonnet one is not: it costs about what it saves (CheaperModelOnly).
+    [Theory]
+    [InlineData("claude-sonnet-5-5", 0)]
+    [InlineData("claude-opus-5-5", 1)]
+    public async Task A_session_with_no_job_here_is_resumed_on_the_model_it_ran_on(string model, int compactions)
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("moved", transcript: false);
+        BigTranscript(rig, sessionId, 300_000, Origin - TimeSpan.FromHours(3), model);
+        File.Delete(FirstResume.JobFile(rig.Home, sessionId));
+        rig.Cli.Compact = (id, _) =>
+        {
+            AppendBoundary(rig, id, rig.Clock.Now, 300_000, 20_000);
+            return Result.Success("");
+        };
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var woken = rig.Sessions!.ResumeWith(taskId, rig.Task(taskId).Sessions.Single(), "hello");
+        rig.Run(Seconds(10));
+
+        Assert.True((await woken).IsSuccess);
+        Assert.Equal(compactions, rig.Cli.Compactions.Count);
+        var resume = Assert.Single(rig.Cli.Calls, call => call.Arguments[0] == "--bg");
+        Assert.Equal(["--bg", .. FirstResume.Options(model), "--resume", sessionId, "hello"], resume.Arguments);
     }
 
     // Small, or still warm: the comment wakes it at once, with no compaction and nothing extra said.

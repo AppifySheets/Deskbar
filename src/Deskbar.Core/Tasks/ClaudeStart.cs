@@ -218,7 +218,8 @@ public static class ClaudeStart
     //  * Project and local settings files cannot turn it on, which is why the manager gets the --remote-control flag.
     //  * It cannot be done on a RESUME: any flag on `claude --bg --resume` starts a forked copy under a new id (probed
     //    again here), and a resumed session reattaches the Remote Control bridge it had before. A session started
-    //    with Remote Control on keeps it until its task is finished; only new starts are covered.
+    //    with Remote Control on keeps it until its task is finished; only new starts are covered. (Except a session with
+    //    no background job on this machine, which takes flags and keeps its id: FirstResume.)
     public const string RemoteControlOff = """{"remoteControlAtStartup":false}""";
 
     // A TASK SESSION SIGNS WITH ITS MODEL, NOT CLAUDE CODE (Deskbar task d9c2b62c, Petre: "all prs and claude-made items
@@ -276,7 +277,8 @@ public static class ClaudeStart
     //    ~/.claude/jobs/<short id>/state.json and the resumed process ran with `--autocompact 200000 --model haiku`. A
     //    resume that carries a message (a wake, `-- "reply ok"` in the probe) came back with it too, under the same id. So
     //    the resumes (ClaudeSessions.ResumeArguments, ManagerSession.ResumeArguments) need nothing, which is as well,
-    //    because any flag on a resume forks the session under a new id (RemoteControlOff above). A session started
+    //    because any flag on a resume forks the session under a new id (RemoteControlOff above), unless this machine has no
+    //    job of it, and then the flags are needed (FirstResume). A session started
     //    before this change keeps Claude Code's own window until its task ends.
     //  * EXCEPT right after a stop (task 07603ada, measured 2026-12-06 with claude 2.1.332): a bare resume 0 or 1 seconds
     //    after `claude stop` returned forked a copy anyway, and the copy's state.json kept only `--model opus`, no

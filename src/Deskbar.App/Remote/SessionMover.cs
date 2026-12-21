@@ -815,6 +815,10 @@ public sealed class SessionMover : IDisposable
                 return Result.Failure<string>($"it was ended on {from}, but its work did not reach {target.Label}: {went.Error}. It is still in the session's " +
                                               $"folder on {from}: restart it there to go on.");
         }
+        // The model the conversation last ran on goes with it, not the one new sessions start on (Deskbar task 512f8981): a
+        // Sonnet session moved as Opus would lose its cache and stay on Opus. That one only when the transcript names none.
+        // Read before the look at the board, so nothing is awaited between that look and MovedTo.
+        var runsOn = await Task.Run(() => ClaudeSessions.ModelIn(transcript));
         var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId);
         if (task is null || !task.IsOpen) return Result.Failure<string>("the task was closed during the move.");
         // The session's entries name the target before its resume goes (review of PR 3b, findings 2 and 5): the machine it
@@ -826,7 +830,7 @@ public sealed class SessionMover : IDisposable
             .Tap(pinned => starts.Resume(pinned, folder, hosted,
                 session.Id, SessionMove.ResumeArguments(session.Id, SessionMove.ResumeWithUnread(SessionMove.ResumeMessage(taskId, from, target.Label,
                     hosted.Fresh && hosted.Branch is { } branch ? branch : Maybe<string>.None, carried.Map(c => c.Work).GetValueOrDefault(),
-                    How(auto, from, target.Label)), taskId, from, unread), model()), server,
+                    How(auto, from, target.Label)), taskId, from, unread), runsOn.GetValueOrDefault(model)), server,
                 session.Host, carriesWork: carried.HasValue))
             .Tap(_ => MovedLine(auto, taskId, target.Label))
             .Map(_ => auto.HasValue
