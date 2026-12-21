@@ -116,6 +116,22 @@ public static class BusyMove
             ? $"by itself: a message for you was waiting for a free session slot on {from}, and {to} has room, so you do not need to wait any more"
             : $"by itself: you were waiting for {from} to calm down, and {to} has room, so you do not need to wait any more";
 
+    // A MOVED SESSION GOES BACK WHEN THE NEW MACHINE CANNOT DO THE WORK (Deskbar-reports #173; Petre, 2026-12-21: "let's have it
+    // move it back if there's a problem"). BuildNeeds stops the moves Deskbar can tell will fail, but not a missing tool, an
+    // expired login or a network the server is not on: only the session meets those. A session STARTED on a server reads how to
+    // come back (ClaudeStart.OnServerLine); one moved there by itself did not, so in the report it filed a problem and split
+    // off a subtask instead. The command is a session's own `task restart`, which pins the task to where it goes, so the
+    // next automatic move does not take it away again.
+    /// <summary>
+    /// What a session Deskbar moved to a server by itself is told about going back. <paramref name="back"/>: the server it
+    /// came from, none for the PC that keeps the task list.
+    /// </summary>
+    public static string GoBackLine(Guid taskId, string to, Maybe<string> back) =>
+        $"If {to} turns out unable to do this work (packages do not restore, a tool, a login or a network is missing), do not work " +
+        $"around it and do not park the task: commit and push what you have, run deskbar task restart {taskId} " +
+        $"--on {back.Match(name => $"\"{name}\"", () => SessionHosting.Here)} --after-turn, and end your turn. Deskbar moves this " +
+        "conversation back to where it came from, and the task stays there.";
+
     /// <summary>The thread line once the session was handed to the target.</summary>
     public static string MovedNote(string session, string from, string to, Why why = Why.Busy) =>
         (why == Why.Slot

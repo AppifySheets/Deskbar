@@ -95,6 +95,29 @@ public sealed class BusyMoveTests
         Assert.Contains("git fetch", message);
     }
 
+    // Deskbar-reports #173: a session moved to a machine that cannot do its work is told how to go back to where it was.
+    [Fact]
+    public void A_moved_session_is_told_how_to_go_back()
+    {
+        var task = Guid.NewGuid();
+
+        Assert.Contains($"deskbar task restart {task} --on here --after-turn", BusyMove.GoBackLine(task, "IT-PC094", Maybe<string>.None));
+        Assert.Contains($"deskbar task restart {task} --on \"VPS-1\" --after-turn", BusyMove.GoBackLine(task, "IT-PC094", "VPS-1"));
+    }
+
+    // The prompt hook reads the task line every resume message ends with, so it stays last.
+    [Fact]
+    public void The_line_about_going_back_comes_before_the_closing_task_line()
+    {
+        var task = Guid.NewGuid();
+        var plain = SessionMove.ResumeMessage(task, "this PC", "IT-PC094");
+        var told = SessionMove.ResumeWithLine(plain, task, "Go back.");
+
+        Assert.Equal(plain, SessionMove.ResumeWithLine(plain, task, Maybe<string>.None));
+        Assert.EndsWith($"\n\nGo back.\n{SessionKeeper.TaskLine(task)}", told);
+        Assert.Equal(told.IndexOf(SessionKeeper.TaskLine(task), StringComparison.Ordinal), told.LastIndexOf(SessionKeeper.TaskLine(task), StringComparison.Ordinal));
+    }
+
     [Fact]
     public void The_moving_line_is_not_read_as_waiting_so_the_busy_hold_leaves_it_alone()
     {
