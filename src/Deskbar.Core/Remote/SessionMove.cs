@@ -560,6 +560,10 @@ public static class SessionMove
                     $"answer them here:\n\n{text.Trim()}\n{SessionKeeper.TaskLine(taskId)}",
             () => message);
 
+    /// <summary>A resume message with one more paragraph before its closing task line (BusyMove.GoBackLine), or as it is with none.</summary>
+    public static string ResumeWithLine(string message, Guid taskId, Maybe<string> line) =>
+        line.Match(text => UntilTaskLine(message, taskId) + $"\n\n{text}\n{SessionKeeper.TaskLine(taskId)}", () => message);
+
     /// <summary>How much of the unread words a leave sends back (HostedActDone.Unread): far under the link's frame, and
     /// more than any comment thread a session leaves unread.</summary>
     public const int UnreadLimit = 64 * 1024;

@@ -856,9 +856,11 @@ public sealed class SessionMover : IDisposable
             .Bind(() => auto.HasValue ? Result.Success() : tasks.SetStartOn(taskId, target.Word))
             .Map(() => tasks.Board.Tasks.First(t => t.Id == taskId))
             .Tap(pinned => starts.Resume(pinned, folder, hosted,
-                session.Id, SessionMove.ResumeArguments(session.Id, SessionMove.ResumeWithUnread(SessionMove.ResumeMessage(taskId, from, target.Label,
+                session.Id, SessionMove.ResumeArguments(session.Id, SessionMove.ResumeWithUnread(SessionMove.ResumeWithLine(SessionMove.ResumeMessage(taskId, from, target.Label,
                     hosted.Fresh && hosted.Branch is { } branch ? branch : Maybe<string>.None, carried.Map(c => c.Work).GetValueOrDefault(),
-                    How(auto, from, target.Label)), taskId, from, unread), runsOn.GetValueOrDefault(model)), server,
+                    How(auto, from, target.Label)), taskId,
+                    // Only when Deskbar chose the machine: after a "Restart on" the session stays where it was sent.
+                    auto.HasValue ? BusyMove.GoBackLine(taskId, target.Label, session.Host.Map(_ => from)) : Maybe<string>.None), taskId, from, unread), runsOn.GetValueOrDefault(model)), server,
                 session.Host, carriesWork: carried.HasValue))
             .Tap(_ => MovedLine(auto, taskId, target.Label))
             .Map(_ => auto.HasValue
