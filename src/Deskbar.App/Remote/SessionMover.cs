@@ -134,6 +134,10 @@ public sealed class SessionMover : IDisposable
     // When each task was last tried (UI thread; memory only: after a restart a waiting session may be tried at once).
     ImmutableDictionary<Guid, DateTimeOffset> busyTried = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
 
+    // The servers an automatic move of a task found unable to build its repository (CannotBuild), and when (UI thread, memory
+    // only). Placement skips them for that task, or it would pick the same one, the one with most room, at every try.
+    ImmutableDictionary<(Guid Task, Guid Server), DateTimeOffset> unbuildable = ImmutableDictionary<(Guid, Guid), DateTimeOffset>.Empty;
+
     // Whether an automatic move is under way now.
     bool busyMoving;
 
@@ -143,6 +147,7 @@ public sealed class SessionMover : IDisposable
         var now = ui.Now;
         // Forgotten once the cooldown is over, so the memory does not grow.
         busyTried = busyTried.Where(pair => !BusyMove.Due(pair.Value, now)).ToImmutableDictionary();
+        unbuildable = unbuildable.Where(pair => now - pair.Value < BusyMove.CannotBuildFor).ToImmutableDictionary();
         // The sessions waiting out a busy machine first (they were told to stop mid-work), then the tasks whose wake waits
         // for a free slot on this PC (Deskbar task b34d2279, BusyMove's header): the same rules and cooldown for both, one
         // task once even if it is in both lists.
@@ -150,7 +155,8 @@ public sealed class SessionMover : IDisposable
             .Concat(sessions.WaitingForSlot().Select(pair => (pair.Task, pair.Session, Why: BusyMove.Why.Slot)))
             .DistinctBy(item => item.Task.Id)
             .Where(item => !busyTried.ContainsKey(item.Task.Id) && !Moving(item.Task.Id))
-            .Select(item => (item.Task, item.Session, item.Why, Target: starts.RoomFor(item.Task, item.Session)))
+            .Select(item => (item.Task, item.Session, item.Why, Target: starts.RoomFor(item.Task, item.Session,
+                unbuildable.Keys.Where(key => key.Task == item.Task.Id).Select(key => key.Server))))
             .TryFirst(item => item.Target.HasValue);
         if (next.HasNoValue) return;
         var (task, session, why, target) = next.Value;
@@ -475,6 +481,7 @@ public sealed class SessionMover : IDisposable
         // the folder the session last worked in when that is a worktree here, so it resumes on that worktree's branch,
         // otherwise the folder it joined from. SessionMove.SendFolder has the reasoning.
         var folder = SessionMove.SendFolder(held, lastWorktree, session.Folder);
+        if (auto.HasValue && await CannotBuild(taskId, folder, target) is { HasValue: true } cannot) return Result.Failure<string>(cannot.Value);
         if (held.Count > 0 && !Carries(target.Server.Value)) return Result.Failure<string>(held[0].Why);
         var carryFrom = SessionMove.CarryFolder(held, folder);
         if (carryFrom.IsFailure) return Result.Failure<string>(carryFrom.Error);
@@ -536,6 +543,26 @@ public sealed class SessionMover : IDisposable
     // The server's answer when it packed nothing for the session (RemoteHosting.ServeWork).
     const string NoWorkPacked = "this server packed no work for that session";
 
+    // Why the target cannot restore the packages of the repository in `folder`, none when it can (BuildNeeds, Deskbar-reports
+    // #173). Asked for an automatic move only, among the refusals that leave the session as it was, so it goes on waiting
+    // where it is and only the trace hears of it (Settle). A server that cannot is left out of the task's next tries, and the
+    // task may be tried again at once, so another server with room gets its turn.
+    async Task<Maybe<string>> CannotBuild(Guid taskId, string folder, MoveTarget target)
+    {
+        var why = BuildNeeds.WhyNot(await BuildNeeds.Of(git, folder),
+            target.Server.Match(
+                id => link.Servers.Find(id).Bind(s => s.Host)
+                    .Bind(host => host.EnvironmentNames is { } names ? Maybe.From<IReadOnlyList<string>>(names.ToList()) : Maybe<IReadOnlyList<string>>.None),
+                () => Maybe.From(BuildNeeds.NamesHere())),
+            target.Label);
+        if (why.HasValue && ui is not null && target.Server.TryGetValue(out var server))
+        {
+            unbuildable = unbuildable.SetItem((taskId, server), ui.Now);
+            busyTried = busyTried.Remove(taskId);
+        }
+        return why;
+    }
+
     // Whether a paired server can take or give a move's work (Deskbar task 203b7362).
     bool Carries(Guid server) => link.Servers.Find(server).Map(s => s.Offers(LinkFeatures.WorkCarry)).GetValueOrDefault(false);
 
@@ -548,6 +575,7 @@ public sealed class SessionMover : IDisposable
         // Every refusal before anything stops (review of PR 3b, finding 6): for another server, the repo as it will clone it.
         // This PC's folder names the repo and the branch; the work itself is the server's, and the leave act checks it is
         // on origin, so this PC's own uncommitted changes and unpushed commits do not count.
+        if (auto.HasValue && await CannotBuild(taskId, session.Folder, target) is { HasValue: true } cannot) return Result.Failure<string>(cannot.Value);
         var hosted = Maybe<HostedFolder>.None;
         if (!target.Here)
         {

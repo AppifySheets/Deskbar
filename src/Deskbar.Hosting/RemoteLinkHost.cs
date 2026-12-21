@@ -601,6 +601,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                     // Remote sessions step 7: what a client needs to open `ssh ... claude attach` on this machine (SshAttach).
                     Login = SshAttach.ThisLogin(),
                     Claude = claudePath(),
+                    // Deskbar-reports #173: which repositories' private packages this machine can restore (BuildNeeds).
+                    EnvironmentNames = BuildNeeds.NamesHere().ToValueList(),
                 },
         };
 

@@ -42,6 +42,15 @@ public sealed class BusyMoveTests
         Assert.Empty(BusyMove.Skipping(Maybe<Guid>.None));
     }
 
+    // Deskbar-reports #173: a server that cannot build the repository is skipped too, so another with room is picked.
+    [Fact]
+    public void A_server_that_cannot_build_the_repository_is_skipped_beside_the_busy_one()
+    {
+        var (host, lacking) = (Guid.NewGuid(), Guid.NewGuid());
+        Assert.Equal(new[] { host, lacking }.Order(), BusyMove.Skipping(host, [lacking, host]).Keys.Order());
+        Assert.Equal([lacking], BusyMove.Skipping(Maybe<Guid>.None, [lacking]).Keys);
+    }
+
     [Fact]
     public void A_session_here_goes_to_the_server_placement_picks()
     {

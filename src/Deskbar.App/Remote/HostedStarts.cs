@@ -461,11 +461,12 @@ public sealed class HostedStarts : IDisposable
     /// nowhere has room (placement says wait). This PC counts only under its overflow line and when a start would launch at
     /// once (ThisPcLoad.WouldWait), as for any auto start.
     /// </summary>
-    public Maybe<MoveTarget> RoomFor(TaskItem task, TaskSession session)
+    /// <param name="cannotBuild">The servers found unable to build the task's repository (SessionMover.CannotBuild), left out.</param>
+    public Maybe<MoveTarget> RoomFor(TaskItem task, TaskSession session, IEnumerable<Guid>? cannotBuild = null)
     {
         var servers = View();
         if (servers.Count == 0 || Wanted(task, session.Folder).Kind != WantedKind.Auto) return Maybe<MoveTarget>.None;
-        var placed = Place(WantedPlace.Auto, session.Folder, clicked: false, BusyMove.Skipping(session.Host), servers);
+        var placed = Place(WantedPlace.Auto, session.Folder, clicked: false, BusyMove.Skipping(session.Host, cannotBuild), servers);
         return BusyMove.TargetOf(placed, session.Host, servers);
     }
 

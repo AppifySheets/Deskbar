@@ -304,16 +304,27 @@ public sealed partial class ClaudeSessions
     /// THE SESSIONS A BUSY MACHINE COULD LET GO (Deskbar task 06a12c6c, Core's BusyMove): the open tasks whose session ended
     /// its turn to wait out a busy machine (BusyMove.Waiting: the soft pause's line, or a command Claude Code stopped for low
     /// memory), with that session. Left out as the busy hold leaves them out: a helper, a session inside a keep-warm round,
-    /// and one with a Deskbar terminal open on its task (Petre may be typing in it). Where it may go is HostedStarts.RoomFor's
-    /// to say; whether it is in a turn after all, SessionMover's own check.
+    /// one with a Deskbar terminal open on its task (Petre may be typing in it), and one with work of its own still running
+    /// (RunsInBackground). Where it may go is HostedStarts.RoomFor's to say; whether it is in a turn after all, SessionMover's own check.
     /// </summary>
     internal IReadOnlyList<(TaskItem Task, TaskSession Session)> WaitingOutBusy() =>
         tasks.Board.Tasks
             .Where(task => task.IsClaudes && task.IsOpen && !task.IsHelper && BusyMove.Waiting(task.StatusLine))
             .Select(task => (Task: task, Session: LatestSession(task)))
-            .Where(pair => pair.Session.HasValue && !InKeepWarm(pair.Session.Value.Id) && !WindowOpenOn(pair.Task.Id))
+            .Where(pair => pair.Session.HasValue && !InKeepWarm(pair.Session.Value.Id) && !WindowOpenOn(pair.Task.Id)
+                && !RunsInBackground(pair.Session.Value))
             .Select(pair => (pair.Task, pair.Session.Value))
             .ToList();
+
+    // A SESSION WITH WORK OF ITS OWN STILL RUNNING STAYS (Deskbar-reports #173): a move ends its process, and a background
+    // command or a Monitor ends with it. SessionMover's "in a turn" refusal covers a subagent (it counts as working,
+    // ClaudeActivity) but not those two, whose session reads idle while they run (BackgroundWork.WaitWords). Asked of
+    // `claude agents`, which lists a session busy until the last job of its own ends (ClaudeAgent.TurnOver), and not of
+    // BackgroundOf: that one reads only the transcript's last 2 MB, so a Monitor launched before them would be missed, which
+    // costs a label there and the job itself here. A session just resumed reads busy for some seconds too; it waits for the
+    // next look. Known only for a session on this PC: one on a server is not in this list.
+    bool RunsInBackground(TaskSession session) =>
+        lastLive.Any(agent => agent.SessionId == session.Id && agent is { HasProcess: true, Busy: true });
 
     /// <summary>
     /// Whether a message of Deskbar's for the task waits in CommentWaker for one of this PC's slots, and only for that
@@ -329,7 +340,8 @@ public sealed partial class ClaudeSessions
     ///   * one the usage holds (WakeWaitsForUsage): a server spends the same account, so moving it frees nothing;
     ///   * one he held by hand (HeldByYou): he wants it to wait;
     ///   * a session on a server already: its wake never waits for this PC's cap (CommentWaker.StartsTurn);
-    ///   * a helper, one inside a keep-warm round, and one with a Deskbar terminal open on its task, as WaitingOutBusy.
+    ///   * a helper, one inside a keep-warm round, one with a Deskbar terminal open on its task, and one with work of its own
+    ///     still running (RunsInBackground), as WaitingOutBusy.
     /// Whether it is in a turn after all, and whether its work can leave, is SessionMover's own check.
     /// </summary>
     internal IReadOnlyList<(TaskItem Task, TaskSession Session)> WaitingForSlot() =>
@@ -341,7 +353,8 @@ public sealed partial class ClaudeSessions
                     && !tasks.WakeWaitsForUsage(task.Id) && !HeldByYou(task.Id))
                 .Select(task => (Task: task, Session: LatestSession(task)))
                 .Where(pair => pair.Session.HasValue && !pair.Session.Value.Hosted
-                    && !InKeepWarm(pair.Session.Value.Id) && !WindowOpenOn(pair.Task.Id))
+                    && !InKeepWarm(pair.Session.Value.Id) && !WindowOpenOn(pair.Task.Id)
+                    && !RunsInBackground(pair.Session.Value))
                 .Select(pair => (pair.Task, pair.Session.Value))
                 .ToList();
 
