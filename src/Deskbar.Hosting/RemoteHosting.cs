@@ -663,6 +663,7 @@ public sealed class RemoteHosting : IDisposable
             // HoldForMove (Deskbar-reports #140): the session's waiter here leaves its inbox for the queued move.
             : request.Kind is HostedActKind.Comment or HostedActKind.Stop or HostedActKind.End or HostedActKind.KeepWarm or HostedActKind.KeepWarmEnd
                     or HostedActKind.AnswerStart or HostedActKind.Screen or HostedActKind.ScreenPress or HostedActKind.RemoteControl
+                    or HostedActKind.SwitchModel
                     or HostedActKind.HoldForMove
                 ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
                     known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text, request.TurnAgeMs,

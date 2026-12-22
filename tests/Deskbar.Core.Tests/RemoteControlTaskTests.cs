@@ -1821,6 +1821,8 @@ public partial class RemoteControlTaskTests
              "stop-claude <id>",
              // Task 423db406: the mode menu's twin.
              "mode <id> manual|acceptEdits|plan|auto|bypass",
+             // Task 86347515: the model menu's twin.
+             "model <id> opus|fable|sonnet|haiku",
              // Deskbar-reports #32: End and End all sessions' twin.
              "end-sessions <id> [<session>]",
              // Server-first placement PR 3b: the menus' "Restart on" twin.
@@ -1932,6 +1934,8 @@ public partial class RemoteControlTaskTests
             StopTurn = t => StopRefusal is { } refusal ? Result.Failure(refusal) : Done($"stop-turn:{t.Title}"),
             // `task mode` (task 423db406): the fake records the mode asked for.
             SwitchMode = (t, mode) => Done($"mode:{t.Title}:{mode}"),
+            // `task model` (task 86347515): the fake records the model asked for.
+            SwitchModel = (t, model) => Done($"model:{t.Title}:{model.Alias}"),
             // The session line's and the manager page's Compact and Clear (task 3cd6deba): each records its call.
             CompactSession = (t, session) => Done($"compact:{t.Title}:{session}"),
             ClearSession = (t, session) => Done($"clear:{t.Title}:{session}"),
@@ -2073,6 +2077,21 @@ public partial class RemoteControlTaskTests
 
     // Task 423db406: `task mode <id> <mode>`, the mode menu's twin, reaches the app with the mode by any of its names; an
     // unknown mode is refused and calls nothing.
+    [Fact]
+    public void Task_model_switches_the_sessions_model_through_the_app()
+    {
+        var manager = Started();
+        var id = tasks.Create("Fix the bar", Maybe<Guid>.None,
+            new TaskSession("884c127f-9633-40eb-bed7-593800bca40f", @"C:\repos\Deskbar", clock, Maybe<DateTimeOffset>.None)).Value.Id;
+        var commands = new FakeSessionCommands { Tasks = tasks };
+
+        Ok(RunWith(manager, commands, "task", "model", id.ToString()[..6], "sonnet"));
+        var unknown = RunWith(manager, commands, "task", "model", id.ToString()[..6], "gpt");
+        Assert.Equal(ControlReply.Failed, unknown.ExitCode);
+        Assert.Contains("opus, fable, sonnet, haiku", unknown.Output);
+        Assert.Equal(["model:Fix the bar:sonnet"], commands.Calls);
+    }
+
     [Fact]
     public void Task_mode_switches_the_sessions_mode_through_the_app()
     {

@@ -1288,7 +1288,9 @@ Every session Deskbar starts on a task names its model, so it does not follow wh
 settings hold that day: Opus until you choose another with `deskbar.cmd claude-model <name>` (an alias such as
 `sonnet` or `fable`, or a model's full name; without a name it says what is set), and
 `deskbar.cmd task start <id> --model <name>` picks one for a single session. A session keeps the model it
-started with when it is resumed. Every session Deskbar starts on a task also compacts its conversation once it
+started with when it is resumed, and an alias follows Anthropic's releases: a session on `opus` wakes on the newest Opus. A
+task's page names the model at the left under the comment box, and a click there, or `deskbar.cmd task model <id> <name>`,
+changes it for that session. Every session Deskbar starts on a task also compacts its conversation once it
 reaches 400K tokens rather than near the 1M models' full window. It used to be 200K, but measured against the
 usage meter, re-reading a long conversation costs next to nothing toward your 5-hour limit while writing it to the
 cache again after each compaction is what counts, so a busy session compacting every few minutes at 200K used more

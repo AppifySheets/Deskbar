@@ -121,7 +121,7 @@ public static class ResumeCompaction
     public const string CompactModel = "sonnet";
 
     /// <summary>The model id <see cref="CompactModel"/> stands for today, to price it (ClaudePrices).</summary>
-    public const string CompactModelId = "claude-sonnet-5-5";
+    public const string CompactModelId = "claude-sonnet-5-6";
 
     /// <summary>
     /// How long the compaction may take. 22 s was measured for 202K tokens; five minutes leaves room for 500K and a slow API,

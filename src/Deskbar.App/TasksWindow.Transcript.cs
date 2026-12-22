@@ -88,6 +88,8 @@ public partial class TasksWindow
         progressPanel?.Show(null, [], false);
         modeLineTask = null;
         ShowModeLine();
+        modelLineTask = null;
+        ShowModelLine();
     }
 
     // WHAT CLAUDE IS DOING NOW (task e89c5fa8): one panel per window, docked above the comment box by DockBottom and moved
@@ -220,7 +222,12 @@ public partial class TasksWindow
         // tab is a task page's only: the manager has its own terminal window.
         ShowProgress(transcript);
         // The mode pill on the box's tick row (task 423db406, task afeee4ef): the transcript's word on the mode, in place (TasksWindow.SessionMode.cs).
-        if (!managerPage) ShowModeLine();
+        if (!managerPage)
+        {
+            ShowModeLine();
+            // And the model's at the row's other end (task 86347515), from the same read.
+            ShowModelLine();
+        }
         // A finished task's turn started or ended since its page was drawn (task 6664f5e3): the header's words and the Close
         // row follow the chat. Posted, as the manager's redraw above, since this can run inside a draw; checked again when
         // it runs. The signature carries the turn (InboxPageSignature), so the redraw is not skipped as unchanged.

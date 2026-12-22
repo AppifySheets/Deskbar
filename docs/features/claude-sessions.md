@@ -309,6 +309,16 @@ Deskbar can switch only a background session it can attach to. In these cases th
 
 Sessions Deskbar starts are started with `--allow-dangerously-skip-permissions`, which only adds bypass permissions to the Shift+Tab cycle. They still start in your own default mode. A session started before this change has no bypass in its cycle, and picking Bypass permissions there fails with that reason.
 
+### The session's model
+
+At the other end of that row, on the left, a pill names the model the session runs on, such as "Opus 5.6" ([Deskbar task 86347515](https://deskbar.app/task#86347515-9864-4a25-8d40-eab2de1a27ad)). It reads the name from the session's own conversation, so it is there for a session on a paired server and for one that is asleep, and it follows a `/model` typed in a terminal.
+
+Deskbar starts sessions on "the newest Opus" (or whatever `deskbar.cmd claude-model` says), not on a numbered version. When Anthropic releases a new version, new sessions use it at once and sleeping ones move to it at their next wake, as long as Claude Code on that PC is recent enough to know it. A session moved to another machine is the exception: it stays on the exact version it had, until you pick a model for it.
+
+Click the pill to put the session on another model: Opus, Fable, Sonnet or Haiku, always the newest version of each. It changes this session only, not the default for your new sessions, and the session keeps the model when it is stopped and woken. It works in the middle of a turn. Claude then reads the whole conversation again on the new model, which on a long one uses a noticeable piece of your limits. If the switch fails, the task's thread says why. `deskbar.cmd task model <id> sonnet` does the same from a script.
+
+The pill has no small arrow, and its tooltip says why, when the model cannot be changed from the page: the session is not running, it is in VS Code or a terminal of its own, a terminal window is open on it, a question waits in it, or the server it runs on has an older Deskbar.
+
 ### Your comments wake the session
 
 While it is on, a comment you post on a Claude task reaches that task's session and wakes it if it sits idle, so you can hand it a screenshot or a correction from the tasks panel without finding its window. A comment goes to one session: the task's live one, or else its newest. How it gets there depends on the session:

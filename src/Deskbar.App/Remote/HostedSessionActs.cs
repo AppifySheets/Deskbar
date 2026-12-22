@@ -97,6 +97,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             HostedActKind.Screen => Screen(request),
             HostedActKind.ScreenPress => ScreenPress(request),
             HostedActKind.RemoteControl => RemoteControlOn(request),
+            HostedActKind.SwitchModel => SwitchModel(request),
             var other => Task.FromResult(Result.Failure<HostedActOutcome>($"unknown act {other}")),
         });
 
@@ -934,7 +935,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // dialog still up mid-press and ask again, and a second hidden attach beside the first would fight it for the session.
         if (pressing.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("an answer is already being pressed in that session.");
         // Nor beside Remote Control's hidden attach (task c1c2d155), which the press's attach would take the session from.
-        if (switching.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("Remote Control is being turned on in that session: try again in a moment.");
+        if (switching.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>(SwitchUnderWay);
         pressing = pressing.Add(request.SessionId);
         try
         {
@@ -968,7 +969,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     // typing waits seconds, so it runs on the pool, never holding the UI thread; one per session at a time, as a press.
     async Task<Result<HostedActOutcome>> RemoteControlOn(HostedActRequest request)
     {
-        if (switching.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("Remote Control is already being turned on in that session.");
+        if (switching.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>(SwitchUnderWay);
         // One hidden attach per session (review of the branch): not beside a press of an answer, whose keys it would take.
         if (pressing.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("an answer is being pressed in that session: try again in a moment.");
         // The list shows a compaction's own `claude -p` run as the session with a process (see `compacting`), and an attach by
@@ -1003,7 +1004,44 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         }
     }
 
-    // The sessions Remote Control is being turned on in. UI thread only (Carry's `ui`; the awaits come back to it).
+    // The person picked a model on the session's page (Deskbar task 86347515): the picker is worked here as this PC works it for a
+    // session of its own (ClaudeTaskActions.SwitchModel, ModelSwitch), under the rules Remote Control has above.
+    async Task<Result<HostedActOutcome>> SwitchModel(HostedActRequest request)
+    {
+        if (!SessionModels.FromName(request.Text).TryGetValue(out var model)) return Result.Failure<HostedActOutcome>($"this server does not know the model {request.Text}");
+        if (switching.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>(SwitchUnderWay);
+        if (pressing.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("an answer is being pressed in that session: try again in a moment");
+        if (compacting.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("the session is being compacted before a comment wakes it: try again in a moment");
+        switching = switching.Add(request.SessionId);
+        try
+        {
+            var listed = await Listed();
+            if (listed.TryFirst(agent => agent.SessionId == request.SessionId) is not { HasValue: true } found || !found.Value.HasProcess)
+                return Result.Failure<HostedActOutcome>("the session is not running on that PC now: comment on the task to wake it, then try again");
+            if (found.Value.WaitsOnPrompt) return Result.Failure<HostedActOutcome>(ModelSwitch.QuestionWaits);
+            var shortId = ShortIdOf(request, listed);
+            var folder = request.Folder.Length > 0 ? request.Folder : null;
+            trace($"hosted acts: {request.SessionId} to {model.Name}");
+            var switched = await Task.Run(async () =>
+            {
+                var attached = attach(shortId, folder);
+                if (attached.IsFailure) return Result.Failure<string>($"the session could not be attached to ({attached.Error})");
+                using var terminal = attached.Value;
+                // No hook here tells of a dialog in a hosted session, so only the screen checks in ModelSwitch guard the keys.
+                return await ModelSwitch.To(terminal, model, delay => Task.Delay(delay));
+            });
+            trace($"hosted acts: {request.SessionId} to {model.Name}: {(switched.IsSuccess ? switched.Value : switched.Error)}");
+            return switched.Map(_ => new HostedActOutcome(HostedActRoad.ModelSwitched));
+        }
+        finally
+        {
+            switching = switching.Remove(request.SessionId);
+        }
+    }
+
+    const string SwitchUnderWay = "Deskbar is already switching something in that session (Remote Control or its model): try again in a moment.";
+
+    // The sessions Remote Control is being turned on in, or whose model is being changed: one hidden attach per session. UI thread only (Carry's `ui`; the awaits come back to it).
     ImmutableHashSet<string> switching = ImmutableHashSet<string>.Empty;
 
     static string ShortIdOf(HostedActRequest request, IReadOnlyCollection<ClaudeAgent> listed) =>

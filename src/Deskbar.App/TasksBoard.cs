@@ -170,6 +170,9 @@ public sealed partial class TasksBoard : IDisposable
     // None (the tests, a copy without Claude): no line.
     readonly Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf;
     readonly Func<TaskItem, string, SessionMode, Result>? switchMode;
+    // The model's pill beside it and its menu (task 86347515; ClaudeTaskActions.ModelOf and SwitchModel in the app). None: no pill.
+    readonly Func<TaskItem, string, Maybe<string>, SessionModelView?>? sessionModelOf;
+    readonly Func<TaskItem, string, ModelChoice, Result>? switchModel;
     // "Start anyway" and "Hold" on a line's menu (task baf83d68): whether each applies (the App's ClaudeSessions.WaitsToGo
     // and .CanHold) and the act itself (ClaudeTaskActions.StartAnyway and .Hold, the twins of `task start <id> --anyway`
     // and `task hold <id>`). None (the tests): neither item.
@@ -512,6 +515,8 @@ public sealed partial class TasksBoard : IDisposable
         Func<TaskItem, int>? endable = null, Func<TaskItem, Maybe<string>, Result<int>>? endSessions = null,
         Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf = null,
         Func<TaskItem, string, SessionMode, Result>? switchMode = null,
+        Func<TaskItem, string, Maybe<string>, SessionModelView?>? sessionModelOf = null,
+        Func<TaskItem, string, ModelChoice, Result>? switchModel = null,
         Func<Guid, Task<Result>>? startSortOut = null,
         Func<Guid, Maybe<string>>? machineOf = null, Func<IReadOnlyList<Guid>>? servers = null,
         Func<TaskItem, IReadOnlyList<MoveTarget>>? restartTargets = null, Func<TaskItem, string, Result<string>>? restartOn = null,
@@ -538,6 +543,8 @@ public sealed partial class TasksBoard : IDisposable
         this.servers = servers ?? (() => []);
         this.sessionModeOf = sessionModeOf;
         this.switchMode = switchMode;
+        this.sessionModelOf = sessionModelOf;
+        this.switchModel = switchModel;
         this.endSessions = endSessions;
         this.endable = endSessions is null ? _ => 0 : endable ?? (_ => 0);
         this.goPastReserve = goPastReserve ?? ((_, _) => true);
@@ -826,6 +833,11 @@ public sealed partial class TasksBoard : IDisposable
                 tasks.Board.Tasks.TryFirst(t => t.Id == id).Map(task => sessionModeOf(task, session, fromTranscript)).GetValueOrDefault(),
             SwitchMode = switchMode is null ? null : (id, session, mode) => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
                 .ToResult($"No task with id {id}").Bind(task => switchMode(task, session, mode)), id),
+            // The model's pill (task 86347515), the same way.
+            SessionModelOf = sessionModelOf is null ? null : (id, session, fromTranscript) =>
+                tasks.Board.Tasks.TryFirst(t => t.Id == id).Map(task => sessionModelOf(task, session, fromTranscript)).GetValueOrDefault(),
+            SwitchModel = switchModel is null ? null : (id, session, model) => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
+                .ToResult($"No task with id {id}").Bind(task => switchModel(task, session, model)), id),
             // Start anyway and Hold (task baf83d68): a refusal shows on the task's line, how it went lands in its thread.
             StartAnyway = startAnyway is null ? null : id => Report(tasks.Board.Tasks.TryFirst(t => t.Id == id)
                 .ToResult($"No task with id {id}").Bind(startAnyway), id),
@@ -4745,6 +4757,15 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>The mode line's menu: switch the task's session to this mode (task 423db406). Null: the line opens no menu.</summary>
     public Action<Guid, string, SessionMode>? SwitchMode { get; init; }
+
+    /// <summary>
+    /// The model's pill under a task page's comment box (task 86347515): what it shows of the session the page follows, given
+    /// the task, the session and the model the page's transcript last named; null for no pill. Null in the tests.
+    /// </summary>
+    public Func<Guid, string, Maybe<string>, SessionModelView?>? SessionModelOf { get; init; }
+
+    /// <summary>The model menu: put the task's session on this model (task 86347515). Null: the pill opens no menu.</summary>
+    public Action<Guid, string, ModelChoice>? SwitchModel { get; init; }
 
     /// <summary>
     /// Posts a comment with "Stop Claude's turn and send now" ticked (task 060f6502): the task's working background

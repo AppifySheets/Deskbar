@@ -471,6 +471,10 @@ public static class HostedActKind
     // job's state.json already names a bridge; done, the road is RemoteControlOn and HostedActDone.Link the session's
     // claude.ai page. Sent only to a server that lists LinkFeatures.RemoteControl.
     public const string RemoteControl = "remote-control";
+    // Deskbar task 86347515: put the running session on another model, for that session only (ModelSwitch there, through a
+    // hidden attach). Text is the alias (ModelChoice.Alias: "opus", "sonnet"). Done: the road is ModelSwitched; the page reads
+    // the new name from the session's mirrored transcript. Sent only to a server that lists LinkFeatures.SwitchModel.
+    public const string SwitchModel = "switch-model";
     // Deskbar-reports #140, #141 and #142: the session asked to move to another machine once its turn ends (`task restart
     // --after-turn`), and the client queued the move. The server marks it as leaving (CommentInbox.MarkLeaving), so the
     // Stop's waiter there does not wake it with words that reached its inbox before the queue: they wait for the leave
@@ -515,6 +519,8 @@ public static class HostedActRoad
     public const string Pressed = "pressed";
     // Deskbar task c1c2d155: Remote Control is on in the session (HostedActKind.RemoteControl), HostedActDone.Link its page.
     public const string RemoteControlOn = "remote-control-on";
+    // Deskbar task 86347515: the session runs on the model asked for (HostedActKind.SwitchModel).
+    public const string ModelSwitched = "model-switched";
     // HostedActKind.HoldForMove carried out: the session is marked as leaving (Deskbar-reports #140).
     public const string Held = "held";
     // Refused: the server did nothing (Error says why).
@@ -771,6 +777,10 @@ public static class LinkFeatures
     // Deskbar task c1c2d155: the server carries out HostedActKind.RemoteControl and answers with the session's claude.ai
     // link (HostedActDone.Link). Listed by the server; for an older one the task window says it cannot, and asks nothing.
     public const string RemoteControl = "remote-control";
+
+    // Deskbar task 86347515: the server carries out HostedActKind.SwitchModel. Listed by the server; for an older one the
+    // page still shows the model, and its pill says why it cannot be changed.
+    public const string SwitchModel = "switch-model";
 
     // Deskbar-reports #140, #141 and #142: the server holds a session's waiter for a queued move (HostedActKind.HoldForMove)
     // and hands the session's unread words back with its leave (HostedActDone.Unread). Listed by the server.

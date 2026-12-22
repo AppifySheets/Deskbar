@@ -587,6 +587,8 @@ public partial class TasksWindow : Window
         // The mode pill on a page's box foot follows every view, drawn or not (task 423db406): a hook's mode, or a switch
         // starting or ending, pulses the board without changing anything the page's signature holds. In place, no draw.
         ShowModeLine();
+        // The model's pill at the other end of that row, for the same reason (task 86347515).
+        ShowModelLine();
         // The working line follows every view too (Deskbar task 05ff383d): a compaction or a wake beginning or ending
         // pulses the board and changes nothing the page's signature holds, and a session that is not live has no poll
         // bringing anything new. In place, no draw.
@@ -3645,7 +3647,8 @@ public partial class TasksWindow : Window
         edge.Child = inside;
         // The foot row, always built (task afeee4ef): a task page's mode pill joins it there (DockBottom, ModeLineFor). Its
         // first place held the "Stop Claude's turn and send now" tick until Deskbar task 7db38826 made that a button in the
-        // box (StopAndSendInBox); a collapsed Border keeps the place, so the pill stays second and at the right end.
+        // box (StopAndSendInBox); a collapsed Border keeps the place, so the pill stays second and at the right end. On a task's
+        // page the model's pill takes that first place (task 86347515, DockBottom, ModelLineFor).
         var foot = new CommentFootRow { Children = { new Border { Visibility = Visibility.Collapsed } } };
         commentFeet[id] = foot;
         return new StackPanel

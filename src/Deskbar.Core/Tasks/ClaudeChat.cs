@@ -314,9 +314,16 @@ public static class ClaudeChat
                 var startsBefore = main.TurnStarts;
                 switch (type.GetString())
                 {
-                    case "assistant": AddAssistant(lane, root); break;
+                    case "assistant":
+                        if (ReferenceEquals(lane, main)) NoteModel(root);
+                        AddAssistant(lane, root);
+                        break;
                     case "user":
-                        if (ReferenceEquals(lane, main)) NoteIntake(root);
+                        if (ReferenceEquals(lane, main))
+                        {
+                            NoteIntake(root);
+                            NoteModelSet(root);
+                        }
                         AddUser(lane, root);
                         break;
                     case "attachment": AddQueued(lane, root); AddSessionStart(lane, root); break;
@@ -357,7 +364,7 @@ public static class ClaudeChat
         /// <summary>Whether Claude is in a turn, since when, its tokens and its to-do list (ChatProgress), from the lane Snapshot shows.</summary>
         public ChatProgress Progress() => Shown.Progress() with
         {
-            Mode = mode, LastTurn = lastTurn ?? Maybe<string>.None, Intakes = intakes.ToList(),
+            Mode = mode, Model = model, LastTurn = lastTurn ?? Maybe<string>.None, Intakes = intakes.ToList(),
         };
 
         // WHEN THE SESSION TOOK DESKBAR'S WORDS (Deskbar task d62800e6, "my message was before claude's"): the timestamp of
@@ -395,6 +402,23 @@ public static class ClaudeChat
 
         // The last permission mode the transcript named, none before one (see the "permission-mode" case).
         Maybe<SessionMode> mode;
+
+        // The model of the main conversation, by whichever came last (task 86347515, SessionModels has the why): a reply's own
+        // model, or a `/model` in the session. A subagent's replies are on a model of their own and never count.
+        Maybe<string> model;
+
+        void NoteModel(JsonElement root)
+        {
+            if (root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object)
+                SessionModels.NameOf(Str(message, "model")).Tap(found => model = found);
+        }
+
+        void NoteModelSet(JsonElement root)
+        {
+            if (root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object
+                && message.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.String)
+                SessionModels.SetIn(content.GetString()).Tap(found => model = found);
+        }
 
         Lane Shown => main.Count > 0 || side.Count == 0 ? main : side;
 
@@ -1353,6 +1377,9 @@ public sealed record ChatProgress(bool Working, Maybe<DateTimeOffset> Since, lon
     /// </summary>
     public Maybe<SessionMode> Mode { get; init; }
 
+    /// <summary>The model the session runs on as its transcript last named it ("Opus 5.6", SessionModels), none before a reply.</summary>
+    public Maybe<string> Model { get; init; }
+
     /// <summary>
     /// The id ("uuid") of the main conversation's last user or assistant entry, the one ClaudeTranscript.LastTurnId names
     /// and TaskSession.StoppedTurn keeps for a turn the Stop button ended (task 1d876eae). The page compares the two to end
@@ -1370,7 +1397,7 @@ public sealed record ChatProgress(bool Working, Maybe<DateTimeOffset> Since, lon
     // By value, the plan and the background included: the page compares two polls' progress to know whether to draw again.
     public bool Equals(ChatProgress? other) =>
         other is not null && Working == other.Working && Since == other.Since && OutputTokens == other.OutputTokens && Plan.SequenceEqual(other.Plan)
-        && StepCount == other.StepCount && Background.SequenceEqual(other.Background) && Mode == other.Mode && LastTurn == other.LastTurn
+        && StepCount == other.StepCount && Background.SequenceEqual(other.Background) && Mode == other.Mode && Model == other.Model && LastTurn == other.LastTurn
         && Intakes.SequenceEqual(other.Intakes);
 
     public override int GetHashCode() => HashCode.Combine(Working, Since, OutputTokens, Plan.Count, Background.Count);

@@ -3761,6 +3761,15 @@ public partial class App : Application
                 // And Phone on such a session's line turns on Remote Control on the server (Deskbar task c1c2d155).
                 HostedRemoteControl = (taskId, session) => hostedActs?.RemoteControlOn(taskId, session)
                     ?? Task.FromResult(Result.Failure<string>("Deskbar is still starting up")),
+                // And the model menu on such a session's page (task 86347515).
+                // The server's rows say what this PC's own list says for a session here: ended, or waiting on a question.
+                HostedModelBlocked = session => hostedActs is not { } acts ? "Deskbar is still starting up"
+                    : acts.ModelBlocked(session).TryGetValue(out var why) ? why
+                    : session.Host.HasValue && hostedStarts?.EndedOn(session.Host.Value, session.Id) == true ? ClaudeTaskActions.ModelAsleep
+                    : hostedStarts?.WaitsOnDialog(session) == true ? ClaudeTaskActions.ModeQuestionWaits
+                    : Maybe<string>.None,
+                HostedSwitchModel = (taskId, session, model) => hostedActs?.SwitchModel(taskId, session, model)
+                    ?? Task.FromResult(Result.Failure("Deskbar is still starting up")),
                 // Open Claude on a hosted session (remote sessions step 7): ssh to its server and `claude attach` there.
                 HostedAttach = HostedAttachTarget,
                 HostedSsh = HostedSshTarget,
@@ -4844,6 +4853,9 @@ public partial class App : Application
                 // The mode line under a page's comment box and its menu (task 423db406, ClaudeTaskActions.ModeOf, SwitchMode).
                 sessionModeOf: (task, session, fromTranscript) => claudeActions?.ModeOf(task, session, fromTranscript),
                 switchMode: (task, session, mode) => claudeActions?.SwitchMode(task, session, mode) ?? Result.Failure(ClaudeActionsNotReady),
+                // The model's pill at the row's other end (task 86347515, ClaudeTaskActions.ModelOf, SwitchModel).
+                sessionModelOf: (task, session, fromTranscript) => claudeActions?.ModelOf(task, session, fromTranscript),
+                switchModel: (task, session, model) => claudeActions?.SwitchModel(task, session, model) ?? Result.Failure(ClaudeActionsNotReady),
                 // Working by its subagents alone (Deskbar task a4094a85): the page says "Claude's agents are working".
                 throughAgents: task => claudeActions?.WorksThroughAgents(task) ?? false,
                 // Idle, waiting on a command or a Monitor of its own (Deskbar task a4094a85): the page names the wait.

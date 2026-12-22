@@ -184,12 +184,13 @@ public static class ClaudeUsage
 /// for what uses up the plan's limits.
 /// </summary>
 /// <remarks>
-/// Taken from the Claude API reference bundled with Claude Code 2.1.332 (models table cached 2026-11-03), not from memory:
+/// Taken from the Claude API reference bundled with Claude Code 2.1.332 (models table cached 2026-11-03), and the 5.6 rows, which
+/// cost what the 5.5 ones do, from 2.1.355's (cached 2026-12-10), not from memory:
 /// input and output per model; cache reads at 0.1x input except where the reference names a price (Fable 5.2 and Opus 5.5
 /// $0.20, Fable 5.1 $0.25, Fable 5 $1, Sonnet 5.5 $0.10); cache writes at 1.25x input for the 5-minute lifetime and 2x for
 /// the 1-hour one; fast mode at 2x (Opus 5.5 $8/$40, Fable 5.2 $16/$80). Haiku 5.5 costs five times as much past a
 /// 100K prompt ($0.50/$2.50). Its cache read is not listed and is taken as 0.1x. A model this table does not know is priced as the
-/// current model of its family, and one of no known family as Opus 5.5, so a new model still counts, roughly. When
+/// current model of its family, and one of no known family as Opus 5.6, so a new model still counts, roughly. When
 /// Anthropic changes a price, change the row: stored task costs keep the dollars they were computed with.
 /// </remarks>
 public static class ClaudePrices
@@ -199,17 +200,17 @@ public static class ClaudePrices
 
     // Matched as a substring of the model id, so a platform prefix ("anthropic.", "us.anthropic.") or a date suffix
     // ("-20251101") does not stop the match, but NOT where a further version number follows (VersionContinues): "opus-5"
-    // must not price "opus-5-5" or an unknown "opus-5-6", which goes to its family's current model instead.
+    // must not price "opus-5-6" or an unknown "opus-5-7", which goes to its family's current model instead.
     static readonly IReadOnlyList<(string Id, Rate Rate)> Rates =
     [
         ("fable-5-2", new(8m, 40m, 0.20m)), ("mythos-5-2", new(8m, 40m, 0.20m)),
         ("fable-5-1", new(10m, 50m, 0.25m)), ("mythos-5-1", new(10m, 50m, 0.25m)),
         ("fable-5", new(10m, 50m, 1m)), ("mythos-5", new(10m, 50m, 1m)),
-        ("opus-5-5", new(4m, 20m, 0.20m)), ("opus-5", new(5m, 25m, 0.5m)),
+        ("opus-5-6", new(4m, 20m, 0.20m)), ("opus-5-5", new(4m, 20m, 0.20m)), ("opus-5", new(5m, 25m, 0.5m)),
         ("opus-4-8", new(5m, 25m, 0.5m)), ("opus-4-7", new(5m, 25m, 0.5m)), ("opus-4-6", new(5m, 25m, 0.5m)),
         ("opus-4-5", new(5m, 25m, 0.5m)), ("opus-4-1", new(15m, 75m, 1.5m)), ("opus-4", new(15m, 75m, 1.5m)),
         ("3-opus", new(15m, 75m, 1.5m)),
-        ("sonnet-5-5", new(2m, 10m, 0.10m)), ("sonnet-5", new(2m, 10m, 0.2m)),
+        ("sonnet-5-6", new(2m, 10m, 0.10m)), ("sonnet-5-5", new(2m, 10m, 0.10m)), ("sonnet-5", new(2m, 10m, 0.2m)),
         ("sonnet-4-6", new(3m, 15m, 0.3m)), ("sonnet-4-5", new(3m, 15m, 0.3m)), ("sonnet-4", new(3m, 15m, 0.3m)),
         ("3-7-sonnet", new(3m, 15m, 0.3m)), ("3-5-sonnet", new(3m, 15m, 0.3m)),
         ("haiku-5-5", new(0.10m, 0.50m, 0.01m)), ("haiku-4-5", new(1m, 5m, 0.1m)),
@@ -218,7 +219,7 @@ public static class ClaudePrices
 
     // The current model of each family, for an id the table does not know.
     static readonly IReadOnlyList<(string Family, string Id)> Families =
-        [("fable", "fable-5-2"), ("mythos", "mythos-5-2"), ("opus", "opus-5-5"), ("sonnet", "sonnet-5-5"), ("haiku", "haiku-5-5")];
+        [("fable", "fable-5-2"), ("mythos", "mythos-5-2"), ("opus", "opus-5-6"), ("sonnet", "sonnet-5-6"), ("haiku", "haiku-5-5")];
 
     // A row's id matches only where no "-<one or two digits>" follows it: that would be a minor version the row is not.
     // An eight-digit date suffix is not a version.
@@ -235,7 +236,7 @@ public static class ClaudePrices
         return Rates.Where(r => Regex.IsMatch(id, Regex.Escape(r.Id) + VersionContinues)).Select(r => r.Rate).FirstOrDefault()
             ?? Families.Where(f => id.Contains(f.Family, StringComparison.Ordinal))
                 .Select(f => Rates.First(r => r.Id == f.Id).Rate).FirstOrDefault()
-            ?? Rates.First(r => r.Id == "opus-5-5").Rate;
+            ?? Rates.First(r => r.Id == "opus-5-6").Rate;
     }
 
     /// <summary>What one call would cost on the API, in US dollars.</summary>
