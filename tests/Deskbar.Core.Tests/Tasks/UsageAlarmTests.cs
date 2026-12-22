@@ -83,6 +83,46 @@ public sealed class UsageAlarmTests
         Assert.Contains("big", runaway.Summary);
     }
 
+    // Deskbar-reports #188: one typed prompt into a session idle for hours reloads its whole context once. That is no
+    // runaway, at any size; what the turn spends after it still counts, and so does a second reload.
+    [Fact]
+    public void One_cold_resume_the_user_typed_is_no_runaway_but_what_follows_it_counts()
+    {
+        DigestCall Typed(string key, int minutesAgo, long written, long read = 0) =>
+            new("cold", Call(key, At.AddMinutes(-minutesAgo), written, read), WakeLedger.Typed, Maybe<DateTimeOffset>.None);
+        AlarmCheck Runaway(params DigestCall[] calls) => Of(UsageAlarm.Check(Input(calls), null), UsageSignal.Runaway);
+
+        var resumed = Runaway(Typed("r", 5, 1_000_000), Typed("next", 4, 59_000, 1_000_000));
+        Assert.False(resumed.Tripped);
+        // 59K at $8 a million is $0.472, 0.4 of a point.
+        Assert.Equal("one session spent 0.4 points in 15 minutes (cold), besides one cold reload of 1000K tokens in a turn you started, not counted",
+            resumed.Summary);
+        Assert.Equal(59_000, resumed.Spent!.Spent.Written);
+
+        // The turn goes on to write 900K in warm calls: $7.20, 6.1 points.
+        Assert.True(Runaway([Typed("r", 9, 400_000), .. Enumerable.Range(0, 9).Select(i => Typed($"w{i}", 8 - i / 2, 100_000, 400_000))]).Tripped);
+        // A big file read into a small session at work is no resume: it made a call two minutes before.
+        Assert.True(Runaway(Typed("small", 7, 40_000), Typed("file", 5, 1_000_000, 40_000)).Tripped);
+        // Two cold reloads both count, and so does one in a turn Deskbar woke.
+        Assert.True(Runaway(Typed("r1", 9, 500_000), Typed("r2", 3, 500_000)).Tripped);
+        Assert.True(Runaway(Typed("r", 5, 1_000_000) with { Cause = "queued-start" }).Tripped);
+    }
+
+    // Report #188: the rate can come from the window before and be far off this one's, so the words say so, and the trip
+    // carries what it counted for the digest to price again.
+    [Fact]
+    public void A_burn_at_the_rate_of_the_window_before_says_so_and_its_trip_carries_the_spend()
+    {
+        var before = UsageReckoning.RateFor(Maybe<ReckoningRate>.None, Maybe.From(new ReckoningRate(0.51m, "learned over 40 min and 9 points")));
+        var burn = Of(UsageAlarm.Check(Input(Morning()) with { Rate = before }, null), UsageSignal.FastBurn);
+
+        Assert.EndsWith(", at the rate of the window before", burn.Summary);
+        var trip = UsageAlarm.TripOf(burn, At);
+        Assert.Equal(before, trip.Spent!.Rate);
+        Assert.Equal(3_200_000, trip.Spent.Spent.Written);
+        Assert.Contains("at $0.51 a point (learned in the window before), so the digest's points", UsageInvestigations.FurtherTrip(trip, TimeZoneInfo.Utc));
+    }
+
     // Deskbar task 45dfd9b3: the storm holds only Deskbar's own roads, so it counts only reloads in turns Deskbar woke.
     // On 2026-12-12 five reloads in sessions Petre typed into held three queued tasks at 56% of the window.
     [Fact]

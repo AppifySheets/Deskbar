@@ -223,6 +223,32 @@ public sealed class UsageAuditTests
         Assert.Equal(UsageAudit.PointsOf(500_000), report.Pace.YoursPast, 6);
     }
 
+    // Deskbar-reports #188: an automatic compaction is in the transcript only, so it is counted from there; the one Deskbar
+    // ran is in the usage log and the transcript both, and counts once.
+    [Fact]
+    public void Compactions_missing_from_the_usage_log_are_counted_from_the_transcripts()
+    {
+        static string Line(string id, DateTimeOffset at, long before, bool sidechain = false) =>
+            $$$"""{"isSidechain":{{{(sidechain ? "true" : "false")}}},"type":"system","subtype":"compact_boundary","compactMetadata":{"trigger":"auto","preTokens":{{{before}}}},"timestamp":"{{{at.UtcDateTime:O}}}","uuid":"{{{id}}}"}""";
+        var auto = ClaudeUsage.CompactionsOf(
+            [Line("x", At(19, 52), 400_000), Line("x", At(19, 52), 400_000), Line("sub", At(19, 52), 90_000, sidechain: true), "{\"type\":\"user\"}"]);
+        Assert.Equal([new CompactBoundary("x", At(19, 52), 400_000, Automatic: true)], auto);
+
+        var ran = new CompactBoundary("ran", At(19, 31), 180_000);
+        var late = new CompactBoundary("late", To.AddMinutes(1), 1);
+        var input = Evening() with { Boundaries = [("d1", auto[0]), ("c1", ran), ("a1", late)] };
+        var report = UsageAudit.Build(input);
+
+        int Of(string task) => report.ByTask.Single(r => r.Label.StartsWith(task, StringComparison.Ordinal)).Compactions;
+        Assert.Equal((1, 1, 0), (Of("dddddddd"), Of("cccccccc"), Of("aaaaaaaa")));
+        Assert.Equal((1, 1, 400_000L), (report.Compaction.Count, report.Compaction.Unlogged, report.Compaction.UnloggedBefore));
+        Assert.Contains("The transcripts record 1 more, 1 of them automatic, from 400K of context.",
+            UsageAudit.Markdown(report, "Usage audit", TimeZoneInfo.Utc));
+
+        // Its session made no call in the range, so the audit does not know it: the size in the log's line still matches.
+        Assert.Empty(UsageAudit.UnloggedCompactions(Evening() with { Boundaries = [("gone", ran)] }));
+    }
+
     [Fact]
     public void The_markdown_says_what_a_person_needs()
     {

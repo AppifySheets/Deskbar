@@ -48,6 +48,9 @@ public sealed record UsageCall(
     public decimal Dollars => ClaudePrices.DollarsOf(this);
 }
 
+/// <summary>One compaction as a transcript records it: the line's uuid, when, the context's tokens before it (0 when not said), and whether Claude Code ran it by itself.</summary>
+public sealed record CompactBoundary(string Key, DateTimeOffset At, long Before, bool Automatic = false);
+
 public static class ClaudeUsage
 {
     /// <summary>
@@ -128,6 +131,39 @@ public static class ClaudeUsage
                 : state.Pending && CallOf(line) is { HasValue: true } call ? (state.Keys.Add(call.Value.Key), false)
                 : state);
         return (keys, stillPending);
+    }
+
+    /// <summary>
+    /// The compactions these transcript lines record, each once (Deskbar-reports #188): Claude Code writes a compact_boundary
+    /// for its own auto-compaction, for a /compact typed in the session and for the one Deskbar runs before a resume alike. A
+    /// subagent's (isSidechain) are left out, since they are not the session's own context. A line without a time is skipped.
+    /// </summary>
+    public static IReadOnlyList<CompactBoundary> CompactionsOf(IEnumerable<string> lines) =>
+        lines.Where(line => line.Contains(BoundaryTag, StringComparison.Ordinal))
+            .Select(CompactionOf).Where(found => found.HasValue).Select(found => found.Value)
+            .DistinctBy(found => found.Key).ToArray();
+
+    static Maybe<CompactBoundary> CompactionOf(string line)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                && Text(root, "subtype") == "compact_boundary"
+                && !Flag(root, "isSidechain")
+                && Text(root, "timestamp") is { } stamp
+                && DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
+                    ? Maybe.From(root.TryGetProperty("compactMetadata", out var meta) && meta.ValueKind == JsonValueKind.Object
+                        ? new CompactBoundary(Text(root, "uuid") ?? stamp, at.ToUniversalTime(), Number(meta, "preTokens"), Text(meta, "trigger") == "auto")
+                        : new CompactBoundary(Text(root, "uuid") ?? stamp, at.ToUniversalTime(), 0))
+                    : Maybe<CompactBoundary>.None;
+        }
+        catch (JsonException)
+        {
+            // A line cut off mid-write: the next read has it whole.
+            return Maybe<CompactBoundary>.None;
+        }
     }
 
     static string? Text(JsonElement element, string name) =>

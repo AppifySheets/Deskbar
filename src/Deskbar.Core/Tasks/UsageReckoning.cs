@@ -146,6 +146,9 @@ public static class UsageReckoning
     /// </summary>
     public static readonly ReckoningRate Default = new(1.18m, "the default");
 
+    /// <summary>The source of a rate this window has not taught yet, carried over from the one before (RateFor).</summary>
+    public const string FromBefore = "learned in the window before";
+
     /// <summary>A span of readings must be at least this long to teach a rate.</summary>
     public static readonly TimeSpan LearnSpan = TimeSpan.FromMinutes(30);
 
@@ -244,7 +247,7 @@ public static class UsageReckoning
     /// </remarks>
     public static ReckoningRate RateFor(Maybe<ReckoningRate> own, Maybe<ReckoningRate> before) =>
         own.Where(Plausible)
-            .Or(() => before.Where(Plausible).Map(rate => rate with { Source = "learned in the window before" }))
+            .Or(() => before.Where(Plausible).Map(rate => rate with { Source = FromBefore }))
             .GetValueOrDefault(Default);
 
     // --- across a restart (ReckoningMemory, Deskbar task 4ac85cbd) ----------------------------------------------------------

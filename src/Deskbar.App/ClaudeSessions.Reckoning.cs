@@ -128,8 +128,11 @@ public sealed partial class ClaudeSessions
         var now = scheduler.Now;
         if (windowReadings.LastOrDefault() is { } latest && !latest.ResetBy(now))
             rateOfWindow = UsageReckoning.Learn(windowReadings, ledger).Or(rateOfWindow);
+        // Past the reset and before the new window's first reading, rateOfWindow is still the old window's: the same rate, but
+        // named as the window before's, so the alarm and the digest do not call it this window's (report #188).
+        var ended = windowReadings.LastOrDefault() is { } final && final.ResetBy(now);
         var estimate = UsageReckoning.Reckon(now, manager.State.Usage?.FiveHour,
-            UsageReckoning.RateFor(rateOfWindow, rateBefore), ledger, busySamples, sessions);
+            ended ? UsageReckoning.RateFor(Maybe<ReckoningRate>.None, rateOfWindow.Or(rateBefore)) : UsageReckoning.RateFor(rateOfWindow, rateBefore), ledger, busySamples, sessions);
         Estimate = estimate;
         // A reading taken while this sum ran waits for the next one, whose files are read after it.
         var ready = untraced.Where(reading => reading.ReadAt <= lastReckoned.GetValueOrDefault(now)).ToArray();
