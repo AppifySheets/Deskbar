@@ -15,6 +15,10 @@ public interface IProcessMemory
     // The process's command line, or None when it cannot be read (gone, elevated, protected).
     Maybe<string> CommandLineOf(int processId);
 
+    // The text of the session file Claude Code keeps for a claude process, or None when there is none or it cannot be read.
+    // Whether it is about that very process is for ClaudeSessionFile.For to say.
+    Maybe<string> SessionFileOf(int processId);
+
     // Ends exactly the processes in `judged` (the StopPlan's tree as samples, each with its Started) and no others; processId
     // must be one of them, the root. Refuses, killing nothing, when a member has no start time or when a live process now
     // sits under the root that was not judged. Each member is ended only if its start time still matches its sample (a

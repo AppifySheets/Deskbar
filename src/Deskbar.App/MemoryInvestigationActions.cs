@@ -30,7 +30,7 @@ namespace Deskbar.App;
 //      thread, the process list is sampled (several hundred processes, command lines read from their PEBs), the snapshot built
 //      and its Markdown written as Deskbar's FIRST line on the task. Only then does the session start, so its first
 //      `task show` finds it, through ClaudeSessions.StartInvestigator (which joins it to the task). Its read roots are the
-//      user profile plus the working folder of every Claude session that owns a holder in the snapshot, known at the trip.
+//      user profile plus the working folders of the sessions that hold the most in the snapshot, known at the trip.
 //   3. THE STOP of an idle investigator whose question is up, and the record following its session id, are
 //      InvestigationKeeper's, shared with the usage investigator (leaveAlone in App.xaml.cs asks both).
 //   4. `memory processes` and `memory stop` arrive on the pipe (RemoteControl.Memory.cs). Stop is the only thing in Deskbar
@@ -173,7 +173,7 @@ public sealed class MemoryInvestigationActions : IDisposable
         var samples = processes.Sample();
         var byPid = samples.GroupBy(p => p.ProcessId).ToDictionary(g => g.Key, g => g.First());
         var earned = approved && MemoryStops.Approved(task, pid, recordSession);
-        return MemoryStops.Check(pid, byPid, Memoized(processes.CommandLineOf), tasks.Board, ownProcessId, earned, stops, now)
+        return MemoryStops.Check(pid, byPid, Memoized(processes.CommandLineOf), tasks.Board, ownProcessId, earned, stops, now, SessionFiles())
             // A claimed approval that is not on the thread must not read as a plain "ask the user" the session already did.
             .MapError(error => approved && !earned
                 ? $"{error} (--approved was claimed, but no question of yours that names pid {pid} has a reply from the user after it on this task)"
@@ -315,25 +315,39 @@ public sealed class MemoryInvestigationActions : IDisposable
         var samples = processes.Sample();
         var byPid = samples.GroupBy(p => p.ProcessId).ToDictionary(g => g.Key, g => g.First());
         var commandLineOf = Memoized(processes.CommandLineOf);
+        var sessionFileOf = SessionFiles();
         return MemorySnapshots.Build(samples, commandLineOf, board, average, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / GiB, average, at,
-            id => StoppableWithoutApproval(MemoryStops.Check(id, byPid, commandLineOf, board, ownProcessId, approved: false, recent, at)));
+            id => StoppableWithoutApproval(MemoryStops.Check(id, byPid, commandLineOf, board, ownProcessId, approved: false, recent, at, sessionFileOf)),
+            sessionFileOf);
     }
 
     // The guard's verdict as the snapshot's plain Result: the plan itself is not needed there.
     static Result StoppableWithoutApproval(Result<StopPlan> check) => check.IsSuccess ? Result.Success() : Result.Failure(check.Error);
 
     // One command-line read per process: the snapshot's owner walk and the stop guard pass through the same claude ancestors.
-    static Func<int, Maybe<string>> Memoized(Func<int, Maybe<string>> read)
+    static Func<int, Maybe<T>> Memoized<T>(Func<int, Maybe<T>> read)
     {
-        var cache = new Dictionary<int, Maybe<string>>();
+        var cache = new Dictionary<int, Maybe<T>>();
         return pid => cache.TryGetValue(pid, out var known) ? known : cache[pid] = read(pid);
     }
 
-    // The session may read the user profile and the working folder of every Claude session that owns a holder in the snapshot
-    // (its repository, its logs), known at the trip. An owner with no Deskbar task has no folder Deskbar knows.
+    // What each claude process's own session file says, read once per process for one sample: a session opened in VS Code has
+    // no id on its command line, and its file is the only thing that names it (ClaudeSessionFile).
+    Func<ProcessSample, Maybe<ClaudeSessionFile>> SessionFiles()
+    {
+        var textOf = Memoized(processes.SessionFileOf);
+        return process => textOf(process.ProcessId).Bind(text => ClaudeSessionFile.For(process, text));
+    }
+
+    // The sessions whose folders the investigator may read, largest first. The table lists every live session; the read
+    // permission stays with the ones that hold the most.
+    const int ReadableSessions = 5;
+
+    // The session may read the user profile and the working folders (its repository, its logs) of the Claude sessions
+    // that own the snapshot's largest processes or hold the most in all (ReadableSessions), known at the trip. An owner with no Deskbar task has no folder Deskbar knows.
     IReadOnlyList<string> ReadRootsOf(MemorySnapshot snapshot) =>
         snapshot.Top.Select(row => row.Owner).Where(owner => owner.HasValue).Select(owner => owner.Value)
-            .Concat(snapshot.Sessions.Select(s => s.Owner))
+            .Concat(snapshot.Sessions.Take(ReadableSessions).Select(s => s.Owner))
             .SelectMany(owner => owner.Task.Match(
                 task => task.Sessions.Where(s => s.Id.Equals(owner.SessionId, StringComparison.OrdinalIgnoreCase)
                         || s.Id.StartsWith(owner.SessionId, StringComparison.OrdinalIgnoreCase))
