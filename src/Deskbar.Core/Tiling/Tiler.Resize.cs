@@ -31,10 +31,11 @@ public sealed partial class Tiler
     // number: TileArrange.Refit removes that leaf and gives its share to its siblings, where without it the last leaf
     // would go. Used by the next fit of that screen and then forgotten (LayoutOn takes it).
     //
-    // `Closed` says the leaver CLOSED (its window disappeared or went to the tray) while its workspace keeps a closed
-    // tile's space (Workspace.TileKeepsSpace). LayoutOn then keeps the leaf as the screen's opening instead of removing
-    // it (tiling-predictable-placement design, change 3). False for every other way of leaving: a minimize, a move to
-    // another workspace or screen, a window that stopped qualifying, or any leave while the switch is off.
+    // `Closed` says the leaver CLOSED (its window disappeared or went to the tray) where a closed tile's space is kept: on
+    // a workspace with the switch on (Workspace.TileKeepsSpace), or on a screen sized by hand
+    // (ScreenTileLayout.HandSized) unless the leaver only came and went (NoteLeavers). LayoutOn then keeps the
+    // leaf as the screen's opening instead of removing it (tiling-predictable-placement design, change 3). False for every other way of leaving: a minimize, a move to
+    // another workspace or screen, a window that stopped qualifying, or any leave where the space is not kept.
     //
     // `OldCount` is how many windows the screen held when the leaf was read (final review, C1). A screen can lose a
     // window and gain another in one change (a cross-screen swap), and then its count, and so its layout, is what it
@@ -49,13 +50,29 @@ public sealed partial class Tiler
     // windows that layout held, and the layout from before it joined when that is to come back (see `leavers`).
     sealed record Leaver(int Leaf, bool Closed, int OldCount, Maybe<TileLayout> Back);
 
-    // Windows that are closing right now on a workspace that keeps a closed tile's space. OnWindowEvent adds one on
+    // Windows that are closing right now where a closed tile's space is kept (KeepsSpaceOf). OnWindowEvent adds one on
     // Disappeared or Hidden of a window on the board, before the evaluate that takes it off; NoteLeavers reads it
     // into the leaver entry and then clears it, so it never outlives the one board change it was noted for, and
     // OnWindowEvent clears it again when its event is done, for an evaluate that threw or changed no board. Never
     // filled for a minimize: minimizing is not a close (the design says so, and a minimized tile comes back to its
     // own place through Tiler.Minimize.cs, not into an opening).
     readonly HashSet<WindowHandle> closing = [];
+
+    // Does the tile of `window` leave its space open if it closes now? With the workspace's switch on, or when the user
+    // sized its screen by hand (ScreenTileLayout.HandSized has Petre's words). False for a window that is not a tile.
+    bool KeepsSpaceOf(WindowHandle window) =>
+        Acting().TryGetValue(out var workspace)
+        && Board.ScreenOf(window).TryGetValue(out var number)
+        && (workspace.TileKeepsSpace
+            || surface.Screens().TryFirst(s => s.Number == number)
+                .Map(s => HandSizedOn(workspace.Id, KeyOf(s))).GetValueOrDefault(false));
+
+    // Whether the layout stored for a screen carries sizes the user dragged. Read from the manager's current state.
+    bool HandSizedOn(Guid workspace, string key) =>
+        manager.State.Workspaces.TryFirst(w => w.Id == workspace)
+            .Bind(w => w.TileLayouts.TryFirst(s => s.Screen == key))
+            .Map(s => s.HandSized)
+            .GetValueOrDefault(false);
 
     // Windows the Tiler has placed whose own Settled has not come back yet (controller ruling 2). That Settled
     // ends a change that Deskbar's SetWindowPos began, so even when the surface says a button was down during it
@@ -170,17 +187,17 @@ public sealed partial class Tiler
         var (start, leaving) = TileArrange.FitStart(stored, count, pending.Map(l => l.Leaf),
             pending.Map(l => l.OldCount).GetValueOrDefault(count));
 
-        // KEEP THE SPACE (change 3): a tile that CLOSED on a workspace with the switch on leaves its leaf as the
+        // KEEP THE SPACE (change 3): a tile that CLOSED where the space is kept (Leaver.Closed) leaves its leaf as the
         // screen's opening, and no other tile moves. Only when exactly that one window left (final review, M1: with two
         // gone at once the start is a layout nobody saw with this count) and the start describes exactly the layout
         // before the close (one leaf per window then, no opening yet), which is the layout the leaver's leaf was read
-        // from. A screen that already has its one opening closes up as in change 1: Refit's `count + 2` branch takes
-        // only the second leaver's leaf and the first opening stays. Not in a returning screen's grace period, where
-        // nothing LayoutOn makes is stored: an opening laid out but not stored would vanish at the next re-tile, so the
+        // from. On a screen that already has its one opening, a tile closing right beside it adds its room to the opening
+        // (TileLayout.RemoveIntoOpening) and again nothing else moves; anywhere else it closes up as in change 1, where
+        // Refit's `count + 2` branch takes only the second leaver's leaf and the first opening stays.
+        // Not in a returning screen's grace period, where nothing LayoutOn makes is stored: an opening laid out but not stored would vanish at the next re-tile, so the
         // close takes the change 1 path there, as it would have before the switch existed.
-        if (pending.TryGetValue(out var left) && left.Closed && left.OldCount == count + 1 && start.Opening is null
-            && start.Count == count + 1 && !InGrace(key)
-            && TileArrange.KeptOpen(start, left.Leaf) is var kept && kept.HasOpeningFor(count))
+        if (pending.TryGetValue(out var left) && left.Closed && left.OldCount == count + 1 && !InGrace(key)
+            && SpaceKept(start, left.Leaf, count).TryGetValue(out var kept))
         {
             StoreLayout(workspace, key, kept)
                 .Tap(() => trace?.Invoke($"tile: {workspace.Name} screen {screen.Number}: a tile closed, its space kept at slot {kept.Opening}, sizes {Show(kept)}"))
@@ -225,6 +242,14 @@ public sealed partial class Tiler
         return fitted;
     }
 
+    // `start`, the layout before the tile in `leaf` closed, with that tile's room kept open for `count` windows: its leaf
+    // is the opening, or joins the opening it touches. None when neither can be done.
+    static Maybe<TileLayout> SpaceKept(TileLayout start, int leaf, int count) =>
+        (start.Opening is null
+            ? start.Count == count + 1 ? Maybe.From(TileArrange.KeptOpen(start, leaf)) : Maybe<TileLayout>.None
+            : start.HasOpeningFor(count + 1) && leaf >= 0 && leaf < start.Count ? start.RemoveIntoOpening(leaf) : Maybe<TileLayout>.None)
+        .Where(kept => kept.HasOpeningFor(count));
+
     // Every store the Tiler makes itself goes through here. SetTileLayout persists and pulses StateChanged, and the
     // stored layouts are in the Tiler's StateKey, so without the second step that pulse would run a full evaluate
     // (a COM WorkspaceOf for every known window) that places nothing (final review, item 2). So after a successful
@@ -233,8 +258,11 @@ public sealed partial class Tiler
     // Only the Layouts part of the key is refreshed, not the whole key: any OTHER fact that moved (tiling switched
     // off, the gap changed, while a placement pumped messages) must still make its own pulse evaluate. A key that
     // is None (a handler threw, see Guarded) stays None, so the next pulse still repairs everything.
-    Result StoreLayout(Workspace workspace, string key, TileLayout layout) =>
-        manager.SetTileLayout(workspace.Id, key, layout)
+    //
+    // `handSized`: the sizes are the user's own drag (MovedASplit), or such sizes coming back with a minimized tile.
+    // False keeps whatever mark the entry has (SetTileLayout).
+    Result StoreLayout(Workspace workspace, string key, TileLayout layout, bool handSized = false) =>
+        manager.SetTileLayout(workspace.Id, key, layout, handSized)
             .Tap(() => stateKey = stateKey.Map(k => k with { Layouts = CurrentStateKey().Layouts }));
 
     // Called by Keep just before `after` replaces the workspace's board. For each screen of the old board that
@@ -245,15 +273,18 @@ public sealed partial class Tiler
     // loses its stored opening too, for the same reason (CloseOpeningOfEmptied).
     // A brand-new board (none before: first fill, or tiling turned back on) starts with no leavers at all.
     //
-    // The entry also says whether that first leaver was closing (in `closing`, so its workspace keeps the space),
-    // and the set is cleared here, whichever way this board change went. And it carries the screen's count before
-    // the change, so a screen that lost one window and gained another (a cross-screen swap) is not fitted as if it
+    // The entry also says whether that first leaver was closing where the space is kept (in `closing`). With the switch
+    // off, so only because the screen was sized by hand, a last join undone comes first (`Back`, Tiler.Rejoin.cs): a
+    // window that only came and went gives the user's sizes back rather than leaving a hole in them (not a minimized tile
+    // that came back: it was among the tiles the user sized). `closing` is cleared here, whichever way this board
+    // change went. The entry also carries the screen's count before the change, so a screen that lost one window and gained another (a cross-screen swap) is not fitted as if it
     // had shrunk (final review, C1).
     //
     // It also forgets the pending echo of a window that is on no grid any more, so a stale one cannot swallow a
     // drag after the window comes back without being placed.
     void NoteLeavers(Guid workspace, TileBoard after)
     {
+        var switchedOn = manager.State.Workspaces.Any(w => w.Id == workspace && w.TileKeepsSpace);
         if (boards.TryGetValue(workspace, out var before))
             before.Screens.ToList().ForEach(s =>
             {
@@ -265,12 +296,15 @@ public sealed partial class Tiler
                     if (gone.Count > 0) CloseOpeningOfEmptied(workspace, s.Key);
                 }
                 else if (gone.Count > 0)
+                {
+                    // One window gone and none come: maybe the last join undone (Tiler.Rejoin.cs).
+                    var back = gone.Count == 1 && staying.Count == s.Value.Count - 1
+                        ? Back(workspace, s.Key, gone[0].Window, staying, s.Value.Count)
+                        : Maybe<TileLayout>.None;
+                    var cameAndWent = back.HasValue && !joined[gone[0].Window].Returned;
                     leavers[(workspace, s.Key)] = new Leaver(LeafOn(workspace, s.Key, gone[0].Slot, s.Value.Count),
-                        closing.Contains(gone[0].Window), s.Value.Count,
-                        // One window gone and none come: maybe the last join undone (Tiler.Rejoin.cs).
-                        gone.Count == 1 && staying.Count == s.Value.Count - 1
-                            ? Back(workspace, s.Key, gone[0].Window, staying, s.Value.Count)
-                            : Maybe<TileLayout>.None);
+                        closing.Contains(gone[0].Window) && (switchedOn || !cameAndWent), s.Value.Count, back);
+                }
             });
         else
             leavers.Keys.Where(k => k.Workspace == workspace).ToList().ForEach(k => leavers.Remove(k));
@@ -301,7 +335,7 @@ public sealed partial class Tiler
     // nothing can fill it: IntoOpenings and Arrived look for an opening for the windows that stayed, which is
     // HasOpeningFor(0) and false for any opening with tiles around it. The next window then joins, and Refit keeps
     // the stored layout as it is, because it does have an opening for one window. So it would be laid out beside
-    // an empty leaf. This happens with the switch on (two tiles, both close, the first keeps its space) and with an
+    // an empty leaf. This happens where the space is kept (two tiles, both close, the first keeps its space) and with an
     // opening pulled open by hand (TileArrange.Open) when the screen's last tile leaves.
     //
     // Only the opening goes (TileArrange.Closed): any split dragged on that screen stays for the windows that come
@@ -442,7 +476,7 @@ public sealed partial class Tiler
                 if (next == basis)
                     trace?.Invoke($"tile: {workspace.Name} screen {screen.Number}: {window.Value:X} resized by its {moved} edge, split unchanged");
                 else
-                    StoreLayout(workspace, KeyOf(screen), next)
+                    StoreLayout(workspace, KeyOf(screen), next, handSized: true)
                         .Tap(() => trace?.Invoke($"tile: {workspace.Name} screen {screen.Number}: {window.Value:X} resized by its {moved} edge{(regrouped ? " at a crossing" : "")}, sizes {Show(next)}"))
                         .TapError(error => trace?.Invoke($"tile: {workspace.Name} screen {screen.Number}: storing the moved split failed: {error}"));
                 // One placement per window whose slot changed; the resized window is usually in its new slot already.
@@ -459,7 +493,7 @@ public sealed partial class Tiler
             () => TileArrange.Open(shown, windows.Count, screen.WorkArea, GapOn(screen), leaf, moved, frame).Match(
                 opened =>
                 {
-                    StoreLayout(workspace, KeyOf(screen), opened)
+                    StoreLayout(workspace, KeyOf(screen), opened, handSized: true)
                         .Tap(() => trace?.Invoke($"tile: {workspace.Name} screen {screen.Number}: {window.Value:X} pulled its {moved} edge in, opening at slot {opened.Opening}, sizes {Show(opened)}"))
                         .TapError(error => trace?.Invoke($"tile: {workspace.Name} screen {screen.Number}: storing the opening failed: {error}"));
                     Retile(workspace, [screenNow]);

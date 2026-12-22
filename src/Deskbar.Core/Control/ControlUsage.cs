@@ -548,7 +548,7 @@ public static class ControlUsage
             new("untile", "<workspace>", "Stop tiling; windows stay where they are"),
             new("even", "<workspace>", "Even out tiles: equal splits, your shape kept"),
             new("reset-grid", "<workspace>", "Back to the automatic grid"),
-            new("keep-space", "<workspace> on|off", "Keep the space when a tiled window closes, for the next window"),
+            new("keep-space", "<workspace> on|off", "Always keep the space when a tiled window closes, for the next window; off keeps it only on screens resized by hand"),
             new("color", "<workspace> <colour>", "Colour (a grouped workspace sets its group's colour)"),
             new("delete", "<workspace> [--close-windows]", "Delete workspace…; refuses while windows are open unless --close-windows"),
             new("switch", "<workspace>", "go to that workspace, as clicking its row does"),

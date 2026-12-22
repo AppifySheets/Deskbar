@@ -29,8 +29,9 @@ namespace Deskbar.Core.Tiling;
 //     (Tiler.Arrival.cs). A restored one goes back to the place it left when it was minimized (Tiler.Minimize.cs).
 //   - A LOCKED tile is never the one a new window splits (Tiler.Lock.cs; spec 2026-11-22-tile-lock-and-other-screens).
 //   - A tile that leaves takes only its own leaf of the screen's split tree (TileLayout), and the tiles of its
-//     split grow into the room. On a workspace that keeps a closed tile's space (Workspace.TileKeepsSpace), a tile
-//     that CLOSES leaves its leaf as the screen's opening instead (LayoutOn). Otherwise, when it was the last window to
+//     split grow into the room. On a workspace that keeps a closed tile's space (Workspace.TileKeepsSpace), and on a
+//     screen the user sized by hand (ScreenTileLayout.HandSized), a tile that CLOSES leaves its leaf as the screen's
+//     opening instead (LayoutOn). Otherwise, when it was the last window to
 //     join that screen and nothing changed there since, the screen gets back the layout it had before the window
 //     appeared, so a short-lived window leaves no trace in the sizes (Tiler.Rejoin.cs).
 //   - A drop on a tile's edge puts the window beside THAT tile only, at any depth of the tree (TileArrange.Drop;
@@ -407,12 +408,12 @@ public sealed partial class Tiler(WorkspaceManager manager, IVirtualDesktopServi
             NoteLeft(e.Window.Handle, e.Time);
 
         // KEEP THE SPACE (change 3): a tile that CLOSES (Disappeared, or Hidden, which is how many apps close to the
-        // tray) on a workspace whose switch is on leaves its leaf empty for the next window. Noted here, while it is
+        // tray) on a workspace whose switch is on, or on a screen sized by hand, leaves its leaf empty for the next
+        // window (KeepsSpaceOf, Tiler.Resize.cs). Noted here, while it is
         // still on the board, so the evaluate below hands NoteLeavers a leaver marked as closed (Tiler.Resize.cs,
         // `closing`). A minimize is not a close and is never noted: it keeps change 1's rule.
         if (e.Kind is WindowEventKind.Disappeared or WindowEventKind.Hidden
-            && Board.ScreenOf(e.Window.Handle).HasValue
-            && Acting().Map(w => w.TileKeepsSpace).GetValueOrDefault(false))
+            && KeepsSpaceOf(e.Window.Handle))
             closing.Add(e.Window.Handle);
 
         if (e.Kind == WindowEventKind.Disappeared)

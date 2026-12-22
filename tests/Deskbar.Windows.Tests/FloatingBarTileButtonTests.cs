@@ -107,7 +107,7 @@ public class FloatingBarTileButtonTests
 
     static readonly TileLayout EvenShape = UnevenShape.Evened();
 
-    const string KeepSpace = "Keep the space when a window closes";
+    const string KeepSpace = "Always keep the space when a window closes";
 
     static Guid Gepha(Harness harness) => harness.Manager.State.Workspaces.Single(w => w.Name == "GEPHA").Id;
 

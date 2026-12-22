@@ -2168,22 +2168,26 @@ public sealed partial class WorkspaceManager(
     // A replaced entry keeps its place in the list, and only a screen with no entry yet is added at the end. The
     // list is part of the Tiler's state key (Tiler.StateKey), so moving an entry to the end would change the key
     // although nothing but that entry's own layout did (final review, item 2).
-    public Result SetTileLayout(Guid id, string screen, TileLayout layout) =>
+    //
+    // `handSized` marks the entry as sized by the user's own hand (ScreenTileLayout.HandSized). False does not clear the
+    // mark: a refit, an arrival or a drop keeps the sizes the user made, so the replaced entry's mark is carried over.
+    public Result SetTileLayout(Guid id, string screen, TileLayout layout, bool handSized = false) =>
         Workspace(id).Tap(_ => Persist(State with
         {
             Workspaces = State.Workspaces
-                .Select(w => w.Id == id ? w with { TileLayouts = WithLayout(w.TileLayouts, screen, layout) } : w)
+                .Select(w => w.Id == id ? w with { TileLayouts = WithLayout(w.TileLayouts, screen, layout, handSized) } : w)
                 .ToList(),
         }));
 
-    static ValueList<ScreenTileLayout> WithLayout(ValueList<ScreenTileLayout> entries, string screen, TileLayout layout) =>
+    static ValueList<ScreenTileLayout> WithLayout(ValueList<ScreenTileLayout> entries, string screen, TileLayout layout, bool handSized) =>
         Tiling.TileArrange.IsPlain(layout) ? entries.Where(s => s.Screen != screen).ToValueList()
-        : entries.Any(s => s.Screen == screen) ? entries.Select(s => s.Screen == screen ? new ScreenTileLayout(screen, layout) : s).ToValueList()
-        : entries.Append(new ScreenTileLayout(screen, layout)).ToValueList();
+        : entries.Any(s => s.Screen == screen) ? entries.Select(s => s.Screen == screen ? s with { Layout = layout, HandSized = handSized || s.HandSized } : s).ToValueList()
+        : entries.Append(new ScreenTileLayout(screen, layout, handSized)).ToValueList();
 
     // "Even out tiles", the first step of the bar's tidy item and the pipe's `even`: every stored layout keeps its
     // shape and gets equal shares. An evened layout that is then plain (the automatic shape, no opening) loses its
     // entry, since that is what no entry means. A hand-made shape stays stored, and ResetTileGrid is the step after.
+    // The sizes are no longer the user's, so HandSized is cleared.
     //
     // Workspace.TileSizes is not touched: only migration reads it, and Load leaves it empty.
     public Result EvenOutTiles(Guid id) =>
@@ -2194,7 +2198,7 @@ public sealed partial class WorkspaceManager(
                     ? w with
                     {
                         TileLayouts = w.TileLayouts
-                            .Select(e => e with { Layout = e.Layout.Evened() })
+                            .Select(e => e with { Layout = e.Layout.Evened(), HandSized = false })
                             .Where(e => !Tiling.TileArrange.IsPlain(e.Layout))
                             .ToValueList(),
                     }

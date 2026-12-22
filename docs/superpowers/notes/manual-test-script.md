@@ -996,7 +996,7 @@ T2. Screen-edge bands. Drag a tile to the screen's left edge, inside the outer 6
     `src/Deskbar.Core/Tiling/TileArrange.Layout.cs`, for a developer to change and rebuild.
 T3. Even out, then Reset to grid. From T1's A | C over B, drag the separation between A and C well off the middle.
     Right-click the workspace's row: "Even out tiles" sits directly under "Tile windows". The tile button's
-    right-click menu offers the same item above "Keep the space when a window closes". Click it: every split is
+    right-click menu offers the same item above "Always keep the space when a window closes". Click it: every split is
     equal again and the shape is still A | C over B; the trace has one `tile: <workspace> sizes evened out` line.
     Open either menu again: the item now reads "Reset to grid". Click it: the screen goes back to the automatic
     grid. Open again: neither item is there. Then repeat the pair from the pipe, `$ts even <workspace>` and
@@ -1045,7 +1045,7 @@ L4. Empty screen first. Close or move everything of the workspace off screen 2, 
     open a new window. It fills all of screen 2; screen 1 does not change. The trace has `took empty screen 2`.
 L5. A maximized window counts. Maximize a window of the workspace on screen 2 (it leaves the grid). Open a new window
     from a tile on screen 1: it halves that tile, and screen 2's maximized window is left alone.
-L6. An opening elsewhere. Turn on "Keep the space when a window closes", close one of two tiles on screen 2, click a
+L6. An opening elsewhere. Turn on "Always keep the space when a window closes", close one of two tiles on screen 2, click a
     tile on screen 1 and open a new window: it fills screen 2's opening (`took the opening ... on another screen`).
 L7. A drop stays put. With screen 2 empty, drag a window from another workspace onto screen 1's half of this
     workspace's row: it splits a tile on screen 1 and screen 2 stays empty.
