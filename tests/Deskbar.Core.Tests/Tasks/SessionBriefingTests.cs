@@ -944,6 +944,32 @@ public sealed class SessionBriefingTests
         Assert.Contains("deskbar workspaces", SessionBriefing.SortOut(Start(), task, "deskbar"));
     }
 
+    // Deskbar-reports #183, #184: a task that took a deleted one's place keeps the seal its session was briefed with, the
+    // round names both ids and still reads as a round for the new one, and each prompt says why the id changed.
+    [Fact]
+    public void A_task_in_a_deleted_ones_place_keeps_the_seal_and_says_its_old_id()
+    {
+        var was = Guid.Parse("80f5b7af-0000-0000-0000-000000000000");
+        var task = Task("Code mismatch") with { SealId = was };
+        var message = SessionBriefing.KeepWarm(task.Id, task.SealId);
+
+        Assert.Contains(KeepWarmSeal.Of(was), message);
+        Assert.DoesNotContain(KeepWarmSeal.Of(task.Id), message);
+        Assert.Contains("which was 80f5b7af", message);
+        Assert.True(SessionBriefing.OnlyKeepWarm(message));
+        Assert.Equal(task.Id.ToString()[..8], SessionBriefing.TaskNamedIn(message).Value);
+        Assert.Contains($"carry the seal {KeepWarmSeal.Of(was)}", SessionBriefing.Start(Start("resume"), task, []));
+
+        TaskItem[] shown = [task, task with { Status = TaskStatus.Done }, task with { Status = TaskStatus.WaitingOnYou, Question = "Merge it?" }];
+        Assert.All(shown, t =>
+        {
+            var prompt = SessionBriefing.Prompt("s1", t, Maybe<TaskItem>.None);
+            Assert.Contains("It was task 80f5b7af until that was deleted", prompt);
+            Assert.DoesNotContain("kw-", prompt);
+        });
+        Assert.DoesNotContain("It was task", SessionBriefing.Prompt("s1", Task("Another"), Maybe<TaskItem>.None));
+    }
+
     // Deskbar-reports #63: a keep-warm message carries its task's seal, and the briefing of a session on that task names
     // the seal and says a message without it is not Deskbar's. The hooks still find the opening and the task's short id.
     [Fact]

@@ -158,7 +158,7 @@ public static class KeepWarm
                     : heldSince.TryGetValue(pair.Latest.Value.Id, out var held) ? Maybe.From((At: held, Asked: false))
                     : Maybe<(DateTimeOffset At, bool Asked)>.None))
             .Where(item => item.Since.HasValue)
-            .Select(item => new KeepWarmCandidate(item.Task.Id, item.Task.Title, item.Session, item.Since.Value.At, item.Since.Value.Asked))
+            .Select(item => new KeepWarmCandidate(item.Task.Id, item.Task.Title, item.Session, item.Since.Value.At, item.Since.Value.Asked) { SealId = item.Task.SealId })
             // ONE CANDIDATE PER SESSION (review of the branch): a session that moved to another task can be the latest of
             // two open tasks, and two candidates for it would send it two rounds and break the caller's lookup by session.
             // The task it is on now wins (TaskBoard.TaskOf, else the one it joined last), as everywhere else a session's
@@ -382,7 +382,14 @@ public enum KeepWarmRoad { Resume, Inbox, Restart }
 /// A session that may be kept warm: its task, its latest session, and since when it waits (the ask's moment when
 /// <paramref name="Asked"/>, else when Deskbar first held work for it).
 /// </summary>
-public sealed record KeepWarmCandidate(Guid TaskId, string Title, TaskSession Session, DateTimeOffset Since, bool Asked);
+public sealed record KeepWarmCandidate(Guid TaskId, string Title, TaskSession Session, DateTimeOffset Since, bool Asked)
+{
+    /// <summary>The task whose seal the round carries when it is not this one's own (TaskItem.SealId).</summary>
+    public Maybe<Guid> SealId { get; init; }
+
+    /// <summary>The round's message to this candidate's session.</summary>
+    public string Message => SessionBriefing.KeepWarm(TaskId, SealId);
+}
 
 /// <summary>
 /// A session judged worth keeping warm: its context (the last call's whole prompt), when its next round is due, what one

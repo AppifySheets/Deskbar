@@ -385,7 +385,14 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         // TaskItem.OwnWorkspaceOfferHidden (Deskbar task 683b662c). Written only when true and read tolerantly like the
         // other flags; an older build drops it, which only lets the offer show again.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantFlagConverter))]
-        bool? OwnWorkspaceOfferHidden = null);
+        bool? OwnWorkspaceOfferHidden = null,
+        // TaskItem.FormerIds and TaskItem.SealId (Deskbar-reports #181): the ids this task went by before, and the one whose
+        // keep-warm seal it carries. Written only when set. Still version 2: an older build drops them on its next save,
+        // which only costs the way from an old id to this task and one ignored keep-warm, never a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        IReadOnlyList<Guid>? FormerIds = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        Guid? SealId = null);
 
     // TaskItem.Brief as stored.
     sealed record BriefDto(string? Text, DateTimeOffset At);
@@ -642,7 +649,9 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.SleepsWithProject.HasValue ? t.SleepsWithProject.Value : null,
             t.Opened.HasValue ? t.Opened.Value.ToUniversalTime() : null,
             t.OwnWorkspace.HasValue ? t.OwnWorkspace.Value : null,
-            t.OwnWorkspaceOfferHidden ? true : null);
+            t.OwnWorkspaceOfferHidden ? true : null,
+            t.FormerIds.Count > 0 ? t.FormerIds : null,
+            t.SealId.HasValue ? t.SealId.Value : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -803,6 +812,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             // Deskbar task 683b662c: absent reads as a task with no own workspace, and a missing flag as an offer not hidden.
             OwnWorkspace = d.OwnWorkspace is { } own ? own : Maybe<Guid>.None,
             OwnWorkspaceOfferHidden = d.OwnWorkspaceOfferHidden == true,
+            FormerIds = (d.FormerIds ?? []).Distinct().ToArray(),
+            SealId = d.SealId is { } seal ? seal : Maybe<Guid>.None,
             // Deskbar task f1168835: absent, or unreadable, reads as a task no message of his reopened.
             ReopenedByReply = d.ReopenedByReply is { } reopened ? reopened.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             // The told keys kept as written, lower case, like DeployPullRequestsEnded (Deskbar task c5629563).

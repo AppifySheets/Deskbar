@@ -447,6 +447,25 @@ public sealed class JsonTaskStoreTests : IDisposable
         Assert.False(new JsonTaskStore(dir).Load().Value.Tasks.Single().Adopted);
     }
 
+    // Deskbar-reports #181: the ids a task went by before, and the one whose seal it carries, survive a restart, or the
+    // session's keep-warms would stop matching its briefing after one; a file without them reads as none.
+    [Fact]
+    public void Former_ids_and_the_seal_id_round_trip_and_default_to_none()
+    {
+        var store = new JsonTaskStore(dir);
+        var was = Guid.NewGuid();
+        var board = Sample();
+        board = new TaskBoard(board.Tasks.Select((t, i) => i == 1 ? t with { FormerIds = [was], SealId = was } : t).ToArray());
+
+        Assert.True(store.Save(board).IsSuccess);
+        var loaded = store.Load().Value.Tasks;
+
+        Assert.Equal([was], loaded[1].FormerIds);
+        Assert.Equal(was, loaded[1].SealedAs);
+        Assert.Empty(loaded[0].FormerIds);
+        Assert.Equal(loaded[0].Id, loaded[0].SealedAs);
+    }
+
     // Deskbar task c5629563: the pull requests whose deploy a task was told about survive a restart (Deskbar restarts several
     // times a day, and each would tell every waiting session about the next deploy again), and a file without them reads
     // as none told.

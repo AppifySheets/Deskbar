@@ -156,7 +156,7 @@ public sealed partial class ClaudeSessions
         keepWarm!.Begin(call);
         hostedRound = (call.IssuedAt, session);
         Issued(again.Value, call, "to the other PC");
-        Observable.FromAsync(() => AskHosted(call.TaskId, session, HostedActKind.KeepWarm, SessionBriefing.KeepWarm(call.TaskId), HostedAnswerWithin))
+        Observable.FromAsync(() => AskHosted(call.TaskId, session, HostedActKind.KeepWarm, again.Value.Candidate.Message, HostedAnswerWithin))
             .ObserveOn(scheduler)
             .Catch((Exception e) => Observable.Return(Result.Failure<HostedActDone>(e.Message)))
             .TakeUntil(stopping)

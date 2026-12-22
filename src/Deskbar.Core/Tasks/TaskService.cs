@@ -200,10 +200,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // forgotten (SaidIn, Deskbar task dc117467): only words given since are handed over if the session later joins a task
     // another session holds.
     public Result<TaskItem> Create(string title, Maybe<Guid> workspace, TaskSession session, string description = "") =>
-        Made(at => Board.Create(title, workspace, session, at, makeId()), description).Tap(_ => Forget(session.Id));
+        Made(at => Board.Create(title, workspace, session, at, makeId()).Map(made => InPlaceOfDeleted(made, session.Id)), description)
+            .Tap(_ => Forget(session.Id));
 
     // A sort-out session joining its task flags it again if the flag was lost (SortOutsFlagged).
-    public Result Join(Guid id, TaskSession session) => Apply(Board.Join(id, session, now()).Map(SortOutsFlagged)).Tap(() => Forget(session.Id));
+    public Result Join(Guid id, TaskSession session) => Apply(Board.Join(id, session, now()).Map(SortOutsFlagged)).Tap(() => Forget(session.Id))
+        .Tap(() => ForgetDeleted(session.Id));
 
     /// <summary>
     /// Whether a session's recorded folder is the sort-out session's (SortOutSession.FolderIn under the state directory;
@@ -267,6 +269,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // the words as the user's comment (announced, so CommentWaker delivers them), or the folded line when there are none.
     Result<bool> HandOver(Guid id, TaskSession session, TaskSession holder) =>
         Apply(Board.HandOver(id, session, now()))
+            .Tap(() => ForgetDeleted(session.Id))
             .Map(() => TakeSaid(session.Id))
             .Bind(said => said.Count > 0
                 ? Comment(id, Maybe<string>.None, HandOverComment(session.Id, holder.Id, said)).Map(() => true)
@@ -325,7 +328,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     void Forget(string sessionId) => ImmutableInterlocked.Update(ref said, map => map.Remove(sessionId));
 
     /// <summary>A session back on its own task, the task's status kept (TaskBoard.Rejoin, Ruling 34).</summary>
-    public Result Rejoin(Guid id, TaskSession session) => Apply(Board.Rejoin(id, session, now()).Map(SortOutsFlagged));
+    public Result Rejoin(Guid id, TaskSession session) => Apply(Board.Rejoin(id, session, now()).Map(SortOutsFlagged))
+        .Tap(() => ForgetDeleted(session.Id));
 
     /// <summary>
     /// A live session joining now, for the control pipe, which has no clock of its own: the Claude hooks and the
@@ -1212,7 +1216,43 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // comes first, so a refused delete removes no files; a folder that cannot be removed (a viewer holding a file open)
     // is traced and left, and the delete still stands, because a stray folder is harmless and a task that will not
     // delete is not. The board frees the task's subtasks (subtasks spec), stamped now.
-    public Result Delete(Guid id) => Apply(Board.Delete(id, now())).Tap(() => DeleteImages(id));
+    public Result Delete(Guid id)
+    {
+        var gone = Board.Tasks.TryFirst(t => t.Id == id);
+        return Apply(Board.Delete(id, now())).Tap(() => DeleteImages(id)).Tap(() => gone.Tap(RememberDeleted));
+    }
+
+    // A DELETED TASK'S SESSION GOES ON (Deskbar-reports #181, #183, #184). Deleting a task does not stop its session, and the
+    // keeper then finds a live session no task knows and makes a task for it (Adopt), about two minutes later. That is a new
+    // id under the session: the old one answered "No task with id" to the session, to its pull requests' links and to the
+    // triage's suggestions already sent, and the new task's keep-warm seal was not the one in the session's briefing, so it
+    // ignored every real round as a forgery. So the deleted task is remembered for each session that was on it, and the
+    // next task made for that session takes its place (TaskBoard.InPlaceOf). Not for a session that had moved on to another
+    // task before the delete, nor for one that joins another after it (ForgetDeleted): that work is not this one. A task the
+    // session was on BEFORE the deleted one does not count, so being known to the board is no test here.
+    // IN MEMORY ONLY: the task was deleted for good, so nothing of it goes back to disk but its id on the new task. A
+    // restart between the delete and the adoption loses the link, and the session gets a task with an id of its own.
+    ImmutableDictionary<string, TaskItem> deletedUnder = ImmutableDictionary<string, TaskItem>.Empty;
+
+    void RememberDeleted(TaskItem gone)
+    {
+        var orphans = gone.Sessions.Where(s => !s.Moved).Select(s => s.Id).Distinct().ToArray();
+        if (orphans.Length == 0) return;
+        deletedUnder = deletedUnder.SetItems(orphans.Select(session => KeyValuePair.Create(session, gone)));
+        // The one trace of a task that vanished under its session: the reports above had to be worked out without it.
+        trace?.Invoke($"tasks: {gone.Id.ToString()[..8]} \"{gone.Title}\" was deleted under session {string.Join(", ", orphans)}");
+    }
+
+    void ForgetDeleted(string sessionId) => deletedUnder = deletedUnder.Remove(sessionId);
+
+    // A task just made for the session, in place of the one deleted under it, if there was one.
+    (TaskBoard Board, TaskItem Task) InPlaceOfDeleted((TaskBoard Board, TaskItem Task) made, string sessionId)
+    {
+        if (!deletedUnder.TryGetValue(sessionId, out var gone)) return made;
+        deletedUnder = deletedUnder.Remove(sessionId);
+        trace?.Invoke($"tasks: {made.Task.Id.ToString()[..8]} takes the place of deleted {gone.Id.ToString()[..8]} for session {sessionId}");
+        return made.Board.InPlaceOf(made.Task, gone);
+    }
 
     // Snoozing (task 6da8d7eb, TaskBoard.Snooze): the same time again, or waking a task that is awake, saves nothing.
     public Result Snooze(Guid id, DateTimeOffset until) => ApplyIfChanged(Board.Snooze(id, until, now()));
@@ -3111,7 +3151,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     /// <summary>An unknown live session becomes a task (TaskBoard.AdoptSession); one that has a task is refused.</summary>
     public Result<TaskItem> Adopt(ClaudeAgent agent, Maybe<Guid> workspace) =>
-        Board.AdoptSession(agent, workspace, now(), makeId()).Tap(r => Commit(r.Board)).Map(r => r.Task);
+        Board.AdoptSession(agent, workspace, now(), makeId()).Map(made => InPlaceOfDeleted(made, agent.SessionId))
+            .Tap(r => Commit(r.Board)).Map(r => r.Task);
 
     /// <summary>Frees the tasks of workspaces that no longer exist. Saves only when something changed.</summary>
     public void Prune(IReadOnlySet<Guid> knownWorkspaces)
