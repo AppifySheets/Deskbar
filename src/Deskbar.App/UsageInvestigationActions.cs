@@ -260,7 +260,7 @@ public sealed partial class UsageInvestigationActions : IDisposable
 
     // Every session that wrote since `since`: its main transcript (<projects>\<project>\<session>.jsonl) with its
     // helper agents' (its subagents and its Workflow runs' agents, SubagentFiles) appended, since their calls are the session's
-    // spend too (ClaudeUsage's header); their lines are sidechain lines, which ClaudeTurns never takes for the session's turns.
+    // spend too (ClaudeUsage's header), without the lines that would read as turns of the session's (SubagentFiles.WithoutTurns).
     // A folder that cannot be listed, or a file that cannot be read, is left out.
     IReadOnlyList<(string SessionId, string Project, string Path, IReadOnlyList<string> Lines)> Transcripts(DateTimeOffset since)
     {
@@ -281,8 +281,10 @@ public sealed partial class UsageInvestigationActions : IDisposable
                 var ordered = g.OrderBy(f => f.Owner.Value.Subagent).Select(f => (f.Path, f.Owner.Value.Project, f.Owner.Value.Subagent)).ToList();
                 var project = ordered[0].Project;
                 var main = Path.Combine(projectsDir, project, g.Key + ".jsonl");
-                var paths = (ordered[0].Subagent && File.Exists(main) ? [main] : Array.Empty<string>()).Concat(ordered.Select(f => f.Path)).ToList();
-                return (g.Key, project, paths[0], (IReadOnlyList<string>)paths.SelectMany(keeper.LinesOf).ToList());
+                var paths = (ordered[0].Subagent && File.Exists(main) ? [(Path: main, Subagent: false)] : Array.Empty<(string Path, bool Subagent)>())
+                    .Concat(ordered.Select(f => (f.Path, f.Subagent))).ToList();
+                var lines = paths.SelectMany(f => f.Subagent ? SubagentFiles.WithoutTurns(keeper.LinesOf(f.Path)) : keeper.LinesOf(f.Path)).ToList();
+                return (g.Key, project, paths[0].Path, (IReadOnlyList<string>)lines);
             })
             .ToList();
     }
