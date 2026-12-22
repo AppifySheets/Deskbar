@@ -10,6 +10,10 @@ namespace Deskbar.App;
 /// </summary>
 /// <remarks>
 /// <para>
+/// THE FIRST CHILD IS THE MODEL'S PILL NOW (Deskbar task 86347515, TasksWindow.SessionModel.cs). The tick became a button in the box
+/// (Deskbar task 7db38826) and left its place empty; what is said about the tick below holds for whatever stands there.
+/// </para>
+/// <para>
 /// A USER, 2026-12-08: the mode line "looks ugly and out of place". It stood on a row of its own under the tick, in a terminal
 /// font, from the far left edge. The user picked a pill on the tick's row, at its right end, so the mode costs no row of its
 /// own and its right edge lines up with the box's (and the send button's) above.

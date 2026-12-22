@@ -207,6 +207,8 @@ public sealed class ClaudeTaskActions : IDisposable
         StopTurn = StopTurn,
         // `task mode <id> <mode>` (task 423db406), the mode menu's twin.
         SwitchMode = SwitchModeOf,
+        // `task model <id> <model>` (task 86347515), the model menu's twin.
+        SwitchModel = SwitchModelOf,
         // A session's `task subtask` (task fa056b2f) and the pipe's `task start` (task 43833985): the start nobody
         // clicked for, with no window and no message.
         StartQuietly = (task, folder, model) => SaidOnTask(task.Id, Start(task, folder, model, quiet: true)),
@@ -1278,6 +1280,7 @@ public sealed class ClaudeTaskActions : IDisposable
         if (modeSwitches.ContainsKey(sessionId)) return Result.Failure("A mode switch is already under way in this session.");
         // Not beside Remote Control's hidden attach on the same session (task c1c2d155): the second attach would take it.
         if (remoteControlSwitches.Contains(sessionId)) return Result.Failure("Remote Control is being turned on in this session: try again in a moment.");
+        if (modelSwitches.ContainsKey(sessionId)) return Result.Failure("The model is being changed in this session: try again in a moment.");
         var found = ModeAgent(task, sessionId);
         if (found.IsFailure) return Result.Failure($"The mode cannot be changed from here: {found.Error}.");
         var agent = found.Value;
@@ -1331,6 +1334,127 @@ public sealed class ClaudeTaskActions : IDisposable
         changed.OnNext(Unit.Default);
     }
 
+    // ---- the session's model on the task's page (Deskbar task 86347515) ------------------------------------------------
+    //
+    // The pill at the left end of the comment box's foot row (TasksWindow.SessionModel.cs). The name is the transcript's word
+    // (SessionModels); the switch goes through a hidden attach (ModelSwitch), under the mode switch's rules: a background session
+    // with a process, no question waiting in it, and no terminal window of the owner's on it, which the attach would close. A
+    // hosted session's switch is its server's (HostedActSender.SwitchModel).
+
+    /// <summary>The model pill's tooltip says this when the session is a VS Code panel's or a terminal's own.</summary>
+    public const string ModelInTerminal = "in VS Code or a terminal: type /model there";
+
+    /// <summary>The model pill's tooltip says this while a terminal window is open on the session.</summary>
+    public const string ModelWindowOpen = "a terminal window is open on it: type /model there";
+
+    /// <summary>The model pill's tooltip says this while the session has no process to switch.</summary>
+    public const string ModelAsleep = "the session is not running: a comment wakes it";
+
+    // Sessions whose model is being changed, here or on their server, and the family each is heading for. UI thread only.
+    ImmutableDictionary<string, string> modelSwitches = ImmutableDictionary<string, string>.Empty;
+
+    // The model a switch landed on, until the transcript names it too. In the middle of a turn Claude Code writes nothing about
+    // a switch before the next reply (measured 2.1.355), and until then the transcript's last word is the old model. Bounded
+    // (ModelLandedFor), so a session put on yet another model somewhere else is not misnamed for long. UI thread only.
+    ImmutableDictionary<string, (string Name, DateTimeOffset At)> modelLanded = ImmutableDictionary<string, (string Name, DateTimeOffset At)>.Empty;
+    static readonly TimeSpan ModelLandedFor = TimeSpan.FromMinutes(10);
+
+    // See modelLanded. A hosted switch lands on a family's name alone ("Sonnet"), which "Sonnet 5.6" in the transcript answers.
+    string ModelShown(string sessionId, string fromTranscript)
+    {
+        if (!modelLanded.TryGetValue(sessionId, out var landed)) return fromTranscript;
+        if (fromTranscript != landed.Name && !fromTranscript.StartsWith(landed.Name + " ", StringComparison.Ordinal) && tasks.Now - landed.At < ModelLandedFor)
+            return landed.Name;
+        modelLanded = modelLanded.Remove(sessionId);
+        return fromTranscript;
+    }
+
+    /// <summary>
+    /// What the page of <paramref name="task"/> shows of the session <paramref name="sessionId"/>'s model, or null while its
+    /// transcript (<paramref name="fromTranscript"/>) has named none.
+    /// </summary>
+    public SessionModelView? ModelOf(TaskItem task, string sessionId, Maybe<string> fromTranscript) =>
+        fromTranscript.TryGetValue(out var name)
+            ? new SessionModelView(ModelShown(sessionId, name), ModelBlocked(task, sessionId),
+                modelSwitches.TryGetValue(sessionId, out var heading) ? heading : Maybe<string>.None)
+            : null;
+
+    // Why the session's model cannot be changed from here now, or none.
+    Maybe<string> ModelBlocked(TaskItem task, string sessionId)
+    {
+        if (task.Sessions.TryFirst(s => s.Id == sessionId) is not { HasValue: true } found || !found.Value.IsLive) return ModelAsleep;
+        // An SSH window on a hosted session counts too: the server's attach would close it (RemoteControlOn).
+        if (HasWindow(manager, task)) return ModelWindowOpen;
+        if (found.Value.Host.HasValue) return seams.HostedModelBlocked(found.Value);
+        if (Latest.GetValueOrDefault() is not { } list) return ModeNoList;
+        if (list.TryFirst(agent => agent.SessionId == sessionId) is not { HasValue: true } listed || !listed.Value.HasProcess) return ModelAsleep;
+        return !listed.Value.Background || listed.Value.ShortId.HasNoValue ? ModelInTerminal
+            : listed.Value.WaitsOnPrompt ? ModeQuestionWaits
+            : Maybe<string>.None;
+    }
+
+    /// <summary>
+    /// Puts the running session <paramref name="sessionId"/> of <paramref name="task"/> on the newest model of
+    /// <paramref name="wanted"/>'s family, that session only. A refusal comes back at once; how it went lands later: the
+    /// transcript names the new model, which the pill shows, or the task's thread says why not.
+    /// </summary>
+    public Result SwitchModel(TaskItem task, string sessionId, ModelChoice wanted)
+    {
+        if (modelSwitches.ContainsKey(sessionId)) return Result.Failure("The model is already being changed in this session.");
+        // One hidden attach per session: a second would take it from the first (task c1c2d155).
+        if (modeSwitches.ContainsKey(sessionId)) return Result.Failure("A mode switch is under way in this session: try again in a moment.");
+        if (remoteControlSwitches.Contains(sessionId)) return Result.Failure("Remote Control is being turned on in this session: try again in a moment.");
+        if (ModelBlocked(task, sessionId).TryGetValue(out var why)) return Result.Failure($"The model cannot be changed from here: {why}.");
+        var session = task.Sessions.First(s => s.Id == sessionId);
+        Task<Result<string>> work;
+        if (session.Host.HasValue)
+            // Asked on the UI thread, as HostedActSender's Ask wants; the server does the waiting.
+            work = seams.HostedSwitchModel(task.Id, session, wanted).Map(() => wanted.Name);
+        else
+        {
+            var agent = Latest.Value.First(a => a.SessionId == sessionId);
+            var shortId = agent.ShortId.Value;
+            var folder = agent.Folder.Length > 0 ? agent.Folder : null;
+            // A dialog the hooks hear open from now on stops the keys, as it stops ModeSwitch's.
+            var began = tasks.Now;
+            work = Task.Run(async () =>
+            {
+                // The attach is ended whatever happens, so the session is never left with a hidden client on it.
+                var attached = seams.Attach(shortId, folder);
+                if (attached.IsFailure) return Result.Failure<string>(attached.Error);
+                using var terminal = attached.Value;
+                return await ModelSwitch.To(terminal, wanted, delay => Task.Delay(delay), () => tasks.DialogOpenedSince(sessionId, began));
+            });
+        }
+        modelSwitches = modelSwitches.SetItem(sessionId, wanted.Name);
+        changed.OnNext(Unit.Default);
+        trace?.Invoke($"claude actions: model switch on task {task.Id}, session {sessionId}, to {wanted.Name}");
+        Observable.FromAsync(() => work)
+            .ObserveOn(scheduler)
+            .Subscribe(
+                switched => ModelSwitched(task.Id, sessionId, wanted, switched),
+                error => ModelSwitched(task.Id, sessionId, wanted, Result.Failure<string>(error.Message)));
+        return Result.Success();
+    }
+
+    // A switch ended. A success needs no word in the thread: the pill shows it.
+    void ModelSwitched(Guid taskId, string sessionId, ModelChoice wanted, Result<string> switched)
+    {
+        modelSwitches = modelSwitches.Remove(sessionId);
+        switched.Tap(name => modelLanded = modelLanded.SetItem(sessionId, (name, tasks.Now)));
+        switched.TapError(error => Note(taskId, $"Could not switch Claude to {wanted.Name}: {error.TrimEnd('.')}."));
+        trace?.Invoke($"claude actions: model switch in session {sessionId} to {wanted.Name}: {(switched.IsSuccess ? "done" : switched.Error)}");
+        changed.OnNext(Unit.Default);
+    }
+
+    /// <summary>`task model &lt;id&gt; &lt;model&gt;` (task 86347515): <see cref="SwitchModel"/> on the task's running session, the one that joined last if there are more.</summary>
+    public Result SwitchModelOf(TaskItem task, ModelChoice wanted) =>
+        // One that can be switched comes first, so a sleeping session that joined later does not hide the running one. With none,
+        // the refusal says why for the newest.
+        task.Sessions.Where(s => s.IsLive).OrderBy(s => ModelBlocked(task, s.Id).HasValue).ThenByDescending(s => s.Joined).TryFirst()
+            .ToResult("No session of this task is running now.")
+            .Bind(session => SwitchModel(task, session.Id, wanted));
+
     // ---- Remote Control on (Deskbar task c1c2d155) ------------------------------------------------------------------
 
     // Sessions Remote Control is being turned on in, here or on their server. UI thread only.
@@ -1354,6 +1478,7 @@ public sealed class ClaudeTaskActions : IDisposable
         // One hidden attach per session (review of the branch): a second takes the session from the first, whose keys then
         // go nowhere. The mode switch refuses the other way round.
         if (modeSwitches.ContainsKey(sessionId)) return Result.Failure("A mode switch is under way in this session: try again in a moment.");
+        if (modelSwitches.ContainsKey(sessionId)) return Result.Failure("The model is being changed in this session: try again in a moment.");
         // A terminal window open on the task, this PC's or an SSH one on a hosted session's server: Petre types it there.
         // The hidden attach would take the session from that window (one attach at a time), and the server's would close
         // his SSH terminal for good.
@@ -2983,6 +3108,16 @@ public sealed record ClaudeTaskSeams(
     /// </summary>
     public Func<Guid, TaskSession, Task<Result<string>>> HostedRemoteControl { get; init; } =
         (_, _) => Task.FromResult(Result.Failure<string>("Claude runs on the other PC for this task, and Deskbar cannot reach it from here"));
+
+    /// <summary>
+    /// Why the model of a session the paired server runs cannot be changed from here now, or none (Deskbar task 86347515,
+    /// HostedActSender.ModelBlocked). Called on the UI thread, at each draw of the pill. Blocked by default.
+    /// </summary>
+    public Func<TaskSession, Maybe<string>> HostedModelBlocked { get; init; } = _ => "Claude runs on the other PC for this task";
+
+    /// <summary>The model menu for a session the paired server runs (Deskbar task 86347515, HostedActSender.SwitchModel). Called on the UI thread. Refused by default.</summary>
+    public Func<Guid, TaskSession, ModelChoice, Task<Result>> HostedSwitchModel { get; init; } =
+        (_, _, _) => Task.FromResult(Result.Failure("Claude runs on the other PC for this task"));
 
     /// <summary>
     /// Start anyway (task baf83d68, ClaudeSessions.StartAnyway): which road it took, NothingToBringBack when the task has no

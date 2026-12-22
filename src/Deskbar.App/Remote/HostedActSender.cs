@@ -304,6 +304,24 @@ public sealed class HostedActSender : IDisposable
         return answer.Bind(done => done.Link is { Length: > 0 } page ? Result.Success(page) : Result.Failure<string>("the other PC sent no link"));
     }
 
+    /// <summary>
+    /// Why a hosted session's model cannot be changed from here now (Deskbar task 86347515), for the pill's tooltip: its server
+    /// is not connected, or does not list LinkFeatures.SwitchModel. None: it can be asked.
+    /// </summary>
+    public Maybe<string> ModelBlocked(TaskSession session) =>
+        !session.Host.HasValue || link.Servers.FirstOrDefault(s => s.Id == session.Host.Value) is not { } server ? "the other PC is not connected"
+        : server.Offers(LinkFeatures.SwitchModel) ? Maybe<string>.None
+        : $"Deskbar on {MachineOf(session.Host.Value)} is older and cannot do it yet: it can once it has updated";
+
+    /// <summary>
+    /// The model menu for a hosted session (Deskbar task 86347515): its server puts it on the model
+    /// (HostedSessionActs.SwitchModel), or why not. Call and complete on the UI thread.
+    /// </summary>
+    public async Task<Result> SwitchModel(Guid taskId, TaskSession session, ModelChoice model) =>
+        ModelBlocked(session).TryGetValue(out var why)
+            ? Result.Failure(why)
+            : await Ask(taskId, session, HostedActKind.SwitchModel, model.Alias, ModelSwitch.Longest);
+
     /// <summary>The Stop button for a hosted session: its turn stopped on the server, the session kept idle.</summary>
     public Result Stop(Guid taskId, TaskSession session) => Once(taskId, session, HostedActKind.Stop);
 

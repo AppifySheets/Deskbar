@@ -113,6 +113,9 @@ public partial class TasksBoardTests
         // The mode line under a page's box (Deskbar task 423db406): what it shows and the menu's switch. None: no line.
         Func<TaskItem, string, Maybe<SessionMode>, SessionModeView?>? sessionModeOf = null,
         Func<TaskItem, string, SessionMode, Result>? switchMode = null,
+        // The model's pill (Deskbar task 86347515): what it shows and the menu's switch. None: no pill.
+        Func<TaskItem, string, Maybe<string>, SessionModelView?>? sessionModelOf = null,
+        Func<TaskItem, string, ModelChoice, Result>? switchModel = null,
         // A task window starting or stopping to glow on the bar (task 65ddc874). None: nobody is told.
         Action? glowingChanged = null,
         // The sort-out session's start (sort-out session design). None: no "Sort it out" in a line's menu.
@@ -168,7 +171,7 @@ public partial class TasksBoardTests
             taskSkills: taskSkills, startClaudeInBackground: startClaudeInBackground,
             compactSession: compactSession, clearSession: clearSession,
             stopsClaude: stopsClaude, stopClaude: stopClaude, startWhenRoom: startWhenRoom,
-            sessionModeOf: sessionModeOf, switchMode: switchMode, startSortOut: startSortOut, machineOf: machineOf, servers: servers,
+            sessionModeOf: sessionModeOf, switchMode: switchMode, sessionModelOf: sessionModelOf, switchModel: switchModel, startSortOut: startSortOut, machineOf: machineOf, servers: servers,
             pairedServers: pairedServers, claudeStartsOn: claudeStartsOn,
             restartTargets: restartTargets, restartOn: restartOn, mcpServers: mcpServers, mcpPick: mcpPick,
             redrawLater: redrawLater)

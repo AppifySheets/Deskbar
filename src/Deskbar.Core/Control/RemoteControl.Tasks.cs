@@ -286,6 +286,11 @@ public sealed partial class RemoteControl
             ["mode", var id, var mode] => SessionModes.FromName(mode)
                 .ToResult($"Unknown mode {mode}: use manual, acceptEdits, plan, auto or bypass")
                 .Match(wanted => WithSessions(c => TaskChange(service, id, t => c.SwitchMode(t, wanted))), ControlReply.Fail),
+            // The model menu's twin (task 86347515): puts the task's running background session on another model, that session
+            // only (ClaudeTaskActions.SwitchModelOf). Families, not versions: the newest of the one named.
+            ["model", var id, var model] => SessionModels.FromName(model)
+                .ToResult($"Unknown model {model}: use {string.Join(", ", SessionModels.Offered.Select(m => m.Alias))}")
+                .Match(wanted => WithSessions(c => TaskChange(service, id, t => c.SwitchModel(t, wanted))), ControlReply.Fail),
             // End and End all sessions' twin (Deskbar-reports #32): more than Stop, the session's Claude process is ended,
             // a windowless one too, and the session is marked ended by the user so nothing wakes it on its own. Every
             // session that may still run, or the one named. The manager may run it; its briefing says only at the user's word.
@@ -1853,6 +1858,14 @@ public sealed record TaskSessionCommands(
     /// switch itself lands later; a failure says why in the task's thread. The default refuses.
     /// </summary>
     public Func<TaskItem, SessionMode, Result> SwitchMode { get; init; } =
+        (_, _) => Result.Failure("Claude sessions cannot be switched in this copy of Deskbar");
+
+    /// <summary>
+    /// `task model &lt;id&gt; &lt;model&gt;` (task 86347515), the twin of the model menu under a task page's comment box: puts the
+    /// task's running session on the newest model of that family, that session only (ClaudeTaskActions.SwitchModelOf). The
+    /// switch itself lands later; a failure says why in the task's thread. The default refuses.
+    /// </summary>
+    public Func<TaskItem, ModelChoice, Result> SwitchModel { get; init; } =
         (_, _) => Result.Failure("Claude sessions cannot be switched in this copy of Deskbar");
 
     /// <summary>

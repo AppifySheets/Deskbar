@@ -222,6 +222,8 @@ public sealed class RemoteLinkHost : IRemoteLink, IAsyncDisposable
                 LinkFeatures.ScreenPress,
                 // Task c1c2d155: Remote Control is turned on in a hosted session here (HostedActKind.RemoteControl).
                 LinkFeatures.RemoteControl,
+                // Task 86347515: a hosted session's model is changed here (HostedActKind.SwitchModel).
+                LinkFeatures.SwitchModel,
                 // Deskbar-reports #140: a session's waiter here holds for its queued move (HostedActKind.HoldForMove), and
                 // its leave hands back the words it had not read (HostedActDone.Unread).
                 LinkFeatures.HoldForMove,

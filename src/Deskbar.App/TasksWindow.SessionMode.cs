@@ -282,13 +282,14 @@ public partial class TasksWindow
     // and the theme's own ink is near black in light mode.
     // One mode in the menu: its picture, its name with what it lets Claude do under it, and at the right end the tick, shown
     // on the mode in force and only keeping its place on the others.
-    static UIElement ModeItem(SessionMode mode, bool ticked)
+    static UIElement ModeItem(SessionMode mode, bool ticked) => MenuRow(ModeIcon(mode), SessionModes.Name(mode), SessionModes.What(mode), ticked);
+
+    // The row itself, shared with the model's menu (TasksWindow.SessionModel.cs), whose rows have no picture.
+    static UIElement MenuRow(Geometry? icon, string name, string what, bool ticked)
     {
         var words = new StackPanel();
-        words.Children.Add(new TextBlock { Text = SessionModes.Name(mode), FontWeight = FontWeights.SemiBold, Foreground = InboxLook.Ink });
-        words.Children.Add(new TextBlock { Text = SessionModes.What(mode), FontSize = 11.5, Foreground = InboxLook.Ink3 });
-        var picture = ModePath(ModeIcon(mode));
-        picture.Margin = new Thickness(0, 0, 9, 0);
+        words.Children.Add(new TextBlock { Text = name, FontWeight = FontWeights.SemiBold, Foreground = InboxLook.Ink });
+        words.Children.Add(new TextBlock { Text = what, FontSize = 11.5, Foreground = InboxLook.Ink3 });
         var tick = ModePath(TickShape);
         tick.Tag = ModeTickTag;
         tick.Stroke = InboxLook.Ink;
@@ -301,7 +302,12 @@ public partial class TasksWindow
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(words, 1);
         Grid.SetColumn(tick, 2);
-        row.Children.Add(picture);
+        if (icon is not null)
+        {
+            var picture = ModePath(icon);
+            picture.Margin = new Thickness(0, 0, 9, 0);
+            row.Children.Add(picture);
+        }
         row.Children.Add(words);
         row.Children.Add(tick);
         return row;

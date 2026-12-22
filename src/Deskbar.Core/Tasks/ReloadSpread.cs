@@ -91,7 +91,7 @@ public static class ReloadSpread
     public const long UnknownPrompt = ResumeCompaction.BigPrompt;
 
     /// <summary>The model a session the reckoning has not seen is priced as: the usual one of task sessions.</summary>
-    public const string UnknownModel = "claude-opus-5-5";
+    public const string UnknownModel = "claude-opus-5-6";
 
     // A sum that lands exactly on the Share must fit, whatever the doubles' last bits say.
     const double Tolerance = 1e-9;

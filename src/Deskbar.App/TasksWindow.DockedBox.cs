@@ -102,6 +102,14 @@ public partial class TasksWindow
             // task afeee4ef, TasksWindow.SessionMode.cs). None for a page that follows no session. The box's foot is the one
             // CommentBox registered for this task, never found by its place among the box's children.
             if (ModeLineFor(row.Id) is { } mode && commentFeet.TryGetValue(row.Id, out var foot)) foot.Children.Add(mode);
+            // The session's model at the row's left end (task 86347515, TasksWindow.SessionModel.cs), in the place CommentBox
+            // keeps with a collapsed Border: the row lays out its first child at the left and its second at the right.
+            if (ModelLineFor(row.Id) is { } model && commentFeet.TryGetValue(row.Id, out var modelFoot))
+            {
+                // The placeholder only: a box drawn again has the pill there already, and ModelLineFor has just taken it out.
+                modelFoot.Children.OfType<Border>().ToList().ForEach(modelFoot.Children.Remove);
+                modelFoot.Children.Insert(0, model);
+            }
             area.Children.Add(new Border
             {
                 Tag = DockedBoxTag,

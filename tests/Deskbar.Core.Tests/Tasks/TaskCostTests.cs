@@ -78,6 +78,7 @@ public sealed class TaskCostTests : IDisposable
         // suffix or a platform prefix does not hide a known one.
         Assert.Equal(ClaudePrices.RateOf("claude-opus-5-5"), ClaudePrices.RateOf("claude-opus-9"));
         Assert.Equal(ClaudePrices.RateOf("claude-opus-5-5"), ClaudePrices.RateOf("claude-opus-5-6"));
+        Assert.Equal(ClaudePrices.RateOf("claude-opus-5-6"), ClaudePrices.RateOf("claude-opus-5-7"));
         Assert.Equal(ClaudePrices.RateOf("claude-fable-5-2"), ClaudePrices.RateOf("claude-fable-5-3"));
         Assert.Equal(ClaudePrices.RateOf("claude-sonnet-5-5"), ClaudePrices.RateOf("claude-sonnet-6"));
         Assert.Equal(3m, ClaudePrices.RateOf("claude-sonnet-4-5-20250929").Input);
