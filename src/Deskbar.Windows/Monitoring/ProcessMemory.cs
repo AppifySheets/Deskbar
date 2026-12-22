@@ -49,6 +49,24 @@ public sealed class ProcessMemory : IProcessMemory
 
     public Maybe<string> CommandLineOf(int processId) => _tree.CommandLineOf(processId);
 
+    // <claude home>\sessions\<pid>.json, the home being CLAUDE_CONFIG_DIR when set, as Claude Code reads it. Claude rewrites
+    // the file on every change of status, so it is opened without locking Claude out; a read that fails is no answer.
+    public Maybe<string> SessionFileOf(int processId)
+    {
+        var home = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR") is { Length: > 0 } configured
+            ? configured
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+        var path = Path.Combine(home, "sessions", $"{processId}.json");
+        try
+        {
+            if (!File.Exists(path)) return Maybe<string>.None;
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return Maybe<string>.None; }
+    }
+
     // ENDS EXACTLY THE PROCESSES THAT WERE JUDGED, and nothing else. Process.Kill(entireProcessTree: true) is not used: it
     // re-derives the descendants at kill time, so a child started after the snapshot (a claude, a window the user is
     // using) would die without ever passing MemoryStops.Check. Two guards instead:

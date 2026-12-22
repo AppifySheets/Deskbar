@@ -62,22 +62,38 @@ public static class ProcessOwners
         process.Name.Replace(".exe", "", StringComparison.OrdinalIgnoreCase).Equals("claude", StringComparison.OrdinalIgnoreCase);
 
     // The Claude session the process runs under: the process itself (when it is a claude), then its parents up to 16 hops,
-    // through any process, the first claude whose command line names a session. A chain that loops or leaves the list ends
-    // the walk with None.
-    public static Maybe<ClaudeOwner> Of(int processId, IReadOnlyDictionary<int, ProcessSample> byPid, Func<int, Maybe<string>> commandLineOf, TaskBoard board)
+    // through any process, the first claude that names a session: on its command line, or, when that names none (a session
+    // opened in VS Code or typed as plain `claude`), in its session file (ClaudeSessionFile, which proves the file is about
+    // this very process). A chain that loops or leaves the list ends the walk.
+    //
+    // A HEADLESS claude known only by its file (`claude -p`, run by a session's script) does not end the walk: what it holds
+    // belongs to the session that ran it, with that session's task. It is the owner only when no session is above it.
+    //
+    // `sessionFileOf` is left out by SessionMemory, which counts hosted sessions only: those always have the id on the line.
+    public static Maybe<ClaudeOwner> Of(int processId, IReadOnlyDictionary<int, ProcessSample> byPid, Func<int, Maybe<string>> commandLineOf, TaskBoard board,
+        Func<ProcessSample, Maybe<ClaudeSessionFile>>? sessionFileOf = null)
     {
+        var helper = Maybe<ClaudeOwner>.None;
         var seen = new HashSet<int>();
         var at = processId;
         for (var hop = 0; hop <= MaxHops; hop++)
         {
-            if (!seen.Add(at) || !byPid.TryGetValue(at, out var process)) return Maybe<ClaudeOwner>.None;
+            if (!seen.Add(at) || !byPid.TryGetValue(at, out var process)) return helper;
 
             var session = IsClaude(process) ? commandLineOf(at).Bind(SessionIdIn) : Maybe<string>.None;
             if (session.HasValue) return new ClaudeOwner(at, session.Value, TaskOf(session.Value, board));
 
+            var file = IsClaude(process) && sessionFileOf is not null ? sessionFileOf(process) : Maybe<ClaudeSessionFile>.None;
+            if (file.HasValue)
+            {
+                var named = new ClaudeOwner(at, file.Value.SessionId, TaskOf(file.Value.SessionId, board));
+                if (!file.Value.Headless) return named;
+                if (helper.HasNoValue) helper = named;
+            }
+
             at = process.ParentProcessId;
         }
-        return Maybe<ClaudeOwner>.None;
+        return helper;
     }
 
     // The board's task with a session whose id equals the found id or starts with it (the pty host gives only 8 characters).
@@ -192,7 +208,7 @@ public sealed record MemorySnapshot(
 
 public static class MemorySnapshots
 {
-    const int TopGroups = 8, TopRows = 12, TopSessions = 5, CommandLineLimit = 160, TopStarters = 3;
+    const int TopGroups = 8, TopRows = 12, CommandLineLimit = 160, TopStarters = 3;
 
     /// <summary>
     /// How young a process must be to count as new in its program's row. Two minutes, the trip's own averaging window: a
@@ -204,7 +220,8 @@ public static class MemorySnapshots
     // approval, so every row says whether `memory stop` would accept it and the session does not have to guess.
     public static MemorySnapshot Build(
         IReadOnlyList<ProcessSample> processes, Func<int, Maybe<string>> readCommandLine, TaskBoard board,
-        double memoryPercent, double totalGb, double average, DateTimeOffset at, Func<int, Result> stoppable)
+        double memoryPercent, double totalGb, double average, DateTimeOffset at, Func<int, Result> stoppable,
+        Func<ProcessSample, Maybe<ClaudeSessionFile>>? sessionFileOf = null)
     {
         // Every owner walk passes through the same claude ancestors, so a read per walk would fetch one command line hundreds
         // of times. Memoized per pid: one read per process per snapshot.
@@ -212,7 +229,7 @@ public static class MemorySnapshots
         Maybe<string> commandLineOf(int pid) => cache.TryGetValue(pid, out var cached) ? cached : cache[pid] = readCommandLine(pid);
 
         var byPid = processes.GroupBy(p => p.ProcessId).ToDictionary(g => g.Key, g => g.First());
-        Maybe<ClaudeOwner> OwnerOf(ProcessSample p) => ProcessOwners.Of(p.ProcessId, byPid, commandLineOf, board);
+        Maybe<ClaudeOwner> OwnerOf(ProcessSample p) => ProcessOwners.Of(p.ProcessId, byPid, commandLineOf, board, sessionFileOf);
 
         // "python" and "python.exe" are one program; shown with ".exe" as Windows people write it. Each row also counts its new
         // processes (see ProgramGroup) and names the programs that started them, from the parent links in the same sample.
@@ -231,13 +248,14 @@ public static class MemorySnapshots
             .ToArray();
 
         // The pty host and the session under it name the same session, the host by its first 8 characters and the session
-        // by its full id, so they are one key (the first 8 characters) and the full-id owner is the one shown.
+        // by its full id, so they are one key (the first 8 characters) and the full-id owner is the one shown. Every live
+        // session gets its row: a table cut to the largest five read as "the others are not running" (reports #186, #187).
         var sessions = processes
             .Select(p => (p.PrivateBytes, Owner: OwnerOf(p)))
             .Where(x => x.Owner.HasValue)
             .GroupBy(x => x.Owner.Value.SessionId.ToLowerInvariant()[..Math.Min(8, x.Owner.Value.SessionId.Length)])
             .Select(g => (Owner: g.Select(x => x.Owner.Value).MaxBy(o => o.SessionId.Length)!, Bytes: g.Sum(x => x.PrivateBytes)))
-            .OrderByDescending(s => s.Bytes).Take(TopSessions).ToArray();
+            .OrderByDescending(s => s.Bytes).ToArray();
 
         return new MemorySnapshot(at, memoryPercent, totalGb, average, groups, top, sessions);
     }

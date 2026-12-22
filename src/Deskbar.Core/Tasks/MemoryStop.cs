@@ -50,13 +50,14 @@ public static class MemoryStops
 
     public static Result<StopPlan> Check(
         int processId, IReadOnlyDictionary<int, ProcessSample> byPid, Func<int, Maybe<string>> commandLineOf, TaskBoard board,
-        int ownProcessId, bool approved, IReadOnlyList<StopRecord> recent, DateTimeOffset now)
+        int ownProcessId, bool approved, IReadOnlyList<StopRecord> recent, DateTimeOffset now,
+        Func<ProcessSample, Maybe<ClaudeSessionFile>>? sessionFileOf = null)
     {
         if (!byPid.TryGetValue(processId, out var process)) return Result.Failure<StopPlan>($"no process {processId}");
 
         var name = Bare(process.Name);
         var tree = ProcessOwners.Tree(processId, byPid);
-        var owner = ProcessOwners.Of(processId, byPid, commandLineOf, board);
+        var owner = ProcessOwners.Of(processId, byPid, commandLineOf, board, sessionFileOf);
 
         // Hard rules first: whatever `approved` says, these hold.
         // Deskbar and claude are checked over the WHOLE tree, like the window: the plan ends every member, so a windowless
