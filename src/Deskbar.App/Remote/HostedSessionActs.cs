@@ -753,8 +753,15 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     {
         inbox.Retire(request.SessionId);
         var session = new TaskSession(request.SessionId, request.Folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
+        var began = false;
         var resumed = await sessions.ResumeAndFind(ClaudeSessions.MessageArguments(request.SessionId, request.Text, chrome: false), session,
-            launched: () => Launched(request.SessionId));
+            launched: () => { began = true; Launched(request.SessionId); });
+        // NOTHING STARTED, SO NOTHING SETTLES (Deskbar task 16693cca). The callers mark the session resumed before this
+        // runs. Left on after a refused resume, the mark sent every comment of the next minute (Settle) into an inbox no
+        // turn would read: on 2026-12-22 a second comment, ten seconds after a refused one, said it was sent and woke nobody. A
+        // resume that was launched and only not listed in time keeps the mark: its turn runs, and a second would be a copy.
+        // So does one `claude` ran out of time on: it may have handed the session to its daemon before it was ended.
+        if (resumed.IsFailure && !began && !Deskbar.Windows.Claude.ClaudeCli.TimedOut(resumed.Error)) Unmark(request.SessionId);
         return resumed.IsSuccess ? Result.Success(road) : Result.Failure<string>($"the session could not be resumed: {resumed.Error}");
     }
 

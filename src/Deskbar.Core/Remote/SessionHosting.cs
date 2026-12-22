@@ -142,7 +142,8 @@ public static class SessionHosting
     //      made with `git init` and `remote add`, which is how this repo's own main checkout is: measured 2026-12-13);
     //   3. `git ls-remote --symref origin HEAD`, which asks origin, within LsRemoteTimeout. Its answer is then stored with
     //      `git remote set-head origin <branch>`, so the next start finds it at step 1 without the network.
-    static async Task<Maybe<string>> DefaultBranchOf(IGit git, string folder)
+    // Also RemovedWorktree's, for the folder it makes again.
+    internal static async Task<Maybe<string>> DefaultBranchOf(IGit git, string folder)
     {
         var local = await git.Run(folder, "symbolic-ref", "refs/remotes/origin/HEAD").ConfigureAwait(false);
         // Only while the branch it names is still there (Deskbar task 527bea21). `git symbolic-ref` prints origin/HEAD's

@@ -454,6 +454,14 @@ public static class SessionBriefing
         + "and a background command you had running (a watch, a build) ended with it.\n";
 
     /// <summary>
+    /// The last line of a comment that woke a hosted session whose worktree had been removed while it slept (Deskbar task
+    /// 16693cca, RemovedWorktree): the folder is a clean checkout, not the one its conversation remembers.
+    /// </summary>
+    public static string WorktreeMadeAgain(string at) =>
+        $"Deskbar: your worktree was removed while this session slept, so Deskbar made it again at the same path, detached at {at}. "
+        + "Files you had not committed are gone. Check out your branch, or make one, before you change anything.\n";
+
+    /// <summary>
     /// The last line when a message restarted a session whose turn was over but whose own background job still ran, with no
     /// waiter to hand the message over (Deskbar task 7137cf83, WakePlan.StopThenResume.EndsJob). Neutral about who sent it:
     /// a reply on a watched issue takes this road as well as the user's comment.
