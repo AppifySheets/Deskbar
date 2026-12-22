@@ -1822,12 +1822,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var fixer = found.Value;
         var evidence = fixer.Deployed[^1].Note;
         TaskBoard Said(TaskBoard current, Guid fixedId, string reason) =>
-            quiet || current.Tasks.Single(t => t.Id == fixedId).Comments.Any(c => c.ByDeskbar && c.Markdown == StaysOpenLine(fixer, evidence, reason))
+            quiet || current.Tasks.Single(t => t.Id == fixedId).Comments.Any(c => c.ByDeskbar && Says(c.Markdown, "The fix in ", fixer, StaysOpenRest(evidence, reason)))
                 ? current
                 : current.Comment(fixedId, TaskComment.DeskbarAuthor, StaysOpenLine(fixer, evidence, reason), at, makeId()).GetValueOrDefault(current);
         return fixedIds.Aggregate(board, (current, fixedId) =>
             current.Tasks.TryFirst(t => t.Id == fixedId && t.IsOpen && t.FixedBy == fixerId) is not { HasValue: true } open
-            || open.Value.Comments.Any(c => c.ByDeskbar && c.Markdown.StartsWith($"Closed: the fix in {LinkTo(fixer)}", StringComparison.Ordinal))
+            || open.Value.Comments.Any(c => c.ByDeskbar && Says(c.Markdown, "Closed: the fix in ", fixer))
                 ? current
                 : StaysOpenBecause(open.Value) is { } reason
                     ? Said(current, fixedId, reason)
@@ -1838,7 +1838,18 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     }
 
     static string StaysOpenLine(TaskItem fixer, string evidence, string reason) =>
-        $"The fix in {LinkTo(fixer)} is deployed ({evidence}), but this task stays open: {reason}";
+        $"The fix in {LinkTo(fixer)}{StaysOpenRest(evidence, reason)}";
+
+    static string StaysOpenRest(string evidence, string reason) => $" is deployed ({evidence}), but this task stays open: {reason}";
+
+    // Whether a line Deskbar wrote is "<opening><link to this task><rest...>". The task is told by its id in the link and
+    // never by its title: a renamed fixer (its session renames it, and NameThreadTitles renamed every "GH-12 ..." one at
+    // once) must still be recognised, or a task Petre reopened would be closed again. LinkTo leaves no "]" in the title, so
+    // the first "](" is where the address starts.
+    static bool Says(string line, string opening, TaskItem task, string rest = "") =>
+        line.StartsWith(opening + "[", StringComparison.Ordinal)
+        && line.IndexOf("](", StringComparison.Ordinal) is >= 0 and var at
+        && line.AsSpan(at).StartsWith($"]({TaskLink.Web(task.Id)}){rest}", StringComparison.Ordinal);
 
     // Whether the fixer's work runs where it is deployed: it has a deploy report, and every pull request of its own is
     // reported, except one GitHub said was closed without a merge (superseded, abandoned).
@@ -1891,11 +1902,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             var recorders = Board.Tasks.Where(t => t.PullRequests.Any(p => p.Key == fact.Key)).ToArray();
             if (recorders.Length == 0) return;
             var fixer = recorders.MinBy(t => t.Created)!;
-            var linkedBefore = $"Fixed by {LinkTo(fixer)}";
             fact.Value.Fixes
                 .Where(id => recorders.All(r => r.Id != id)
                     && Board.Tasks.TryFirst(t => t.Id == id) is { HasValue: true, Value: { FixedBy.HasNoValue: true } claimed }
-                    && !claimed.Comments.Any(c => c.ByDeskbar && c.Markdown == linkedBefore))
+                    && !claimed.Comments.Any(c => c.ByDeskbar && Says(c.Markdown, "Fixed by ", fixer)))
                 .ToList()
                 .ForEach(id => MarkFixedBy(id, fixer.Id));
         });

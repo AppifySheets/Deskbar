@@ -562,14 +562,16 @@ internal static class MarkdownBlocks
 
     // --- inlines -------------------------------------------------------------------------------------------------
 
-    // The text between matches is plain; each match becomes its construct, bold and italic read again inside.
-    static IEnumerable<Inline> Inlines(string text, Reading open)
+    // The text between matches is plain; each match becomes its construct, bold and italic read again inside. `before` and
+    // `after` are the text around a bold or italic part, so a link in it is read against the whole sentence.
+    static IEnumerable<Inline> Inlines(string text, Reading open, string before = "", string after = "")
     {
         var at = 0;
         foreach (Match match in Inline.Matches(text))
         {
             if (match.Index > at) foreach (var plain in Plain(text[at..match.Index], open)) yield return plain;
-            yield return Construct(match, text[..match.Index], open);
+            yield return Construct(match, open, GitHubNames.TextBefore(before + text, before.Length + match.Index),
+                GitHubNames.TextAfter(text + after, match.Index + match.Length));
             at = match.Index + match.Length;
         }
         if (at < text.Length) foreach (var plain in Plain(text[at..], open)) yield return plain;
@@ -629,8 +631,8 @@ internal static class MarkdownBlocks
         return link;
     }
 
-    // `before` is the text in front of the match, which a link's words are read against (GitHubNames.LinkText).
-    static Inline Construct(Match match, string before, Reading open)
+    // `before` and `after` are the text around the match, which a link's words are read against (GitHubNames.LinkText).
+    static Inline Construct(Match match, Reading open, string before, string after)
     {
         if (match.Groups["code"].Success)
         {
@@ -657,15 +659,15 @@ internal static class MarkdownBlocks
         if (match.Groups["quote"].Success)
             return QuoteOf(match, open.Copy);
         if (match.Groups["bold"].Success)
-            return new Bold().With(Inlines(match.Groups["boldText"].Value, open));
+            return new Bold().With(Inlines(match.Groups["boldText"].Value, open, before, after));
         if (match.Groups["italic"].Success)
-            return new Italic().With(Inlines(match.Groups["italicText"].Value, open));
+            return new Italic().With(Inlines(match.Groups["italicText"].Value, open, before, after));
         // Inside a link's text no second link is made (see Reading): a bracketed link there cannot match, since its text
         // holds no ], but a bare address can, and it stays the text it is, underlined by the link around it.
         if (match.Groups["link"].Success)
             return Address(match.Groups["linkUrl"].Value) is { } uri && !open.InLink
                 // A link to a GitHub thread always says whether that is an issue or a PR (Deskbar task d7fe85a5).
-                ? Link(Inlines(GitHubNames.LinkText(match.Groups["linkText"].Value, match.Groups["linkUrl"].Value, before), open.InsideLink), uri, open)
+                ? Link(Inlines(GitHubNames.LinkText(match.Groups["linkText"].Value, match.Groups["linkUrl"].Value, before, after), open.InsideLink), uri, open)
                 : new Run(match.Value);
         return Address(match.Value) is { } bare && !open.InLink ? Link([new Run(match.Value)], bare, open) : new Run(match.Value);
     }

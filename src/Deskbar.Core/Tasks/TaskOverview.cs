@@ -77,12 +77,12 @@ public static class TaskOverview
     // "put the pull request state on each overview line"). The manager matches a newly added task against tasks still being
     // built and needs to see whether a candidate's pull request is still open, without one `task show` per task and without
     // following links it cannot open. Short form "#n"; when the task's pull requests span more than one repository each
-    // carries its repository name, "repo#633", so two repositories' number 12 cannot be confused. Empty for none.
+    // carries its full name, "repo PR #633", so two repositories' number 12 cannot be confused. Empty for none.
     static string PullRequestsOf(TaskItem task, Func<PullRequestLink, Maybe<PullRequestState>> stateOf)
     {
         var several = task.PullRequests.Select(p => $"{p.Owner}/{p.Repo}".ToLowerInvariant()).Distinct().Count() > 1;
         var shown = task.PullRequests
-            .Select(p => $"{(several ? p.Repo : "")}#{p.Number} {stateOf(p).Map(s => s.ToString().ToLowerInvariant()).GetValueOrDefault("unknown")}")
+            .Select(p => $"{(several ? p.Label : $"#{p.Number}")} {stateOf(p).Map(s => s.ToString().ToLowerInvariant()).GetValueOrDefault("unknown")}")
             .ToArray();
         return shown.Length == 0 ? "" : $"prs: {string.Join(", ", shown)}";
     }

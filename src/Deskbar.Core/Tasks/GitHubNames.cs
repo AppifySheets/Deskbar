@@ -24,17 +24,36 @@ public static class GitHubNames
     static readonly Regex Thread = new(@"^https?://(?:www\.)?github\.com/[\w.-]+/[\w.-]+/(?<kind>issues|pull)/(?<number>\d+)(?!\d)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
-    // The words that say the kind. Not preceded by a letter or a dash, so a repository called "deskbar-issues" says nothing.
-    const string KindWord = @"(?<![\w-])(?:PRs?|pull(?:\s+requests?)?|issues?)";
+    // What a sentence says of one kind, and the three places it can say it. Each kind has its own words, so "Fix the login
+    // issue #812" leading to a pull request still gets its "PR". The words are not preceded by a letter or a dash, so a
+    // repository called "db-issues" says nothing. Between the words and the thread there may be a space, a colon, an opening
+    // bracket or emphasis marks ("PR: stock #812", "the pull request **[stock #812](...)**"), but no line break.
+    sealed class Said(string words)
+    {
+        // Every "#<number>" in a link's words. `said` is the kind in front of it, with or without the repository between
+        // ("PR #12", "pull request stock#12"). `gap` is the space, if any, after the repository's name.
+        public Regex Numbered { get; } = Compiled(
+            $@"(?<said>(?<![\w-])(?:{words})[ \t:(*_]*(?:(?<=[ \t:(*_])[\w./-]+[ \t]*)?)?(?<gap>(?<=[\w.-])\s*)?#(?<number>\d+)(?!\d)");
 
-    // Every "#<number>" in a link's words. `said` is the kind already in front of it, with or without the repository
-    // between ("PR #12", "pull request stock#12"). `gap` is the space, if any, after the repository's name.
-    static readonly Regex Numbered = new(
-        $@"(?<said>{KindWord}\s*(?:(?<=\s)[\w./-]+\s*)?)?(?<gap>(?<=[\w.-])\s*)?#(?<number>\d+)(?!\d)",
-        RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        // Right before the link: "Merge PR [stock #812](...)". Right after it: "the [stock #812](...) pull request".
+        public Regex Before { get; } = Compiled($@"(?<![\w-])(?:{words})[ \t:(*_]*$");
+        public Regex After { get; } = Compiled($@"^[ \t)*_]*(?:{words})(?![\w-])");
 
-    // The kind said right before the link: "Merge PR [stock #812](...)".
-    static readonly Regex SaidBefore = new($@"{KindWord}[\s:]*$", RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+        static Regex Compiled(string pattern) => new(pattern, RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+    }
+
+    static readonly Said PullRequestSaid = new(@"PRs?|pull(?:[ \t]+requests?)?");
+    static readonly Said IssueSaid = new("issues?");
+
+    // How much of the text around a link LinkText needs: the kind's words and the marks between, no more, so a long text with
+    // many links is not copied once per link.
+    const int Beside = 40;
+
+    /// <summary>The end of the text in front of position <paramref name="at"/>, as much as <see cref="LinkText"/> reads.</summary>
+    public static string TextBefore(string text, int at) => text[Math.Max(0, at - Beside)..at];
+
+    /// <summary>The start of the text from position <paramref name="at"/> on, as much as <see cref="LinkText"/> reads.</summary>
+    public static string TextAfter(string text, int at) => text[at..Math.Min(text.Length, at + Beside)];
 
     // A markdown link, its address bare or in angle brackets.
     static readonly Regex Link = new(@"\[(?<text>[^\]\n]*)\]\((?<url>[^)\n]*)\)", RegexOptions.Compiled);
@@ -42,21 +61,23 @@ public static class GitHubNames
     /// <summary>
     /// A link's words with the kind of the thread it leads to put before that thread's number: "stock #812" leading to a
     /// pull request reads "stock PR #812", "db-scripts#12" leading to an issue "db-scripts issue #12". Unchanged when the
-    /// address is no GitHub thread, when the words do not hold the thread's number ("the grid fix"), and when they or the
-    /// text just <paramref name="before"/> the link already say the kind.
+    /// address is no GitHub thread, when the words do not hold the thread's number ("the grid fix"), and when they, or the
+    /// text just <paramref name="before"/> or <paramref name="after"/> the link, already say that kind.
     /// </summary>
-    public static string LinkText(string text, string url, string before = "")
+    public static string LinkText(string text, string url, string before = "", string after = "")
     {
         var thread = Thread.Match(url.Trim().TrimStart('<'));
-        if (!thread.Success || SaidBefore.IsMatch(before)) return text;
-        var word = Word(thread.Groups["kind"].Value.Equals("pull", StringComparison.OrdinalIgnoreCase) ? IssueKind.PullRequest : IssueKind.Issue);
-        return Numbered.Replace(text, m =>
+        if (!thread.Success) return text;
+        var pull = thread.Groups["kind"].Value.Equals("pull", StringComparison.OrdinalIgnoreCase);
+        var (word, said) = pull ? (Word(IssueKind.PullRequest), PullRequestSaid) : (Word(IssueKind.Issue), IssueSaid);
+        if (said.Before.IsMatch(before) || said.After.IsMatch(after)) return text;
+        return said.Numbered.Replace(text, m =>
             m.Groups["said"].Success || m.Groups["number"].Value != thread.Groups["number"].Value ? m.Value
-            : m.Groups["gap"].Success ? $" {word} #{m.Groups["number"].Value}"
-            : $"{word} #{m.Groups["number"].Value}");
+            : $"{(m.Groups["gap"].Success ? " " : "")}{word} #{m.Groups["number"].Value}");
     }
 
     /// <summary>The text with each markdown link replaced by its words alone, as <see cref="LinkText"/> shows them.</summary>
     public static string PlainLinks(string markdown) =>
-        Link.Replace(markdown, m => LinkText(m.Groups["text"].Value, m.Groups["url"].Value, markdown[..m.Index]));
+        Link.Replace(markdown, m => LinkText(m.Groups["text"].Value, m.Groups["url"].Value,
+            TextBefore(markdown, m.Index), TextAfter(markdown, m.Index + m.Length)));
 }

@@ -29,6 +29,11 @@ public class GitHubNamesTests
     // The word counts only beside the number: here "issue" is part of the title, or of the repository's name.
     [InlineData("Fix the issue with login (#812)", Pull, "Fix the issue with login (PR #812)")]
     [InlineData("db-issues #812", Pull, "db-issues PR #812")]
+    [InlineData("Fix the login issue #812", Pull, "Fix the login issue PR #812")]
+    [InlineData("Fix issue in #812", Pull, "Fix issue in PR #812")]
+    [InlineData("PR: stock #812", Pull, "PR: stock #812")]
+    [InlineData("Issue: #12", Issue, "Issue: #12")]
+    [InlineData("PR (#812)", Pull, "PR (#812)")]
     // Another number, no number, or no GitHub thread behind the link: left as written.
     [InlineData("stock #8120", Pull, "stock #8120")]
     [InlineData("stock #81", Pull, "stock #81")]
@@ -44,6 +49,11 @@ public class GitHubNamesTests
         Assert.Equal("Approve db-scripts issue #12, then stock PR #812.", GitHubNames.PlainLinks($"Approve [db-scripts #12]({Issue}), then [stock #812]({Pull})."));
         Assert.Equal("Merge PR stock #812", GitHubNames.PlainLinks($"Merge PR [stock #812]({Pull})"));
         Assert.Equal("The pull request stock #812 is red", GitHubNames.PlainLinks($"The pull request [stock #812]({Pull}) is red"));
+        Assert.Equal("The pull request **stock #812**", GitHubNames.PlainLinks($"The pull request **[stock #812]({Pull})**"));
+        Assert.Equal("The stock #812 pull request is green", GitHubNames.PlainLinks($"The [stock #812]({Pull}) pull request is green"));
+        // The other kind's word, or a word on another line, says nothing about this thread.
+        Assert.Equal("Fixes the login issue: stock PR #812", GitHubNames.PlainLinks($"Fixes the login issue: [stock #812]({Pull})"));
+        Assert.Equal("It needs a PR\n\nstock PR #812", GitHubNames.PlainLinks($"It needs a PR\n\n[stock #812]({Pull})"));
     }
 
     // Tasks titled with the old mark get the thread's name once, and only from a thread that is on the task.

@@ -68,7 +68,7 @@ public class TaskOverviewTests
 
         var line = PrText(new Dictionary<string, PullRequestState> { [a.Key] = PullRequestState.Closed, [b.Key] = PullRequestState.Open });
 
-        Assert.EndsWith("prs: deskbar#633 closed, portal#12 open", line);
+        Assert.EndsWith("prs: deskbar PR #633 closed, portal PR #12 open", line);
     }
 
     [Fact]
