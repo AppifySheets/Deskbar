@@ -3103,4 +3103,29 @@ public partial class TasksBoardTests
 
         Assert.False(Drawn(sparrow));
     });
+
+    // A project's name on its Inbox line is in its group's colour (Deskbar task 2f6328f8, Petre pointed at the plain
+    // white names). A recolour shows at once, and a group set to "no colour" keeps the plain ink.
+    [Fact]
+    public void A_projects_name_wears_its_groups_colour() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        t.Tasks.AddNote("GEPHA one", t.Gepha);
+        t.Tasks.AddNote("Sparrow one", t.Sparrow);
+        var project = t.Harness.Manager.CreateGroup("Org", t.Gepha).Value.Id;
+        Assert.True(t.Harness.Manager.SetGroupColor(project, "#19D3B5").IsSuccess);
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.Notes);
+        Color NameColour() => ((SolidColorBrush)Inside(Inside(t.Window).OfType<Button>()
+                .Single(b => AutomationProperties.GetAutomationId(b) == $"inbox-project-{project}"))
+            .OfType<TextBlock>().Single(x => x.Text == "Org").Foreground).Color;
+        Assert.Equal(Color.FromRgb(0x19, 0xD3, 0xB5), NameColour());
+
+        Assert.True(t.Harness.Manager.SetGroupColor(project, "#FF8A2B").IsSuccess);
+        Assert.Equal(Color.FromRgb(0xFF, 0x8A, 0x2B), NameColour());
+
+        Assert.True(t.Harness.Manager.SetGroupColor(project, "none").IsSuccess);
+        Assert.Equal(((SolidColorBrush)InboxLook.Ink).Color, NameColour());
+    });
 }
