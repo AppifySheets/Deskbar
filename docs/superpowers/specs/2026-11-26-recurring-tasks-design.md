@@ -2,6 +2,10 @@
 
 [Deskbar task 0b78269e](https://deskbar.app/task#0b78269e-3365-4401-9d2d-635512282d7a)
 
+> Changed on 2026-12-22 ([Deskbar task 91dbb922](https://deskbar.app/task#91dbb922-0449-4832-8a5c-a6d08d0dd4fb)): a last run
+> that is not working, or that waits on a question, no longer makes the next one skip. The next run takes over from it,
+> and a skip alerts the user. The rules are in `RecurringRuns.cs`, "a run that holds the next one up".
+
 ## Intent
 
 Petre wants Claude to do a job on a schedule, by itself: "something like check my tasks on youtrack, done every

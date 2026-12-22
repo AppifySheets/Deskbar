@@ -215,3 +215,9 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
   does not list the Duet chat, and assistants told to find it there sent the user's alerts to a task
   session with Duet in its title ([reports 174](https://github.com/AppifySheets/Deskbar-reports/issues/174)
   and [175](https://github.com/AppifySheets/Deskbar-reports/issues/175)). With no address set, nothing is sent.
+
+- **A recurring task's next run takes over from the last one** (2026-12-22, "we need hourly checks even if previous ones
+  had a question or didn't end", "and i need to be alerted"). A last run that is finished, idle or silent for 30 minutes
+  is ended and the new one starts; an open question stays with the user and holds nothing back. A run that is really
+  working is never ended: that time is skipped, and the skip is an alert, a question of Deskbar's on the task, so it
+  reaches the bar, the Inbox and the project's assistant. Always on, no setting. The rules are in `RecurringRuns.cs`.

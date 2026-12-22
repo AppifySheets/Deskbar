@@ -63,8 +63,12 @@ public sealed partial class ClaudeSessions
     /// for the thread, which this also writes there; a failure is said in the thread too. Called on the UI thread; the
     /// returned task completes there.
     /// </summary>
-    public Task<Result<string>> EndSession(Guid taskId, TaskSession session)
+    public Task<Result<string>> EndSession(Guid taskId, TaskSession session) => EndSession(taskId, session, forNextRun: false);
+
+    Task<Result<string>> EndSession(Guid taskId, TaskSession session, bool forNextRun)
     {
+        // A takeover (ClaudeSessions.EndRun.cs) is Deskbar's act, not the user's: its runner says how it went, once.
+        Result<string> Told(Result<string> failure) => forNextRun ? failure : Said(taskId, failure);
         // A session on the paired server (remote sessions step 3) has no process here to stop or kill: the end crosses the
         // link (step 5, part A), and the thread says so now and again once the server has answered (HostedActSender).
         if (session.Hosted)
@@ -82,7 +86,7 @@ public sealed partial class ClaudeSessions
         if (Waking(session.Id))
         {
             trace?.Invoke($"claude sessions: {session.Id} of task {taskId} not ended, Deskbar is resuming it right now");
-            return Task.FromResult(Said(taskId, Result.Failure<string>(
+            return Task.FromResult(Told(Result.Failure<string>(
                 $"Session {shortId} is being resumed by Deskbar right now. End it again in a moment, once it shows as running.")));
         }
         // Held from here until the answer (see the header): out of the queue, and "being woken" so nothing resumes it.
@@ -108,7 +112,7 @@ public sealed partial class ClaudeSessions
                         ? ended.Stopped.Error
                         : "its Claude process could not be ended from here. Close the window it runs in, or end Claude there";
                     trace?.Invoke($"claude sessions: {session.Id} was not ended: {why}");
-                    return Said(taskId, Result.Failure<string>($"Session {shortId} could not be ended: {why}"));
+                    return Told(Result.Failure<string>($"Session {shortId} could not be ended: {why}"));
                 }
                 trace?.Invoke($"claude sessions: {session.Id} ended for the user (stop {(ended.Stopped.IsSuccess ? "ok" : ended.Stopped.Error)}, {ended.Killed} process tree(s) killed)");
                 // Whether a run was in flight before this End: only then can the End have ended a recurring task's run.
@@ -122,14 +126,14 @@ public sealed partial class ClaudeSessions
                     .Map(() => wasRunning && tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId) is { IsBetweenRuns: true, NextRun.HasValue: true } repeating
                         ? $"Session {shortId} ended by you at {at:HH:mm}, which ends this run. The next run starts at {repeating.NextRun.Value.ToLocalTime():HH:mm}."
                         : $"Session {shortId} ended by you at {at:HH:mm}. Nothing wakes it again on its own; Open brings it back.")
-                    .Tap(line => Say(taskId, line))
-                    .TapError(error => Say(taskId, $"Session {shortId} was stopped, but not marked ended: {error}"));
+                    .Tap(line => { if (!forNextRun) Say(taskId, line); })
+                    .TapError(error => { if (!forNextRun) Say(taskId, $"Session {shortId} was stopped, but not marked ended: {error}"); });
             })
             .Catch((Exception e) =>
             {
                 // Delivered on the UI thread (OffThread observes there), where wakingNow is kept.
                 wakingNow = wakingNow.Remove(session.Id);
-                return Observable.Return(Said(taskId, Result.Failure<string>($"Session {shortId} could not be ended: {e.Message}")));
+                return Observable.Return(Told(Result.Failure<string>($"Session {shortId} could not be ended: {e.Message}")));
             })
             .TakeUntil(stopping)
             .DefaultIfEmpty(Result.Failure<string>("Deskbar closed before the session was ended."))

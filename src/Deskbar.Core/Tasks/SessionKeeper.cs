@@ -450,7 +450,9 @@ public static class SessionKeeper
     // task 0b78269e, final review, item 1). It waits for Petre to set the repeat again, like a give-up waits for him, so
     // the keeper leaves its last run's session down. Only with a repeat: a question is the repeat's only while it repeats.
     static bool RepeatAsked(TaskItem task) =>
-        task.Repeat.HasValue && task.Status == TaskStatus.WaitingOnYou && RecurringRuns.IsRepeatQuestion(task.Question);
+        // An alert about a held up run too (RecurringRuns.IsAlert): the next run starts fresh, so the last one stays down.
+        task.Repeat.HasValue && task.Status == TaskStatus.WaitingOnYou
+        && (RecurringRuns.IsRepeatQuestion(task.Question) || RecurringRuns.IsAlert(task.Question));
 
     /// <summary>
     /// A recurring task whose last run's session the keeper never wakes (task 0b78269e): one between runs, or one waiting

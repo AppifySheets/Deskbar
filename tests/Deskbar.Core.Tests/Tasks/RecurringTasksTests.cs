@@ -526,6 +526,8 @@ public sealed class RecurringTasksTests : IDisposable
         Assert.DoesNotContain("wake it", RecurringRuns.StartFailedQuestion);
         Assert.Contains("Set the repeat again", RecurringRuns.StartFailedQuestion);
         Assert.Contains("once it can run", RecurringRuns.StartFailedQuestion);
+        // Deskbar task 91dbb922: the next time tries by itself.
+        Assert.Contains("tries again at the next time", RecurringRuns.StartFailedQuestion);
     }
 
     [Fact]

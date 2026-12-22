@@ -162,7 +162,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         // A subtask of a batch takes no session of its own (TaskItem.Batch, Deskbar task efab8102): its batch's session builds
         // it. TaskService.JoinOrHandOver hands such a join to that session first; this refuses what reaches the board anyway.
         BatchOf(id) is { HasValue: true } batch ? Result.Failure<TaskBoard>(BatchSubtaskRefusal(id, batch.Value)) :
-        ReopenedForItsSession(id, session.Id, now).Bind(board => board.ChangeOpen(id, t => t with
+        // An alert about a held up run (RecurringRuns.WithoutAlert) and a start that failed are answered by a session joining.
+        ReopenedForItsSession(id, session.Id, now).Bind(board => board.ChangeOpen(id, was => RunIsHere(was, now) is var t ? t with
         {
             Sessions = WithSession(t.Sessions, session),
             // A session that once stood down here (HandOver) and now joins works on the task: it is off that list.
@@ -173,7 +174,14 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             // The first sign a session is on the task says so at once (WorkingLine, Deskbar task 4d3c26c6).
             StatusLine = WorkingLine.OnJoin(t, session.Id).GetValueOrDefault(t.StatusLine),
             UpdatedAt = now,
-        })).Map(joined => joined.WithoutSessionElsewhere(session.Id, id, now));
+        } : was)).Map(joined => joined.WithoutSessionElsewhere(session.Id, id, now));
+
+    // What a session joining settles on a recurring task (Deskbar task 91dbb922): Deskbar's own words about a run that did
+    // not start, since one has. A question of a session's is still the user's to answer and stays.
+    static TaskItem RunIsHere(TaskItem task, DateTimeOffset now) =>
+        task is { Repeat.HasValue: true, Status: TaskStatus.WaitingOnYou } && RecurringRuns.IsRepeatQuestion(task.Question)
+            ? task with { Status = TaskStatus.InProgress, Question = Maybe<string>.None, Assignee = Assignee.Claude }
+            : RecurringRuns.WithoutAlert(task, now);
 
     // A TASK ANOTHER LIVE SESSION HOLDS (Deskbar task dc117467). On 2026-12-04 two sessions were started on one task
     // seconds apart, and both set to work on the same change. The user's ruling: "when new session joins another one, old
@@ -1137,6 +1145,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // its question is still his. Anything else comes back as it was. A task the went-quiet check had already handed back
     // (StalledTasks) loses that mark and its "no session can be reached" line here too: Replaced does not run Unmarked,
     // and the hand-back no longer says why the task is where it is.
+    // An alert about the run (RecurringRuns.WithoutAlert) goes with it, or "end its session" would not clear what asked for it.
     static TaskItem RunEndedByUser(TaskItem task) =>
         task is { Repeat.HasValue: true, Status: TaskStatus.InProgress } && RecurringRuns.RunIsOver(task)
             ? task with
@@ -1145,6 +1154,7 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 HandedBack = Maybe<DateTimeOffset>.None, HandBackAsked = false,
                 StatusLine = StalledTasks.WithoutUnreached(task.StatusLine),
             }
+            : task.Repeat.HasValue && RecurringRuns.RunIsOver(task) ? RecurringRuns.WithoutAlert(task, task.UpdatedAt)
             : task;
 
     /// <summary>
@@ -1312,7 +1322,11 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // occurrence, worked out from NOW (never caught up). <paramref name="zone"/> null means the machine's own zone.
     public Result<TaskBoard> MarkDone(Guid id, DateTimeOffset now, TimeZoneInfo? zone = null) =>
         Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true, Repeat.HasValue: true } recurring
-            ? ChangeOpen(id, t => t with
+            // A QUESTION FROM AN EARLIER RUN STAYS (Deskbar task 91dbb922, RecurringRuns.QuestionOutlivesRun): the schedule goes
+            // on while the user has not answered, so a later run's done must not take the question from them.
+            ? ChangeOpen(id, was => RecurringRuns.QuestionOutlivesRun(was)
+                ? was with { NextRun = recurring.Repeat.Value.Schedule.Next(now, zone ?? TimeZoneInfo.Local), UpdatedAt = now }
+                : RecurringRuns.WithoutAlert(was, now) with
                 {
                     Status = TaskStatus.Backlog,
                     Question = Maybe<string>.None,
@@ -2329,7 +2343,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     public Result<TaskBoard> SetRepeat(Guid id, TaskRepeat repeat, DateTimeOffset now, TimeZoneInfo zone) =>
         ChangeOpen(id, t => (t.Status == TaskStatus.WaitingOnYou && RecurringRuns.IsRepeatQuestion(t.Question)
                 ? t with { Status = TaskStatus.Backlog, Question = Maybe<string>.None }
-                : t) with
+                // An alert about the old schedule says nothing about the new one (RecurringRuns.WithoutAlert).
+                : RecurringRuns.WithoutAlert(t, now)) with
             {
                 Repeat = repeat,
                 NextRun = repeat.Schedule.Next(now, zone),
@@ -2344,7 +2359,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     /// Petre's is his and stays. A task without a repeat returns this same board.
     /// </summary>
     public Result<TaskBoard> ClearRepeat(Guid id, DateTimeOffset now) =>
-        Lookup(id).Map(task => !task.Repeat.HasValue && !task.NextRun.HasValue ? this
+        // An alert goes first (RecurringRuns.WithoutAlert): what is left says whether a run is going or the job is over.
+        Lookup(id).Map(task => RecurringRuns.WithoutAlert(task, now)).Map(task => !task.Repeat.HasValue && !task.NextRun.HasValue ? this
             // REMOVING THE REPEAT FROM A TASK BETWEEN RUNS ENDS THE JOB (Task 3 review, round 2): the task is Done exactly as
             // a plain MarkDone makes it (Raised stamped, pinned, question cleared, Petre's), so SessionKeeper, which never
             // resumes a Done task, leaves the finished run's session down, and Petre closes it when he wants. Becoming Done

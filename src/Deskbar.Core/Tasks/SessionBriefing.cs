@@ -1010,7 +1010,8 @@ public static class SessionBriefing
     public static string Prompt(string sessionId, Maybe<TaskItem> own, Maybe<TaskItem> closed, Func<string, string>? expand = null, bool watched = false) =>
         // Ruling 49: a prompt never settles a question (a /loop or scheduled check-in is not the user answering), so while
         // the task waits the reminder keeps it open and tells the session how to resolve it.
-        own is { HasValue: true, Value: { Status: TaskStatus.WaitingOnYou } waiting }
+        // Not for a question that is not this session's (Deskbar task 91dbb922): an earlier run's, or Deskbar's alert.
+        own is { HasValue: true, Value: { Status: TaskStatus.WaitingOnYou } waiting } && NotYours(waiting).Length == 0
             ? $"Deskbar: your question \"{Cut(waiting.Question.GetValueOrDefault(waiting.Title))}\" is still open, and your task waits on the user. If this message answers it, or the question no longer matters, run {Shim} task answered --session {sessionId}{(watched ? WatchedHint : "")}{IssuesHint(waiting)}{RenumberedHint(waiting)}\n"
         // Review finding (task c8e6967d): the waiting branch carries the hint too. A task whose pull request waits to be
         // merged is the usual waiting task, and without the hint its session never learns Deskbar watches and keeps its loop.
@@ -1019,7 +1020,7 @@ public static class SessionBriefing
         : own is { HasValue: true, Value: { Status: TaskStatus.Done } done }
             ? $"Deskbar: your task is {Describe(done, expand ?? Same)}. If this message gives you more work on it, run {Shim} task join {done.Id.ToString()[..8]} --session {sessionId} to put it back in progress; if it only asks about the finished work, leave it done.{RenumberedHint(done)}\n"
         : own.HasValue
-            ? $"Deskbar: your task is {Describe(own.Value, expand ?? Same)}. Keep its status line current: {Shim} task status-line - --session {sessionId}, the line on stdin (a heredoc).{SubtaskHint(own.Value, sessionId)}{(watched ? WatchedHint : "")}{IssuesHint(own.Value)}{RenumberedHint(own.Value)}\n"
+            ? $"Deskbar: your task is {Describe(own.Value, expand ?? Same)}. Keep its status line current: {Shim} task status-line - --session {sessionId}, the line on stdin (a heredoc).{NotYours(own.Value)}{SubtaskHint(own.Value, sessionId)}{(watched ? WatchedHint : "")}{IssuesHint(own.Value)}{RenumberedHint(own.Value)}\n"
         // The user closed the task while the session was still live on it (task 327e3cd0). As for a Done task, the session
         // tells a message that carries on with the work from one about something else: `task join` reopens its own closed
         // task (TaskBoard.Join), and only other work needs a new task. It used to say every prompt needed a new task, and
@@ -1027,6 +1028,13 @@ public static class SessionBriefing
         : closed.HasValue
             ? $"Deskbar: the user closed your task {closed.Value.Id.ToString()[..8]} \"{Cut(closed.Value.Title)}\". If this message carries on with that work, run {Shim} task join {closed.Value.Id.ToString()[..8]} --session {sessionId} to reopen it; if it is about something else, run {Shim} task new - --session {sessionId} with a short title on stdin, the brief below a blank line (a heredoc).\n"
         : $"Deskbar: this session has no task yet. Once you know what you are working on, run {Shim} task join <id> --session {sessionId} with an id from {Shim} task list, or {Shim} task new - --session {sessionId} with a short title on stdin, the brief below a blank line (a heredoc).\n";
+
+    // A question on a recurring task that this session did not ask, and what to do about it: nothing. Empty for any other.
+    static string NotYours(TaskItem task) =>
+        task.Status is not TaskStatus.WaitingOnYou ? ""
+        : RecurringRuns.IsAlert(task.Question) ? " The question on it is Deskbar's own alert to the user and goes by itself: leave it."
+        : RecurringRuns.QuestionOutlivesRun(task) ? " The question on it is an earlier run's and waits for the user: leave it open unless this message answers it."
+        : "";
 
     // DESKBAR WATCHES THE PULL REQUEST (Deskbar task c8e6967d, spec docs/superpowers/specs/2026-11-27-repo-watcher-design.md):
     // appended to the prompt line of an in-progress task while TaskService.IsWatched says Deskbar's poll of its repository

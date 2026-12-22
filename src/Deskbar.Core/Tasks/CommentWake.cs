@@ -195,7 +195,8 @@ public static class CommentWake
         : task.Sessions.MaxBy(session => session.Joined) is { Hosted: true } newest
             ? !newest.EndedByUser && toServer?.Invoke(newest) == true ? new WakePlan.Server(newest)
                 : startsNew && task.IsOpen ? new WakePlan.StartNew() : new WakePlan.Nothing(HostedEndedNote)
-        : task.IsBetweenRuns && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
+        // A task that shows only Deskbar's alert about a run that did not start is between runs too (Deskbar task 91dbb922).
+        : (task.IsBetweenRuns || RecurringRuns.WithoutAlert(task, now).IsBetweenRuns) && !task.Sessions.Any(session => listed.Any(agent => agent.SessionId == session.Id))
             ? new WakePlan.FreshRun()
             // A session waiting on a question at its start, and none running (see the header, Deskbar-reports #32).
             : unbegun is not null && WaitingAtStart.Of(task, listed, unbegun, now) is { HasValue: true } waiting

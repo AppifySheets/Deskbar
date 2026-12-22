@@ -2487,8 +2487,8 @@ public partial class App : Application
         // occurrence puts it back to sleep before WakeDue could show it. The runner is built further down, with the Claude
         // actions it starts through, so nothing starts a run here: the first run waits for the first sweep, SnoozeSweep
         // (30 seconds) after start-up. By then `claude agents` (read every 15 seconds) has normally answered, so a run
-        // still alive from before the restart counts as running; before any answer, ClaudeTaskActions.HasRunningSession
-        // goes by the hooks' word instead.
+        // still alive from before the restart counts as running; before any answer no run starts at all (the sweep below
+        // waits for the list, Deskbar task 91dbb922), rather than ending or skipping a run nothing is known about.
         tasks.WakeDue();
         // A PROJECT'S SNOOZE (Deskbar task c6dc34b6, Core's ProjectSnoozes) runs on the same sweep, after WakeDue: a project
         // whose every-weekend sleep starts puts its tasks to sleep within 30 seconds of Saturday 00:00, a task filed into
@@ -2497,7 +2497,7 @@ public partial class App : Application
         Observable.Interval(SnoozeSweep).ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
             .Subscribe(_ =>
             {
-                recurringRunner?.RunDue();
+                if (claudeActions?.KnowsActivity == true) recurringRunner?.RunDue();
                 tasks?.WakeDue();
                 if (manager is { } sleeping && tasks is { } board)
                     Core.Tasks.ProjectSnoozing.Sweep(sleeping, board, DateTimeOffset.Now, TimeZoneInfo.Local.GetUtcOffset);
@@ -3761,6 +3761,7 @@ public partial class App : Application
                 // A session on the paired server is working by the server's rows (Deskbar task 5602b339). Read late:
                 // hostedStarts is built after this.
                 HostedBusy = sessionId => hostedStarts?.Busy(sessionId) ?? false,
+                HostedUnheard = session => hostedStarts?.Unheard(session) ?? false,
                 // And the Stop button stops such a session's turn on the server (remote sessions step 5, part A).
                 HostedStop = (taskId, session) => hostedActs?.Stop(taskId, session) ?? Result.Failure("Deskbar is still starting up"),
                 // And Phone on such a session's line turns on Remote Control on the server (Deskbar task c1c2d155).
@@ -3892,9 +3893,9 @@ public partial class App : Application
         // ...and recurring tasks' runs (RecurringRunner; task 0b78269e, docs/superpowers/specs/2026-11-26-recurring-tasks-design.md),
         // started by the snooze sweep above and by a comment between runs (CommentWaker's startRun). A run is the quiet
         // start a session's `task subtask` uses (no window, no focus, no workspace switch) in the repeat's own folder and
-        // model, with its failure handed back so the runner can ask its own question. "Running" is the same judgement
-        // the menus use (a session of the task listed by `claude agents`), and nothing runs while Claude sessions do not
-        // keep their tasks.
+        // model, with its failure handed back so the runner can ask its own question. Whether the last run still works is
+        // the judgement the task's page shows ("Working"), with its transcript's last write for one that hangs (Deskbar
+        // task 91dbb922), and nothing runs while Claude sessions do not keep their tasks.
         var actions = claudeActions;
         // A red main nobody could own gets a fix task of its own (Deskbar task adf1e10d, RepoWatch.RedMainFixTask.cs): the
         // task is made when the poll is applied, and its session starts here the quiet way `task subtask` starts one (no
@@ -3904,7 +3905,8 @@ public partial class App : Application
         // Task c4e6d782: a session whose conversation no longer fits ("Autocompact is thrashing") is replaced the way the
         // session line's Clear replaces one: its sessions stopped and a fresh one started on the task.
         claudeSessions.ClearForTurnError = (task, sessionId, failed) => actions.ClearSession(task, sessionId, failed: failed);
-        recurringRunner = new RecurringRunner(tasks!, () => manager.State.ClaudeTasksInEffect, actions.HasRunningSession, Directory.Exists,
+        recurringRunner = new RecurringRunner(tasks!, () => manager.State.ClaudeTasksInEffect,
+            task => actions.RunPresenceOf(task, claudeSessions.LastSignOf, ClaudeTaskActions.HasWindow(manager, task)), claudeSessions.EndRun, Directory.Exists,
             // `clicked`: a run Petre asked for himself (his comment, Wake now) starts uncapped (usage pacing step 3).
             (task, folder, model, failed, clicked) => actions.Start(task, folder, model, quiet: true, failed, clicked: clicked),
             trace: ClickTrace.On ? ClickTrace.Write : null);

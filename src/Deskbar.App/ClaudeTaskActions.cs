@@ -1807,8 +1807,22 @@ public sealed class ClaudeTaskActions : IDisposable
     bool RunsNow(TaskItem task) =>
         Latest.Match(list => task.Sessions.Any(s => ClaudeAgents.Runs(list, s.Id)), () => task.HasLiveSession);
 
+    // A session on a server is never in this PC's list, so the board's word counts for it. One that was ended, replaced or
+    // moved on holds nothing, even while Claude Code goes on listing its row (Deskbar task 91dbb922).
     public bool HasRunningSession(TaskItem task) =>
-        Latest.Match(list => task.Sessions.Any(s => list.Any(a => a.SessionId == s.Id)), () => task.HasLiveSession);
+        task.Sessions.Where(RecurringRuns.StillTheTasks).Any(s => s.Hosted
+            ? s.IsLive
+            : Latest.Match(list => list.Any(a => a.SessionId == s.Id), () => s.IsLive));
+
+    /// <summary>What a recurring task's last run is doing (RecurringRuns.PresenceOf), for its next run's start.</summary>
+    /// <param name="lastSign">ClaudeSessions.LastSignOf; asked only when a session is there.</param>
+    public RunPresence RunPresenceOf(TaskItem task, Func<TaskItem, Maybe<DateTimeOffset>> lastSign, bool windowOpen) =>
+        HasRunningSession(task) is var held && !held
+            ? RunPresence.None
+            // Nothing says yet what the sessions do (no `claude agents` list since the start, or the server's first rows
+            // still on their way): left alone, since "not known to work" must never end a run in the middle of its work.
+            : !KnowsActivity || task.Sessions.Any(s => s is { Hosted: true, IsLive: true } && seams.HostedUnheard(s)) ? RunPresence.Working
+            : RecurringRuns.PresenceOf(task, held, WorkingCount(task) > 0, BackgroundWaitOf(task) is not null, windowOpen, lastSign(task), scheduler.Now);
 
     /// <summary>
     /// "Start Claude on this" from a line's menu, the line's Start Claude button and the play button on a task's thread
@@ -2948,6 +2962,9 @@ public sealed record ClaudeTaskSeams(
     /// PC with no server, show a live hosted session idle.
     /// </summary>
     public Func<string, bool> HostedBusy { get; init; } = _ => false;
+
+    /// <summary>Whether a hosted session's server is connected and has not sent its rows yet (HostedStarts.Unheard).</summary>
+    public Func<TaskSession, bool> HostedUnheard { get; init; } = _ => false;
 
     /// <summary>
     /// The Stop button for a session the paired server runs (HostedActSender.Stop, remote sessions step 5, part A): the stop
