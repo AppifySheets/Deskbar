@@ -55,7 +55,8 @@ public sealed record AuditSession(string SessionId, string Label, Maybe<Guid> Ta
 /// says it is one five-hour window from its start, so the meter's rise is its last reading (a window starts at 0).
 /// <paramref name="Calls"/> are every session's calls with their ledger cause, as UsageDigest.CallsOf names them;
 /// <paramref name="Events"/> the usage log's lines around the range (readings, keep-warm, compactions);
-/// <paramref name="LedgerFrom"/> the wake ledger's first entry, before which a "typed" call is "unknown".
+/// <paramref name="LedgerFrom"/> the wake ledger's first entry, before which a "typed" call is "unknown";
+/// <paramref name="Boundaries"/> every compaction the sessions' transcripts record (ClaudeUsage.CompactionsOf), with its session.
 /// </summary>
 public sealed record AuditInput(
     DateTimeOffset From,
@@ -64,7 +65,8 @@ public sealed record AuditInput(
     IReadOnlyList<AuditSession> Sessions,
     IReadOnlyList<DigestCall> Calls,
     IReadOnlyList<UsageEvent> Events,
-    Maybe<DateTimeOffset> LedgerFrom);
+    Maybe<DateTimeOffset> LedgerFrom,
+    IReadOnlyList<(string SessionId, CompactBoundary Boundary)>? Boundaries = null);
 
 /// <summary>Which side of the line a cause falls on: Deskbar's own automation, the user's own work, or not known.</summary>
 public enum AuditSide { Deskbar, Yours, Unknown }
@@ -76,7 +78,7 @@ public sealed record AuditCall(string SessionId, UsageCall Call, string Cause, M
 /// <summary>One row by cause: its side, how many sessions and calls, its points and its share of the range's points.</summary>
 public sealed record AuditCauseRow(string Cause, AuditSide Side, int Sessions, int Calls, double Points, double Share);
 
-/// <summary>One row by task (or session with no task): the cause it spent most under, its calls, cold reloads, compactions before a resume, and points.</summary>
+/// <summary>One row by task (or session with no task): the cause it spent most under, its calls, cold reloads, compactions, and points.</summary>
 public sealed record AuditTaskRow(string Label, string Cause, int Calls, int Reloads, int Compactions, double Points);
 
 /// <summary>Why a suspect is on the avoidable list.</summary>
@@ -96,8 +98,13 @@ public sealed record AuditAvoidable(AuditSuspect Kind, DateTimeOffset At, string
 /// <summary>Keep-warm in the range: pings sent, the tasks they went to, what they cost (as the log measured), and how many missed the cache.</summary>
 public sealed record AuditKeepWarm(int Pings, int Tasks, double Points, int Missed);
 
-/// <summary>Compaction before a resume in the range: how many, their calls' points, the tokens before and after, and the points the smaller reloads saved.</summary>
-public sealed record AuditCompaction(int Count, double Points, long Before, long After, double Saved);
+/// <summary>
+/// Compaction before a resume in the range: how many, their calls' points, the tokens before and after, and the points the
+/// smaller reloads saved. <paramref name="Unlogged"/> counts the compactions only the transcripts record,
+/// <paramref name="Automatic"/> how many of those Claude Code ran by itself, and <paramref name="UnloggedBefore"/> their
+/// context before.
+/// </summary>
+public sealed record AuditCompaction(int Count, double Points, long Before, long After, double Saved, int Unlogged = 0, int Automatic = 0, long UnloggedBefore = 0);
 
 /// <summary>The pace: when the meter first read <see cref="UsageAudit.ReserveLine"/> or more, and what each side spent after it.</summary>
 public sealed record AuditPace(Maybe<DateTimeOffset> CrossedAt, double DeskbarPast, double YoursPast, double UnknownPast);
@@ -335,12 +342,13 @@ public static class UsageAudit
     /// <summary>
     /// The range's points by task: a task's sessions together under its label, a session with no task under its own. Each
     /// row counts its cold reloads (calls writing UsageDigest.ReloadTokens or more, the compactions' own calls left out)
-    /// and its compactions before a resume (the usage log's). The largest first.
+    /// and its compactions: the usage log's (Deskbar's, before a resume) and the ones only the transcripts have (UnloggedCompactions). The largest first.
     /// </summary>
     public static IReadOnlyList<AuditTaskRow> ByTask(AuditInput input, IReadOnlyList<AuditCall> calls)
     {
         var sessions = input.Sessions.ToDictionary(s => s.SessionId, StringComparer.OrdinalIgnoreCase);
         var compactions = input.Events.Where(e => e.Kind == UsageEventKind.Compact && e.At >= input.From && e.At <= input.To).ToList();
+        var unlogged = UnloggedCompactions(input);
         return calls
             .GroupBy(c => sessions.GetValueOrDefault(c.SessionId) is { } s ? s.TaskId.Map(id => id.ToString()).GetValueOrDefault(s.Label) : c.SessionId,
                 StringComparer.OrdinalIgnoreCase)
@@ -350,7 +358,9 @@ public static class UsageAudit
                 var label = own.Count > 0 ? own[0].Label : Short(g.First().SessionId);
                 var main = g.GroupBy(c => c.Cause, StringComparer.Ordinal).OrderByDescending(byCause => byCause.Sum(c => c.Points)).First().Key;
                 var reloads = g.Count(c => c.Call.Written >= UsageDigest.ReloadTokens && c.Cause != Compaction);
-                var compacted = own.Count > 0 ? compactions.Count(e => About(e, own[0])) : 0;
+                var ids = g.Select(c => c.SessionId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var compacted = (own.Count > 0 ? compactions.Count(e => About(e, own[0])) : 0)
+                    + unlogged.Count(c => ids.Contains(c.SessionId));
                 return new AuditTaskRow(label, main, g.Count(), reloads, compacted, g.Sum(c => c.Points));
             })
             .OrderByDescending(r => r.Points).ThenBy(r => r.Label, StringComparer.Ordinal)
@@ -418,6 +428,28 @@ public static class UsageAudit
             lines.Count(e => e.Text.Contains("MISSED", StringComparison.Ordinal)));
     }
 
+    /// <summary>
+    /// The range's compactions that have no line in the usage log. The log only has those Deskbar runs before a resume, so the
+    /// audit said 0 with an automatic one in the range (Deskbar-reports #188), while the transcripts have them all: Claude
+    /// Code's automatic ones, a typed /compact, and those of Deskbar's Compact buttons and of the manager going cold, which
+    /// run the same command and log nothing. A boundary up to CompactionBefore ahead of one of the log's lines is that line's
+    /// own when the line is about its session or names the same size before; the size matches a session that has left its
+    /// task since. The line is written once the compaction ends, so the boundary comes first (measured: 3 to 4 seconds).
+    /// </summary>
+    public static IReadOnlyList<(string SessionId, CompactBoundary Boundary)> UnloggedCompactions(AuditInput input)
+    {
+        var sessions = input.Sessions.ToDictionary(s => s.SessionId, StringComparer.OrdinalIgnoreCase);
+        var logged = input.Events.Where(e => e.Kind == UsageEventKind.Compact).ToList();
+        return (input.Boundaries ?? [])
+            .Where(b => b.Boundary.At >= input.From && b.Boundary.At <= input.To)
+            // A fork's transcript repeats its parent's lines.
+            .DistinctBy(b => b.Boundary.Key)
+            .Where(b => !logged.Any(e => b.Boundary.At <= e.At && e.At - b.Boundary.At <= CompactionBefore
+                && ((sessions.TryGetValue(b.SessionId, out var session) && About(e, session))
+                    || Compacted(e).Map(sizes => sizes.Before == b.Boundary.Before).GetValueOrDefault(false))))
+            .ToList();
+    }
+
     /// <summary>How soon after a compaction's line the resume's first call comes (measured on 12-01: 5 to 10 seconds).</summary>
     public static readonly TimeSpan ResumeAfterCompaction = TimeSpan.FromMinutes(2);
 
@@ -428,6 +460,9 @@ public static class UsageAudit
     /// transcript (measured on 12-01: no call in the five minutes before any of 28 compactions), so what it cost is in the
     /// meter's gap, not here. What shows is the resume's first call, a few seconds after the line, which writes the
     /// compacted context again (45K to 55K on 12-01): the price of the compacted resume, still counted under its wake.
+    /// NOT COUNTED YET: Claude Code writes the call to `<session>/subagents/model-calls/calls.jsonl.record` instead
+    /// (attachment type "model_call", source "compact"), which no reader here opens. Measured 2026-12-22 in 14 such files:
+    /// most read a warm cache (about 320K) and wrote next to nothing, but one ran cold and wrote 319,630 tokens, 3.1 points.
     /// </summary>
     public static AuditCompaction CompactionOf(AuditInput input, IReadOnlyList<AuditCall> calls, double rate = PointsPerMillion)
     {
@@ -444,9 +479,11 @@ public static class UsageAudit
                 .TryFirst())
             .Where(first => first.HasValue)
             .Sum(first => first.Value.Points);
+        var unlogged = UnloggedCompactions(input);
         // A compaction call that does show (a later Claude Code may write one) is counted too, under its own cause.
         return new AuditCompaction(events.Count, resumed + calls.Where(c => c.Cause == Compaction).Sum(c => c.Points), before, after,
-            PointsOf(Math.Max(0, before - after), rate));
+            PointsOf(Math.Max(0, before - after), rate), unlogged.Count, unlogged.Count(c => c.Boundary.Automatic),
+            unlogged.Sum(c => c.Boundary.Before));
     }
 
     /// <summary>When the meter first read ReserveLine or more in the range, and what each side spent from then on.</summary>
@@ -564,11 +601,16 @@ public static class UsageAudit
               + (warm.Missed > 0 ? $"; {warm.Missed} missed the cache" : "")
               + (missedReloads > 0 ? $"; {missedReloads} cold {Plural(missedReloads, "reload")} it should have caught (above)." : "; no cold reload it should have caught."));
         var compaction = report.Compaction;
-        text.AppendLine(compaction.Count == 0
+        // The compactions only the transcripts record: how many, and that their price is missing from every figure above.
+        var unlogged = compaction.Unlogged == 0 ? ""
+            : $" The transcripts record {compaction.Unlogged} {(compaction.Count > 0 ? "more" : Plural(compaction.Unlogged, "compaction"))}, {compaction.Automatic} of them automatic"
+              + (compaction.UnloggedBefore > 0 ? $", from {Tokens(compaction.UnloggedBefore)} of context" : "")
+              + (compaction.Count == 0 ? ". A compaction's own call is not counted in the points above." : ".");
+        text.AppendLine((compaction.Count == 0
             ? "Compaction: none before a resume in this range."
             : $"Compaction: {compaction.Count} before a resume; they cut {Tokens(compaction.Before)} of context to {Tokens(compaction.After)}, "
               + $"so the resumes wrote {P(compaction.Points)} points where about {P(compaction.Saved)} more would have gone uncompacted. "
-              + "The compactions' own calls leave no trace in the transcripts, so their cost is in the meter's gap.");
+              + "The compactions' own calls are not counted here, so their cost is in the meter's gap.") + unlogged);
         var pace = report.Pace;
         text.Append(pace.CrossedAt.Match(
             at => $"Pace: the meter read {ReserveLine}% or more from {Time(at)}; after that Deskbar's own spent {P(pace.DeskbarPast)} points, yours {P(pace.YoursPast)}"

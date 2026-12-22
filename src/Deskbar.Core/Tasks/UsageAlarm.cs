@@ -19,7 +19,8 @@ namespace Deskbar.Core.Tasks;
 //   reload-storm     5 or more calls in 10 minutes that each wrote 100K tokens or more to the cache (cold reloads)
 //                    in turns Deskbar woke; reloads in turns Petre started are named but not counted (task 45dfd9b3),
 //                    and so are a subagent's writes and the first write after a compaction (task 55a27e9a)
-//   runaway          one session spends 6 points or more in 15 minutes, its subagents' calls included
+//   runaway          one session spends 6 points or more in 15 minutes, its subagents' calls included; a single cold
+//                    reload in a turn the user started is named but not counted (report #188)
 //   empty-wakes      3 or more of Deskbar's own wakes issued in the last 30 minutes ended within 7 calls at a point or
 //                    more each (the digest's rule, UsageDigest.IsEmpty, so both count the same wakes, report #159)
 //   early-limit      a refused reading, or one of 95% or more, with more than 90 minutes left to the reset
@@ -59,8 +60,11 @@ public sealed record AlarmInput(
     DateTimeOffset At, ReckoningRate Rate, UsageLedger Ledger, IReadOnlyList<DigestCall> Calls, IReadOnlyList<UsageWindow> Readings,
     IReadOnlySet<string>? Rewrites = null);
 
-/// <summary>One signal at one moment: what it measured, what it trips at (none: off), and both in words.</summary>
-public sealed record AlarmCheck(UsageSignal Signal, double Value, double? Threshold, string Summary)
+/// <summary>
+/// One signal at one moment: what it measured, what it trips at (none: off), and both in words. <paramref name="Spent"/> is
+/// what a signal that measures one stretch of spending added up, which its trip hands to the digest (<see cref="AlarmSpend"/>).
+/// </summary>
+public sealed record AlarmCheck(UsageSignal Signal, double Value, double? Threshold, string Summary, AlarmSpend? Spent = null)
 {
     /// <summary>The signal is on and its value reached the threshold.</summary>
     public bool Tripped => Threshold is { } threshold && Value >= threshold - 1e-9;
@@ -70,6 +74,9 @@ public static class UsageAlarm
 {
     /// <summary>The window fast burn and runaway measure.</summary>
     public static readonly TimeSpan BurnSpan = TimeSpan.FromMinutes(15);
+
+    /// <summary>A session's cold reload is a resume after this long without a call: the shorter of the two cache lifetimes.</summary>
+    public static readonly TimeSpan ResumeIdle = TimeSpan.FromMinutes(5);
 
     /// <summary>The window reload storm counts in.</summary>
     public static readonly TimeSpan ReloadSpan = TimeSpan.FromMinutes(10);
@@ -182,8 +189,10 @@ public static class UsageAlarm
     // Points this machine spent in the last 15 minutes.
     static AlarmCheck FastBurn(AlarmInput input, double? threshold)
     {
-        var points = PointsOf(input.Ledger.Units(input.At - BurnSpan, input.At), input.Rate);
-        return new(UsageSignal.FastBurn, points, threshold, Inv($"{points:0.0} points in 15 minutes{Priced(input.Rate)}"));
+        var spent = input.Ledger.Spend(input.At - BurnSpan, input.At);
+        var points = PointsOf(spent.Units, input.Rate);
+        return new(UsageSignal.FastBurn, points, threshold, Inv($"{points:0.0} points in 15 minutes{Priced(input.Rate)}"),
+            new AlarmSpend(spent, input.Rate));
     }
 
     // Calls in the last 10 minutes that wrote a whole conversation to the cache (the digest's ReloadTokens), counting only
@@ -229,16 +238,52 @@ public static class UsageAlarm
     }
 
     // The session that spent most in the last 15 minutes, its subagents included (their calls are the session's).
+    //
+    // NOT A SINGLE COLD RESUME THE USER TYPED (Deskbar-reports #188). One prompt into a session idle for two hours wrote its
+    // whole context to the cache again, about 400K tokens, and that one call was the "runaway". It is the price of coming
+    // back to a large session, paid once, and nothing is running away. So a session's one cold reload in a turn the user
+    // started is named in the words and left out of the sum, while everything the turn spends after it still counts. Two
+    // or more in 15 minutes all count: a context that keeps going cold is what this signal is for.
     static AlarmCheck Runaway(AlarmInput input, double? threshold) =>
         input.Calls.Where(c => c.Call.At > input.At - BurnSpan && c.Call.At <= input.At)
             .GroupBy(c => c.SessionId, StringComparer.OrdinalIgnoreCase)
-            .Select(g => (Session: g.Key, Points: PointsOf(UsageSpend.Of(g.Select(c => c.Call)).Units, input.Rate)))
+            .Select(g =>
+            {
+                var resumed = SingleColdResume(g.ToList(), input);
+                var spent = UsageSpend.Of(g.Select(c => c.Call).Where(call => resumed.Map(r => r.Key != call.Key).GetValueOrDefault(true)));
+                return (Session: g.Key, Spent: spent, Resumed: resumed, Points: PointsOf(spent.Units, input.Rate));
+            })
             .OrderByDescending(s => s.Points)
             .TryFirst()
             .Match(
                 worst => new AlarmCheck(UsageSignal.Runaway, worst.Points, threshold,
-                    Inv($"one session spent {worst.Points:0.0} points in 15 minutes ({Short(worst.Session)}){Priced(input.Rate)}")),
+                    Inv($"one session spent {worst.Points:0.0} points in 15 minutes ({Short(worst.Session)}){Priced(input.Rate)}")
+                    + worst.Resumed.Map(r => Inv($", besides one cold reload of {r.Written / 1000}K tokens in a turn you started, not counted")).GetValueOrDefault(""),
+                    new AlarmSpend(worst.Spent, input.Rate)),
                 () => new AlarmCheck(UsageSignal.Runaway, 0, threshold, "no session spent anything in 15 minutes"));
+
+    // The one cold reload among a session's calls that the user's own turn made; none when there is none, or more than one.
+    // Cold means it wrote more of its prompt than it read (ResumeCompaction.WasCold), and a resume comes after an idle
+    // stretch: a small warm session that reads a large file writes as much too, but between its other calls, and that is
+    // ordinary spending. A subagent's write or the one after a compaction (AlarmInput.Rewrites) is no resume.
+    // One of Deskbar's keep-warm pings that missed the cache reads as the user's turn here, since the wake ledger has no
+    // entry for a ping (only the audit corrects that, from the usage log). It is one reload all the same, and rare: 2 of
+    // 924 keep-warm lines on the machine measured on 2026-12-22.
+    static Maybe<UsageCall> SingleColdResume(IReadOnlyList<DigestCall> calls, AlarmInput input)
+    {
+        var reloads = calls
+            .Where(c => UsageDigest.UsersOwn.Contains(c.Cause) && c.Call.Written >= UsageDigest.ReloadTokens
+                && ResumeCompaction.WasCold(c.Call) && input.Rewrites?.Contains(c.Call.Key) != true)
+            // One call once, as in ReloadStorm: a session in two project folders lists the same call twice.
+            .DistinctBy(c => c.Call.Key)
+            .Take(2)
+            .ToList();
+        // Idle is judged over all the session's calls the alarm was given (LookBack), not only the last 15 minutes'.
+        bool AfterIdle(DigestCall reload) => !input.Calls.Any(c =>
+            string.Equals(c.SessionId, reload.SessionId, StringComparison.OrdinalIgnoreCase)
+            && c.Call.At < reload.Call.At && reload.Call.At - c.Call.At < ResumeIdle);
+        return reloads is [var only] && AfterIdle(only) ? Maybe.From(only.Call) : Maybe<UsageCall>.None;
+    }
 
     /// <summary>
     /// The wakes of Deskbar's own issued in the last <see cref="EmptySpan"/> that ended within UsageDigest.EmptyWakeCalls
@@ -311,7 +356,7 @@ public static class UsageAlarm
     }
 
     /// <summary>The trip a check makes: its signal's name and its numbers in words, as the investigator's title takes them.</summary>
-    public static UsageTrip TripOf(AlarmCheck check, DateTimeOffset at) => new(at, Name(check.Signal), check.Summary);
+    public static UsageTrip TripOf(AlarmCheck check, DateTimeOffset at) => new(at, Name(check.Signal), check.Summary, check.Spent);
 
     /// <summary>`usage-alarm test <signal>`: the trip a signal makes by hand, for the live check (no burst needed).</summary>
     public static UsageTrip Test(UsageSignal signal, DateTimeOffset at) =>
@@ -335,9 +380,12 @@ public static class UsageAlarm
 
     // Said after a figure priced at the default rate, which no window has measured and which can be several times off
     // (Deskbar task 4ac85cbd: $1.18 against the window's $3.4 after a restart), so the investigator and the trip's title
-    // tell such a figure from a measured one. Empty at a learned rate.
+    // tell such a figure from a measured one. The rate of the window before is said too: it was measured, but not here, and
+    // in report #188 it was $0.51 a point and made 3.9 points read as 6.4. Empty at a rate this window taught.
     static string Priced(ReckoningRate rate) =>
-        rate.Source == UsageReckoning.Default.Source ? ", at the default rate" : "";
+        rate.Source == UsageReckoning.Default.Source ? ", at the default rate"
+        : rate.Source == UsageReckoning.FromBefore ? ", at the rate of the window before"
+        : "";
 
     // A reading in points, to the hundredth (UsageReckoning does the same).
     static double Points(UsageWindow window) => Math.Round(window.Utilization * 100, 2);

@@ -244,6 +244,24 @@ public sealed class UsageDigestTests
         Assert.Contains("Points: cache writes at 2.0 per million tokens", UsageDigest.Markdown(input, TimeZoneInfo.Utc));
     }
 
+    // Report #188: 402K written at the 1-hour price is $3.22, 6.3 points at the alarm's $0.51 a point and 3.9 at the
+    // audit's 9.7 per million. The digest says both are the same calls, and why.
+    [Fact]
+    public void A_trip_priced_differently_is_priced_again_at_the_digests_rate()
+    {
+        var spent = UsageSpend.Of([Call("r", Trip, written1h: 402_000)]);
+        string Text(ReckoningRate rate, Maybe<double> perMillion) => UsageDigest.Markdown(Morning(Maybe<decimal>.None) with
+        {
+            Trips = [new UsageTrip(Trip, "runaway", "one session spent 6.3 points in 15 minutes (cold)", new AlarmSpend(spent, rate))],
+            PointsPerMillion = perMillion,
+        }, TimeZoneInfo.Utc);
+
+        Assert.Contains("The same calls are 3.9 points at this digest's rate. The alarm's 6.3 counts dollars without cache reads, "
+            + "at $0.51 a point (learned in the window before).", Text(new(0.51m, UsageReckoning.FromBefore), Maybe.From(9.7)));
+        // $3.216 at $0.825 a point is 3.9 as well: nothing to explain.
+        Assert.DoesNotContain("The same calls", Text(new(0.825m, "learned"), Maybe.From(9.7)));
+    }
+
     static string User(string prompt, DateTimeOffset at, bool sidechain = false) =>
         JsonSerializer.Serialize(new
         {

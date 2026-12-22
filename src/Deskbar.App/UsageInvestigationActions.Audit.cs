@@ -136,7 +136,9 @@ public sealed partial class UsageInvestigationActions
             .ToList();
         // Before the ledger's first entry a turn's road is not known, so a "typed" call there is "unknown" (UsageAudit.Counted).
         var ledgerFrom = entries.Count == 0 ? Maybe<DateTimeOffset>.None : Maybe.From(entries.Min(e => e.At));
-        var input = new AuditInput(range.From, range.To, range.WholeWindow, auditSessions, calls, events, ledgerFrom);
+        var input = new AuditInput(range.From, range.To, range.WholeWindow, auditSessions, calls, events, ledgerFrom,
+            // The compactions the transcripts record: the usage log only has those run before a resume (report #188).
+            read.SelectMany(t => ClaudeUsage.CompactionsOf(t.Lines).Select(boundary => (t.SessionId, boundary))).ToList());
         return UsageAudit.Build(input);
     }
 

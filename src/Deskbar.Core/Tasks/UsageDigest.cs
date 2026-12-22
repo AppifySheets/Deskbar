@@ -28,13 +28,23 @@ namespace Deskbar.Core.Tasks;
 /// <summary>
 /// What started an investigation: a burst signal that tripped, when, and its numbers in words ("18 points in 15
 /// minutes"). The usage alarm (the design's section 2, a later step) will make these; until then `usage investigate`
-/// makes one by hand, with the signal <see cref="UsageTrip.Manual"/>.
+/// makes one by hand, with the signal <see cref="UsageTrip.Manual"/>. <paramref name="Spent"/> is what the summary's points
+/// were counted from, for the signals that measure a stretch of spending; none for the others and for a trip by hand.
 /// </summary>
-public sealed record UsageTrip(DateTimeOffset At, string Signal, string Summary)
+public sealed record UsageTrip(DateTimeOffset At, string Signal, string Summary, AlarmSpend? Spent = null)
 {
     /// <summary>The signal of a trip made by hand with `usage investigate`.</summary>
     public const string Manual = "manual";
 }
+
+/// <summary>
+/// The calls behind a trip's points, summed, and the rate the alarm priced them at. The alarm and the digest do not count
+/// points alike: the alarm takes dollars without cache reads at the reckoning's rate, which it needs to agree with the
+/// estimate it runs beside, and the digest takes cache writes at the audit's rate, which the audit under it uses (report
+/// #159). With this the digest can price the very calls the trip counted and say why its figure is another one (report
+/// #188: 6.4 points in the trip, 3.9 in its digest, and nothing to say they were the same spend).
+/// </summary>
+public sealed record AlarmSpend(UsageSpend Spent, ReckoningRate Rate);
 
 /// <summary>
 /// One call of a session, with the name of the road that woke the turn it belongs to (WakeLedger.CauseName: "limit-resume",
@@ -285,7 +295,11 @@ public static class UsageDigest
         text.AppendLine();
 
         text.AppendLine("Trips:");
-        input.Trips.ToList().ForEach(trip => text.AppendLine($"- {Time(trip.At)} {trip.Signal}: {trip.Summary}"));
+        input.Trips.ToList().ForEach(trip =>
+        {
+            text.AppendLine($"- {Time(trip.At)} {trip.Signal}: {trip.Summary}");
+            Repriced(input, trip).Tap(line => text.AppendLine($"  {line}"));
+        });
         text.AppendLine();
 
         text.AppendLine($"Burst {Time(input.BurstFrom)} to {Time(input.At)}: {burst.Count} calls by "
@@ -324,6 +338,25 @@ public static class UsageDigest
             points => $"Spent elsewhere: the reading rose {points:0.0} points beyond what this machine's transcripts explain.",
             () => "Spent elsewhere: not measured."));
         return text.ToString();
+    }
+
+    /// <summary>
+    /// The line under a trip whose points this digest counts differently: the same calls at the digest's own rate, and what
+    /// the alarm priced them at (<see cref="AlarmSpend"/>). None when the trip carries no spend, when the digest has no
+    /// points at all, or when both figures read the same.
+    /// </summary>
+    static Maybe<string> Repriced(DigestInput input, UsageTrip trip)
+    {
+        if (trip.Spent is not { Rate.DollarsPerPoint: > 0m } counted) return Maybe<string>.None;
+        string Shown(double points) => points.ToString("0.0", CultureInfo.InvariantCulture);
+        var alarm = Shown((double)(counted.Spent.Units / counted.Rate.DollarsPerPoint));
+        // The digest's two ways of counting, as PointsOf has them.
+        var here = input.PointsPerMillion.HasValue
+            ? Maybe.From(UsageAudit.PointsOf(counted.Spent.Written, input.PointsPerMillion.Value))
+            : DollarsPerPoint(input).Map(k => (double)(counted.Spent.Dollars / k.Dollars));
+        return here.Map(Shown).Where(points => points != alarm)
+            .Map(points => $"The same calls are {points} points at this digest's rate. The alarm's {alarm} counts dollars without cache reads, at "
+                + $"${counted.Rate.DollarsPerPoint.ToString("0.00", CultureInfo.InvariantCulture)} a point ({counted.Rate.Source}).");
     }
 
     // "412K", "1.2M": a token count a person can read at a glance.
