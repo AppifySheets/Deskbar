@@ -1625,6 +1625,61 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                 }).GetValueOrDefault(this)
             : this;
 
+    // --- a closed task whose thread goes on (Deskbar task b33b9d9f) -------------------------------------------------------
+    //
+    // Petre: "when i close a task and if its corresponding gh isn't yet closed, and if there's new activity on the issue
+    // after i close the task, my task should reawaken, even from closed". Before this the issue watch dropped a task's
+    // threads the moment it closed; only a thread assigned to him with the `claude` label was heard again, by the inbox,
+    // which made a second task for it (InboxRules.Decide, TakeAgain).
+
+    /// <summary>
+    /// Whether the issue watch follows this thread of a closed task: one the task was made for or filed (Picked, Filed) that
+    /// GitHub still had open at the last look. Not for a duplicate (its original has the work), a click-made task never
+    /// started (the inbox still gives out its thread), a recurring task, or a thread that an open task, or one closed later,
+    /// holds on the same side: one comment brings back one task. False for an open task.
+    /// </summary>
+    // Why only those two sides: they are the task's corresponding thread. Deskbar closes a task's own issue (Briefing) with
+    // the task, and the user's own pull request (Author) goes unheard from Done on already. A thread the task only asked
+    // something on (Asked) is somebody else's work: every remark there, between two colleagues or from the user's own session
+    // whose pull request it is, would bring the closed task back.
+    // A recurring task is closed to end its schedule, and reopening one starts a run and the schedule with it.
+    // "The same side" is the same marker (TaskIssues.OwnMarker): one PC can hold both ends of a thread, the task that filed
+    // an issue and the one that picked it up, and each hears the other's comments.
+    public bool FollowsAfterClose(TaskItem task, TaskIssue issue) =>
+        !task.IsOpen && !issue.Closed && (issue.Side is IssueSide.Picked or IssueSide.Filed) && TaskItem.IsWithOthers(issue)
+        && !task.IsDuplicate && !task.Unclaimed && task.Repeat.HasNoValue
+        && !Tasks.Any(other => other.Id != task.Id
+            && other.Issues.Any(i => i.Link.Key == issue.Link.Key && TaskIssues.OwnMarker(i) == TaskIssues.OwnMarker(issue))
+            && (other.IsOpen || !other.IsDuplicate && !other.Unclaimed && other.Repeat.HasNoValue && ClosedAfter(other, task)));
+
+    // Which of two closed tasks closed last; two closed in one change (a parent and its subtasks) go by id, so one wins.
+    static bool ClosedAfter(TaskItem one, TaskItem other) =>
+        (InboxRules.ClosedAt(one), one.Id).CompareTo((InboxRules.ClosedAt(other), other.Id)) > 0;
+
+    /// <summary>
+    /// Whether new activity on this thread reopens the closed task (TaskService.IssueLooked): the watch follows it
+    /// (<see cref="FollowsAfterClose"/>) and knows where it stood when the task closed (<see cref="TaskIssue.HeardClosed"/>).
+    /// </summary>
+    public bool HearsAfterClose(TaskItem task, IssueLink link) =>
+        task.Issues.Any(i => i.Link.Key == link.Key && i.HeardClosed && FollowsAfterClose(task, i));
+
+    /// <summary>
+    /// Whether one of the task's sessions could be woken for news: none the user ended (End is his word that it stays
+    /// ended, TaskSession.EndedByUser), none replaced or moved away.
+    /// </summary>
+    public static bool HasSessionToWake(TaskItem task) => task.Sessions.Any(s => !s.EndedByUser && !s.Replaced && !s.Moved);
+
+    /// <summary>
+    /// A closed task brought back by new activity on its thread: reopened as <see cref="Reopen"/> does it, with
+    /// <paramref name="line"/> as its status line, and In progress and Claude's when it has a session to wake, as a task
+    /// waiting on others becomes when they answer (<see cref="OthersAnswered"/>). Without one it is in the user's backlog.
+    /// Refused for a task that is not closed.
+    /// </summary>
+    public Result<TaskBoard> Reawakened(Guid id, string line, DateTimeOffset now, TimeZoneInfo? zone = null) =>
+        Reopen(id, now, zone).Bind(board => board.ChangeOpen(id, t => HasSessionToWake(t)
+            ? t with { Status = TaskStatus.InProgress, Assignee = Assignee.Claude, StatusLine = line }
+            : t with { StatusLine = line }));
+
     // --- the flags and the order (Task 12; TaskOrder.cs) -------------------------------------------
 
     /// <summary>
@@ -3689,13 +3744,20 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // mark, the old line coming back (StalledTasks.WithoutUnreached), unless the change wrote a line of its own: a session
     // that joined, an ask or done has reached the task, so the line would no longer be true.
     static TaskItem Unmarked(TaskItem was, TaskItem now) =>
-        FinishedCloseKept(Unduplicated(SetAsideKept(now.HandedBack.HasValue && (now.Assignee != was.Assignee || now.Status != was.Status)
+        ThreadsHeardClosed(was, FinishedCloseKept(Unduplicated(SetAsideKept(now.HandedBack.HasValue && (now.Assignee != was.Assignee || now.Status != was.Status)
             ? now with
             {
                 HandedBack = Maybe<DateTimeOffset>.None, HandBackAsked = false,
                 StatusLine = now.StatusLine == was.StatusLine ? StalledTasks.WithoutUnreached(now.StatusLine) : now.StatusLine,
             }
-            : now)));
+            : now))));
+
+    // A task that closes goes on hearing its threads (TaskIssue.HeardClosed, Deskbar task b33b9d9f). Set here, where every
+    // close passes (Close, a subtask closed with its parent, a duplicate), so no way of closing forgets it.
+    static TaskItem ThreadsHeardClosed(TaskItem was, TaskItem now) =>
+        was.IsOpen && !now.IsOpen && now.Issues.Any(i => !i.HeardClosed)
+            ? now with { Issues = now.Issues.Select(i => i with { HeardClosed = true }).ToArray() }
+            : now;
 
     // "Close when finished" (TaskItem.CloseWhenFinished, Deskbar task 4283d685) belongs to an open task: once a change
     // closes the task, by the finished turn or by hand, the mark goes, so a reopen or an undo never brings back a task

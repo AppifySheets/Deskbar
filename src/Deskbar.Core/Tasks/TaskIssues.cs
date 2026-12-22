@@ -746,6 +746,20 @@ public static class TaskIssues
     public static string ReopenedNote(IssueLink link) => $"[{link.Label}]({link.Url}) was reopened.";
 
     /// <summary>
+    /// The thread line on a closed task that new activity on its thread reopened (Deskbar task b33b9d9f), written before the
+    /// activity itself.
+    /// </summary>
+    public static string ReawakenedNote(IssueLink link) =>
+        $"Reopened: this task was closed, but [{link.Label}]({link.Url}) is still open on GitHub and there is something new on it.";
+
+    /// <summary>
+    /// What the session of such a task is told ahead of the news. It may have nothing to do (a "thanks" reopens the task
+    /// too, since Deskbar cannot tell a courtesy from a question), so it is told how to finish at once.
+    /// </summary>
+    public const string ReawakenedHint =
+        "Your user had closed this task. Deskbar reopened it because of what is new on its thread, below. If that leaves nothing to do, say so in the status line and finish the task again (`task done`).";
+
+    /// <summary>
     /// The thread line another PC's claim becomes on the asking task (<see cref="IssueStep.Claims"/>): "Taken on GitHub:"
     /// and the claim's visible line ("Taken by {login}'s Deskbar on {machine}."), then the claim's link, so the person can
     /// click through to the thread.
@@ -1185,7 +1199,8 @@ public enum IssueSide { Filed, Picked, Author, Asked, Briefing }
 // (LastComment set) only learns where they stand on that look, so an upgrade wakes nobody with old line comments.
 public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment, bool Closed, DateTimeOffset? Since = null, bool Clicked = false,
     bool Reviews = false, long? LastReview = null, bool Announced = false, DateTimeOffset? LastLineAt = null, long? LastLineComment = null,
-    bool FinishTold = false, bool Withdrawn = false, bool? Draft = null, string? Head = null, bool? Requested = null, bool OwnTask = false)
+    bool FinishTold = false, bool Withdrawn = false, bool? Draft = null, string? Head = null, bool? Requested = null, bool OwnTask = false,
+    bool HeardClosed = false)
 {
     /// <summary>
     /// Whether this thread is a pull request the Claude inbox took because it was assigned to the user (Picked, not
@@ -1209,6 +1224,10 @@ public sealed record TaskIssue(IssueLink Link, IssueSide Side, long? LastComment
 // task is at its other end, not a colleague. TaskBoard.WithOwnTaskThreadsMarked sets it, and TaskItem.IsWithOthers reads it.
 // Persisted (JsonTaskStore writes it only when true), and worked out again on every load, so an entry stored before it
 // existed reads right too.
+// HeardClosed (Deskbar task b33b9d9f): what a look finds new on this thread while the task is closed reopens the task
+// (TaskService.IssueLooked). TaskBoard sets it on every thread of a task the moment it closes. A task closed by a build from
+// before this has it unset: its first look only learns where the thread stands and sets it, so an upgrade does not bring back
+// every task closed over the past months whose thread somebody wrote on since. Persisted (JsonTaskStore, only when true).
 // FinishTold (Deskbar task f1539add, review finding 3): a look already told the task that the other side finished this
 // thread (IssueStep.Finished), so a second sign of it (the Done comment, then a close by another login or GitHub's own
 // close on a merge) does not wake the session again while it waits on a deploy or on its user. Reopening the thread

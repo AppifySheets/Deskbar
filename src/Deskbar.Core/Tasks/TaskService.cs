@@ -596,7 +596,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // (TaskIssues.Step, re-review R4).
     public void IssueLooked(Guid taskId, IssueLink link, IssueFacts facts, string me, Guid? machine = null)
     {
-        if (Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.Issues.FirstOrDefault(i => i.Link.Key == link.Key) is not { } issue) return;
+        if (Board.Tasks.FirstOrDefault(t => t.Id == taskId) is not { } looked || looked.Issues.FirstOrDefault(i => i.Link.Key == link.Key) is not { } issue) return;
+        // Read before anything is written below: whether news on this thread may reopen the task (Deskbar task b33b9d9f).
+        var wasClosed = !looked.IsOpen;
+        var follows = Board.FollowsAfterClose(looked, issue);
         var key = PostedKey(taskId, link);
         // Final review of PR 2, M1: an Unclaimed task (click-made, waiting for Start) hears claims on its Picked thread.
         var unclaimed = Board.Tasks.First(t => t.Id == taskId).Unclaimed;
@@ -609,7 +612,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var own = asks.Count == 0 ? known : (known ?? []).Union(asks).ToHashSet();
         var step = TaskIssues.Step(issue, facts, me, own, now(), unclaimed, machine);
         ForgetPosted(key, TaskIssues.Passed(step.Issue, facts));
-        ApplyIfChanged(Board.RememberIssue(taskId, step.Issue));
+        // On a closed task the look also learns where the thread stands, from which later news counts (TaskIssue.HeardClosed).
+        ApplyIfChanged(Board.RememberIssue(taskId, wasClosed ? step.Issue with { HeardClosed = true } : step.Issue));
         // Deskbar task 6808d744: the author, the assignees and everyone who wrote on a thread with someone at its other end
         // are the task's people (TaskItem.People), this login taken off. Every look reads the whole thread, so the first
         // look after a start fills in older tasks too.
@@ -620,6 +624,16 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // not asked for an opening comment it already wrote. The look reads every comment (GitHubCli pages through them).
         if (!issue.Announced && facts.Comments.Any(c => c.Login.Equals(me, StringComparison.OrdinalIgnoreCase) && TaskIssues.HasMarker(c.Body, TaskIssues.OwnMarker(issue))))
             ApplyIfChanged(Board.IssueAnnounced(taskId, link));
+        // A CLOSED TASK COMES BACK ON NEW ACTIVITY (Deskbar task b33b9d9f; the rule in Reawakens below). Reopened first, so
+        // everything after this treats it as the open task it is again: the lines, and the nudge that starts its session.
+        // Any other look at a closed task ends here, with the thread remembered and nothing written on the task.
+        if (wasClosed)
+        {
+            if (!follows || !Reawakens(looked, issue, step, facts, me, now())) return;
+            if (Board.Reawakened(taskId, ReawakenedLine(looked, link, step), now(), Zone) is not { IsSuccess: true } back) return;
+            Apply(back);
+            Note(taskId, TaskIssues.ReawakenedNote(link));
+        }
         // Claude inbox (spec "The flow" step 6): a claim comment, the line another PC (or this one's inbox) posts when it
         // takes the thread, is one line on the asking task and never a nudge: it answers nothing, so a step whose only
         // news is claims ends here, before any wake or start.
@@ -692,7 +706,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         // which reports the outcome and finishes the task, and carries the outcome (WatchNudge.Outcome) for CommentWaker
         // to hand the task to its user when no session can take it (FinishedWithoutSession). Not on a task already Done:
         // there the close is most likely its own session's last step, and nothing is left to finish.
-        SendWatchNudge(new WatchNudge(taskId, TaskIssues.Nudge(link, step))
+        SendWatchNudge(new WatchNudge(taskId, (wasClosed ? TaskIssues.ReawakenedHint + "\n\n" : "") + TaskIssues.Nudge(link, step))
         {
             ReachesDone = true,
             // Deskbar-reports #138: a picked pull request withdrawn, or back out of draft, starts a session too, unlike a
@@ -707,6 +721,33 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             Outcome = finishes ? TaskIssues.OutcomeLine(link, step) : null,
         });
     }
+
+    // WHAT REOPENS A CLOSED TASK (Deskbar task b33b9d9f): on a thread GitHub still has open, something the other side said, or
+    // a pull request marked ready or asking for the user's review. A thread closed by this look is finished: the usual
+    // "Done from our side" comment and the close right after it bring nothing back. Nor does a push, a label or a bot.
+    //
+    // A comment the other side wrote just before the close counts too when no look had told it yet: the user closed the task
+    // without having seen it. A comment under the user's own login counts only when written after the close, since writing
+    // a last word on GitHub and then closing the task in Deskbar is one act, and must not bring the task straight back.
+    //
+    // THE FIRST LOOK AT A TASK AN OLDER BUILD CLOSED (TaskIssue.HeardClosed unset) mostly only learns where the thread stands,
+    // or an update would bring back every task closed over the past months whose thread somebody wrote on since. A comment
+    // of the last day (RecentAtUpdate) still counts, so a question asked while Deskbar was off for the update is not lost.
+    static bool Reawakens(TaskItem closed, TaskIssue issue, IssueStep step, IssueFacts facts, string me, DateTimeOffset now) =>
+        !facts.Closed
+        && (issue.HeardClosed
+            ? step.Readied || step.ReviewRequested || step.ReturnedFromDraft
+                || step.NewComments.Any(c => !c.Login.Equals(me, StringComparison.OrdinalIgnoreCase) || c.Created is not { } at || at > InboxRules.ClosedAt(closed))
+            : step.NewComments.Any(c => c.Created is { } at && at > InboxRules.ClosedAt(closed) && at > now - RecentAtUpdate));
+
+    static readonly TimeSpan RecentAtUpdate = TimeSpan.FromDays(1);
+
+    // The status line it comes back with. The usual lines promise that Claude picks it up; a task with no session to wake
+    // says only what happened.
+    static string ReawakenedLine(TaskItem closed, IssueLink link, IssueStep step) =>
+        !TaskBoard.HasSessionToWake(closed) ? $"New on {link.Label} after you closed this"
+        : step.NewComments.Count > 0 ? AnsweredLine(link, step.NewComments)
+        : MovedLine(link, step);
 
     // THE OTHER SIDE FINISHED AND NO SESSION CAN TAKE IT (Deskbar task f1539add; CommentWaker calls it for a nudge carrying
     // WatchNudge.Outcome that it could not hand to a session: the task has none, none can be resumed and none could be

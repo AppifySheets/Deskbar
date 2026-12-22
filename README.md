@@ -606,7 +606,9 @@ issue is a chip beside the pull requests on the task's page, and the task window
 requests are watched the same way: until a task is done, a colleague's comment on its own pull request wakes the
 session, and a pull request a session commented on (`gh pr comment`) is watched for the reply and listed under
 "Pull requests" marked "(asked)". A reply there, or on a filed or picked-up issue, starts a new session when the
-old one can't be resumed. Only comments from the repository's owner, members and collaborators count; people
+old one can't be resumed. Closing a task does not end this while the issue or pull request it picked up or filed is still
+open on GitHub: a new comment there reopens the task and wakes its session, or puts it back in your backlog when it has
+no session to wake. Only comments from the repository's owner, members and collaborators count; people
 outside it and bots never wake a session. Tasks with a live Claude session sit in their
 own "Claude working" group right under "Waiting on you": the ones whose session is working right now first, then
 the idle ones, dimmer, under a dashed "idle" line. The "Claude | working | idle" switch next to the status chips

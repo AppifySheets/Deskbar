@@ -225,6 +225,13 @@ public static class InboxRules
     // talk between others, a commit), so the inbox's look before it claims decides whether the move was a new question
     // (AskedSince); anything else is remembered as refused at that updated_at and costs no call until the thread moves.
     //
+    // A CLOSED TASK THAT STILL HEARS ITS THREAD COMES BACK ITSELF (Deskbar task b33b9d9f, Petre: "my task should reawaken, even
+    // from closed"): the issue watch reopens it on the next new comment (TaskService.IssueLooked), so the inbox must not make
+    // a second task from that same comment. TakeAgain is left for the closed holders the watch does not follow
+    // (TaskBoard.HearsAfterClose): the user's own pull request (Author) or a task's own issue (Briefing), a click-made task
+    // never started, a duplicate, a thread that was closed on GitHub and reopened, and a task closed by an older build that
+    // the watch has not looked at yet.
+    //
     // A CLICK-MADE TASK NOT YET STARTED (task issue spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "A click-made
     // task not yet started"): the Start a Deskbar task button makes a task holding the thread as Picked, marked Unclaimed
     // when the thread is the inbox's to give, and starts nothing. Such a holder neither wakes (StartsNew would start the
@@ -246,7 +253,9 @@ public static class InboxRules
             : holders.Any(t => t.IsOpen && t.Unclaimed)
                 ? new InboxStep.Skip("a click-made task waits for Start")
             : holders.Select(t => (Task: t, ClosedAt: ClosedAt(t))).OrderByDescending(x => x.ClosedAt).TryFirst() is { HasValue: true } closed
-                ? thread.UpdatedAt > closed.Value.ClosedAt
+                // Any of them, not only the latest closed: that one may be a duplicate, and an earlier one the task that comes back.
+                ? holders.Any(t => board.HearsAfterClose(t, thread.Link)) ? new InboxStep.Skip("its closed task hears the thread itself")
+                : thread.UpdatedAt > closed.Value.ClosedAt
                     ? new InboxStep.TakeAgain(closed.Value.Task.Id, closed.Value.ClosedAt)
                     : new InboxStep.Skip("its task is closed and nothing moved on it since")
                 : new InboxStep.Take();
@@ -254,7 +263,7 @@ public static class InboxRules
 
     // When a closed task closed: the latest StatusLog entry into Closed (TaskBoard logs every status change, TaskStatusLog),
     // or for a task closed before the log existed its UpdatedAt, which closing stamps (TaskBoard.Close).
-    static DateTimeOffset ClosedAt(TaskItem task) =>
+    internal static DateTimeOffset ClosedAt(TaskItem task) =>
         task.StatusLog.Where(c => c.To == TaskStatus.Closed).Select(c => c.At).DefaultIfEmpty(task.UpdatedAt).Max();
 
     /// <summary>

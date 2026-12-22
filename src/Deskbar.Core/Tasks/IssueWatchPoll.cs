@@ -12,7 +12,7 @@ namespace Deskbar.Core.Tasks;
 //
 // WHAT IS WATCHED (PR comment watch, docs/superpowers/specs/2026-12-09-pr-comment-watch-design.md, "How long, and how
 // often"): the threads of open tasks, issues and pull requests alike, closed ones included (a reopen or a late comment
-// must still be heard). One exception: a task's OWN pull request (side Author) is watched only while the task is not
+// must still be heard), and some of a closed task's (below). One exception: a task's OWN pull request (side Author) is watched only while the task is not
 // Done; after that RepoWatch reports the merge and nobody needs its comments. A closed own pull request stays on the list
 // (whole-branch review, Minor 2): one closed and reopened must be heard again, and with the per-repository question
 // below a quiet closed one costs no look, only one GitHub names as changed does. Done can
@@ -42,6 +42,17 @@ namespace Deskbar.Core.Tasks;
 // Looks go ONE AFTER ANOTHER (Concat), repository by repository, skipping a tick while one is still out, so a slow gh
 // never piles calls up. With no watched thread it asks nothing, so a machine that never uses issues runs no process.
 //
+// A CLOSED TASK STILL HEARS ITS OPEN THREADS (Deskbar task b33b9d9f, Petre: "if there's new activity on the issue after i
+// close the task, my task should reawaken, even from closed"). TaskBoard.FollowsAfterClose says which: the threads it picked up
+// or filed that GitHub still had open at the last look. What a look finds new there reopens the task
+// (TaskService.IssueLooked). A thread found closed leaves the list for good. They never hold up the open tasks' news:
+//   - The open tasks' threads go first in a tick, and of the closed tasks' threads with no good look yet only
+//     ClosedPerTick join each tick, so a start with hundreds of them spreads the looks over the next minutes.
+//   - One whose look failed (its repository deleted, say) is asked again after ClosedRetry, not every minute. Its own
+//     memory on the task is untouched, so the later look tells what came meanwhile.
+//   - While ANOTHER PC of this login is the main one, a picked-up thread of a closed task is left to that PC, whose inbox may
+//     take it (InboxRules.LeftOverSince): otherwise one comment would start a session on each PC.
+//
 // WHO "ME" IS: comments without a side marker count as the other side's only when another GitHub login wrote them
 // (TaskIssues.FromOtherSide), so the poll needs this machine's own login. It is asked once (`gh api user`) and kept;
 // a failure is asked again on the next tick, and no thread is looked at without it, since every unmarked comment of
@@ -65,6 +76,12 @@ public sealed class IssueWatchPoll : IDisposable
     /// </summary>
     public static readonly TimeSpan Overlap = TimeSpan.FromMinutes(2);
 
+    /// <summary>How many threads of closed tasks that have had no good look yet join the watch list per tick.</summary>
+    public const int ClosedPerTick = 10;
+
+    /// <summary>How long a closed task's thread whose look failed is left alone.</summary>
+    public static readonly TimeSpan ClosedRetry = TimeSpan.FromMinutes(30);
+
     readonly TaskService tasks;
     readonly Func<IssueLink, Task<Result<IssueFacts>>> look;
     readonly Func<string, string, DateTimeOffset, Task<Result<IReadOnlyList<int>>>> changed;
@@ -87,6 +104,9 @@ public sealed class IssueWatchPoll : IDisposable
     // The watched threads (Watch.Key) that have had a good look since they joined the watch list; one that leaves the
     // list is forgotten here, so coming back it is looked at once again.
     readonly HashSet<string> known = [];
+    // The closed tasks' threads (Watch.Key) whose last look failed, and when they may be looked at again (ClosedRetry).
+    readonly Dictionary<string, DateTimeOffset> closedRetryAt = [];
+    readonly Func<bool> anotherPcIsMain;
 
     /// <param name="look">What GitHub says about one issue or pull request (GitHubCli.Issue).</param>
     /// <param name="changed">The numbers of a repository's issues and pull requests updated since the given time (GitHubCli.Changed).</param>
@@ -94,10 +114,14 @@ public sealed class IssueWatchPoll : IDisposable
     /// <param name="enabled">Whether sessions keep their tasks at all (AppState.ClaudeTasksInEffect): a tick asks nothing while it is false.</param>
     /// <param name="machineId">This PC's id (WorkspaceManager.MachineId), so a click-made task waiting for Start is not told
     /// of this PC's own claim on its thread (TaskIssues.Step, re-review R4 of the task issue button).</param>
+    /// <param name="anotherPcIsMain">Whether another PC of this login is the main one (AppState.MainPcId), whose inbox takes the
+    /// threads this PC's closed tasks picked up.</param>
     public IssueWatchPoll(TaskService tasks, Func<IssueLink, Task<Result<IssueFacts>>> look,
         Func<string, string, DateTimeOffset, Task<Result<IReadOnlyList<int>>>> changed, Func<Task<Result<string>>> login,
-        IScheduler scheduler, IScheduler? background = null, Action<string>? trace = null, Func<bool>? enabled = null, Guid? machineId = null)
+        IScheduler scheduler, IScheduler? background = null, Action<string>? trace = null, Func<bool>? enabled = null, Guid? machineId = null,
+        Func<bool>? anotherPcIsMain = null)
     {
+        this.anotherPcIsMain = anotherPcIsMain ?? (() => false);
         this.machineId = machineId;
         this.tasks = tasks;
         this.look = look;
@@ -121,14 +145,28 @@ public sealed class IssueWatchPoll : IDisposable
     sealed record Repository(string Key, string Owner, string Repo, IReadOnlyList<Watch> Threads);
 
     // Whether a thread of this task is watched now (the rules at the top): an own pull request only while the task is
-    // not Done, closed or not (a reopen must be heard), everything else while the task is open.
-    static bool Watched(TaskItem task, TaskIssue thread) =>
-        thread.Side != IssueSide.Author || task.Status != TaskStatus.Done;
+    // not Done, closed or not (a reopen must be heard), everything else while the task is open; of a closed task only the
+    // open threads with someone else at their other end.
+    bool Watched(TaskItem task, TaskIssue thread) =>
+        task.IsOpen
+            ? thread.Side != IssueSide.Author || task.Status != TaskStatus.Done
+            : !(thread.Side == IssueSide.Picked && anotherPcIsMain()) && tasks.Board.FollowsAfterClose(task, thread);
 
-    // The watched threads on the board as it stands now, grouped by repository.
-    IReadOnlyList<Repository> Repositories() =>
-        tasks.Board.Tasks.Where(t => t.IsOpen)
+    // The watched threads of the open tasks, or of the closed ones.
+    IReadOnlyList<Watch> Watches(bool open) =>
+        tasks.Board.Tasks.Where(t => t.IsOpen == open)
             .SelectMany(t => t.Issues.Where(i => Watched(t, i)).Select(i => new Watch(t.Id, i.Link)))
+            .ToArray();
+
+    // The closed tasks' threads this tick: those with a good look behind them, and the next few without one.
+    IReadOnlyList<Watch> ClosedWatches() =>
+        Watches(open: false).ToLookup(w => known.Contains(w.Key)) is var closed
+            ? [.. closed[true], .. closed[false].Where(w => !closedRetryAt.TryGetValue(w.Key, out var at) || at <= scheduler.Now).Take(ClosedPerTick)]
+            : [];
+
+    // The watched threads on the board as it stands now, the open tasks' first, grouped by repository.
+    IReadOnlyList<Repository> Repositories() =>
+        Watches(open: true).Concat(ClosedWatches())
             .GroupBy(w => $"{w.Link.Owner}/{w.Link.Repo}".ToLowerInvariant())
             .Select(g => new Repository(g.Key, g.First().Link.Owner, g.First().Link.Repo, g.ToArray()))
             .ToArray();
@@ -214,11 +252,13 @@ public sealed class IssueWatchPoll : IDisposable
                         .Tap(facts => tasks.IssueLooked(x.Watch.TaskId, x.Watch.Link, facts, who, machineId))
                         .Tap(() => known.Add(x.Watch.Key))
                         .Tap(() => failing.Remove(x.Watch.Link.Key))
+                        .Tap(() => closedRetryAt.Remove(x.Watch.Key))
                         .TapError(error =>
                         {
                             // Unseen again: the repository's since has moved past the change that picked this thread,
                             // so `changed` may never name it again; out of `known`, it is looked at on the next tick.
                             known.Remove(x.Watch.Key);
+                            if (tasks.Board.Tasks.Any(t => t.Id == x.Watch.TaskId && !t.IsOpen)) closedRetryAt[x.Watch.Key] = scheduler.Now + ClosedRetry;
                             if (failing.Add(x.Watch.Link.Key)) trace?.Invoke($"issue watch: cannot read {x.Watch.Link.Key}: {error}");
                         });
                 }
