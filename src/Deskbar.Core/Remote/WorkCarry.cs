@@ -95,6 +95,9 @@ public static class WorkCarry
     //     that subfolder and leaves out every change outside it.
     static readonly string[] Literal = ["--no-textconv", "--no-ext-diff", "--no-relative"];
 
+    // A fetch from origin before the work is applied; GitFetch runs it again when another fetch in the clone won the race.
+    static readonly TimeSpan FetchTimeout = TimeSpan.FromSeconds(60);
+
     // A -z list's paths: NUL between them, maybe a newline at the end (ClaudeCli reads stdout as text).
     static IEnumerable<string> Paths(string output) =>
         output.Split('\0', StringSplitOptions.RemoveEmptyEntries).Select(p => p.Trim('\r', '\n')).Where(p => p.Length > 0);
@@ -270,12 +273,12 @@ public static class WorkCarry
         if (File.Exists(bundle))
         {
             if ((await git.Run(folder, "bundle", "verify", bundle).ConfigureAwait(false)).IsFailure)
-                await git.Run(folder, "fetch", "origin").ConfigureAwait(false);
+                await git.Fetch(folder, FetchTimeout, ["origin"]).ConfigureAwait(false);
             if (await git.Run(folder, "fetch", "--no-tags", bundle, "HEAD").ConfigureAwait(false) is { IsFailure: true } fetched)
                 return Result.Failure<CarriedWork>($"the carried commits could not be fetched into {folder}: {fetched.Error.Trim()}");
         }
         else if ((await git.Run(folder, "cat-file", "-e", work.Head + "^{commit}").ConfigureAwait(false)).IsFailure)
-            await git.Run(folder, "fetch", "origin").ConfigureAwait(false);
+            await git.Fetch(folder, FetchTimeout, ["origin"]).ConfigureAwait(false);
         if ((await git.Run(folder, "cat-file", "-e", work.Head + "^{commit}").ConfigureAwait(false)).IsFailure)
             return Result.Failure<CarriedWork>($"{folder} does not have the commit {Short(work.Head)} the work stands on, even after a fetch from origin");
 

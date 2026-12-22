@@ -1448,7 +1448,8 @@ public sealed class RemoteHosting : IDisposable
         }
         else
         {
-            var fetched = await git.Run(clone, FetchTimeout, "fetch", "--prune", "origin").ConfigureAwait(false);
+            // Run again when a session or the sweep fetched in this clone at the same moment (GitFetch, task ab9a080b).
+            var fetched = await git.Fetch(clone, FetchTimeout, ["--prune", "origin"], trace).ConfigureAwait(false);
             if (fetched.IsFailure) return Result.Failure<string>($"git fetch in {clone} failed: {fetched.Error}");
         }
         // The main checkout is started in as it is: the person may be working in it, so it is fetched, never moved.
