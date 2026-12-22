@@ -713,8 +713,11 @@ public static class SessionBriefing
     // <paramref name="ask"/> (Deskbar task 94286255, report #177): how long the task was quiet, since every ask said 15
     // minutes whatever the wait had been, and whether the session has a job of its own running, whose answer then holds
     // until that job ends.
+    // It also says when the task's snooze ended, if that is what the ask follows (Deskbar task 7f745ad8, report #153): without
+    // it a session that had snoozed its task read the ask as the snooze being ignored.
     public static string StalledNudge(TaskItem task, IReadOnlyList<string>? mergeIsEnough = null, AskStreak? ask = null) =>
         $"{StalledOpening}{task.Id.ToString()[..8]} \"{Cut(task.Title)}\" for {(ask is { Waited.Ticks: > 0 } made ? made.Waited : StalledTasks.After).TotalMinutes:0} minutes. "
+        + (ask is { SnoozeEnded: not null } snoozed ? $"Its snooze ended at {snoozed.SnoozeEndedText}. " : "")
         + $"Say what it is waiting on, or Deskbar hands it to the user in {StalledTasks.Answer.TotalMinutes:0} minutes as waiting on them.\n"
         + (task.StatusLine.Length > 0 ? $"Its status line now: \"{task.StatusLine}\"\n" : "")
         + $"- the next move is the user's (a pull request they merge, something to try, a decision): run {Shim} task ask - --session <your session id>, what they must do on stdin, with the pull request or page as a markdown link to click\n"

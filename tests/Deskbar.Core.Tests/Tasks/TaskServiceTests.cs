@@ -672,6 +672,68 @@ public sealed class TaskServiceTests
         Assert.Single(asked);
     }
 
+    // Deskbar task 7f745ad8 (report #153): the ask that follows a snooze carries its end, in local time; the next ask, after
+    // the session answered with a status line (even the same one again), does not.
+    [Fact]
+    public void The_ask_after_a_snooze_carries_its_end_until_something_newer_is_heard()
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("test+4", TimeSpan.FromHours(4), "test+4", "test+4");
+        var s = new TaskService(store, () => clock, zone: zone);
+        var id = s.Create("Tasks redesign", ws, Session("s1", clock)).Value.Id;
+        var nobody = new HashSet<string>();
+        s.SetStatusLine(id, "waiting on CI");
+        var end = clock.AddHours(2);
+        Assert.True(s.Snooze(id, end).IsSuccess);
+
+        clock = end.AddSeconds(20);
+        s.WakeDue();
+        s.Stalled(nobody, nobody);
+        Assert.Null(s.StalledAskOf(id));
+
+        clock = clock.AddMinutes(15);
+        s.Stalled(nobody, nobody);
+        Assert.Equal(end, s.StalledAskOf(id)!.Value.SnoozeEnded);
+        Assert.Equal(TimeSpan.FromHours(4), s.StalledAskOf(id)!.Value.SnoozeEnded!.Value.Offset);
+
+        clock = clock.AddMinutes(1);
+        s.SetStatusLine(id, "waiting on CI");
+        clock = clock.AddMinutes(30);
+        s.Stalled(nobody, nobody);
+        Assert.Equal(2, s.StalledAskOf(id)!.Value.Count);
+        Assert.Null(s.StalledAskOf(id)!.Value.SnoozeEnded);
+    }
+
+    // The PC slept through the snooze's end, and the poll came before the sweep that clears the snooze.
+    [Fact]
+    public void An_ask_made_before_the_ended_snooze_is_cleared_names_its_end()
+    {
+        var s = new TaskService(store, () => clock);
+        var id = s.Create("Tasks redesign", ws, Session("s1", clock)).Value.Id;
+        var nobody = new HashSet<string>();
+        var end = clock.AddHours(2);
+        Assert.True(s.Snooze(id, end).IsSuccess);
+
+        clock = end.AddHours(1);
+        s.Stalled(nobody, nobody);
+        Assert.Equal(end, s.StalledAskOf(id)!.Value.SnoozeEnded);
+    }
+
+    // A snooze the user ended early did not run out, so the ask says nothing about it.
+    [Fact]
+    public void A_snooze_ended_early_is_not_named_in_the_ask()
+    {
+        var s = new TaskService(store, () => clock);
+        var id = s.Create("Tasks redesign", ws, Session("s1", clock)).Value.Id;
+        var nobody = new HashSet<string>();
+        Assert.True(s.Snooze(id, clock.AddHours(2)).IsSuccess);
+        clock = clock.AddMinutes(30);
+        Assert.True(s.Wake(id).IsSuccess);
+
+        clock = clock.AddMinutes(15);
+        s.Stalled(nobody, nobody);
+        Assert.Null(s.StalledAskOf(id)!.Value.SnoozeEnded);
+    }
+
     [Fact]
     public void An_undelivered_ask_hands_the_task_back_at_once()
     {
