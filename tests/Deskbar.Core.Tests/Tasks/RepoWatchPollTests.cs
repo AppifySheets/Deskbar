@@ -255,8 +255,9 @@ public sealed class RepoWatchPollTests
         var traced = new List<string>();
         using var poll = new Poll(other: other);
         poll.Answer = links => links[0].Key == Pr1.Key
-            // A null fact makes RepoWatch.Poll throw while it applies this repository's answer.
-            ? Result.Success<IReadOnlyList<PullFacts>>([null!])
+            // An open fact without its link makes RepoWatch.Poll throw while it applies this repository's answer; the look
+            // itself (RepoWatch.NeedTakers) reads only merged ones.
+            ? Result.Success<IReadOnlyList<PullFacts>>([new PullFacts(null!, PullRequestState.Open, Mergeable.Mergeable, "main", "h1", Maybe<string>.None)])
             : Open(links, "h1");
         poll.Watcher.Dispose();
         using var watcher = new RepoWatchPoll(poll.Tasks,
