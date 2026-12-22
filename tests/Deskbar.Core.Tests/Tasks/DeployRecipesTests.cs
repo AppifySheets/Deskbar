@@ -496,6 +496,13 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.False(DeployWaits.WaitsOnDeploy(dropped with { Deployed = [new DeployedPullRequest(Portal.Key, dropAt.AddMinutes(1), "seen")] }, MergedFacts, _ => false));
         Assert.True(DeployRecipes.DroppedUnreported(dropped with { Deployed = [new DeployedPullRequest(Stacks.Key, Now, "seen")] }).HasValue);
 
+        // "Cannot tell" said since the hand-over ends it too, also while the recipe was still live (Deskbar-reports #185);
+        // one from before the hand-over is older word than the page the session found, so the check still comes.
+        TaskItem Unknown(DateTimeOffset at) => dropped with { DeployUnknown = new DeployUnknownReport(at, "no access") };
+        Assert.False(DeployWaits.WaitsOnDeploy(Unknown(dropAt.AddMinutes(1)), MergedFacts, _ => false));
+        Assert.False(DeployWaits.WaitsOnDeploy(Unknown(Now.AddMinutes(30)), MergedFacts, _ => false));
+        Assert.True(DeployWaits.WaitsOnDeploy(Unknown(Now.AddMinutes(-30)), MergedFacts, _ => false));
+
         // The check tells the session what it handed over and why Deskbar gave up.
         var check = SessionBriefing.DeployCheck(dropped);
         Assert.Contains($"task deploy-check - --session <your session id>, the pages on stdin: {Page}; for appifysheets/iam.ge", check);
@@ -506,8 +513,7 @@ public sealed class DeployRecipesTests : IDisposable
     }
 
     // Review finding: a dropped recipe brings the check to a task whose open question may be the user's on something else;
-    // the check must not tell the session to settle it. A deploy hand-over is still answered, and an ordinary deploy
-    // question (no recipe) keeps its wording.
+    // the check must not tell the session to settle it. A deploy hand-over is still answered, with a recipe or without.
     [Fact]
     public void The_dropped_recipes_check_answers_only_a_deploy_hand_over()
     {
@@ -525,9 +531,13 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.Contains("task answered --session <your session id>, then deskbar.cmd task deployed", handOver);
         Assert.DoesNotContain("Your question is not about this deploy", handOver);
 
-        var asked = SessionBriefing.DeployCheck(Work(Portal) with { Status = TaskStatus.WaitingOnYou, Question = "Redeploy the portal" });
+        var asked = SessionBriefing.DeployCheck(Work(Portal) with { Status = TaskStatus.WaitingOnYou, Question = "Redeploy the portal", QuestionIsDeploy = true });
         Assert.Contains("The user may have deployed since you asked", asked);
         Assert.Contains("task answered --session <your session id>, then deskbar.cmd task deployed", asked);
+
+        // Deskbar-reports #185: no check ever tells the session to settle a question asked without --deploy.
+        var mentions = SessionBriefing.DeployCheck(Work(Portal) with { Status = TaskStatus.WaitingOnYou, Question = "Who fixes the gaps? The deploy is merged." });
+        Assert.DoesNotContain("task answered", mentions);
     }
 
     [Fact]

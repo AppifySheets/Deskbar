@@ -453,13 +453,14 @@ public static class DeployRecipes
     // weighed and left: without a commit nothing says which build it pins (the review finding under DeployKeysOf).
 
     /// <summary>
-    /// Whether the task's recipe was dropped and no deploy was reported since (no report stamped at or after the drop, no
-    /// "cannot tell" either): the task then waits on a deploy check again (DeployWaits), its slots counted from the drop.
+    /// Whether the task's recipe was dropped and no deploy was reported since (no report stamped at or after the drop, and
+    /// no "cannot tell" since the recipe was handed over: said while Deskbar still read the page, it holds after the drop
+    /// too, Deskbar-reports #185): the task then waits on a deploy check again (DeployWaits), its slots counted from the drop.
     /// </summary>
     public static Maybe<DateTimeOffset> DroppedUnreported(TaskItem task) =>
         task.DeployRecipe.HasValue && task.DeployRecipe.Value.DroppedAt is { } at
         && task.Deployed.All(d => d.At < at)
-        && (task.DeployUnknown.HasNoValue || task.DeployUnknown.Value.At < at)
+        && (task.DeployUnknown.HasNoValue || task.DeployUnknown.Value.At < task.DeployRecipe.Value.SetAt)
             ? at
             : Maybe<DateTimeOffset>.None;
 }

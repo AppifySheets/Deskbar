@@ -58,7 +58,8 @@ namespace Deskbar.Core.Tasks;
 // and it linked no pull request, so every line of the rule held once 2.6.150 started: Deskbar settled it and told the
 // session not to ask again, and the closing and both decisions were dropped. The deploy hand-over already had to ask
 // nothing else; now every question does. One with a "?" outside its links asks for an answer, not an install, so the
-// running build leaves it waiting, and the deploy wake (DeployWaits) or the session itself takes it from there.
+// running build leaves it waiting, and the user's answer or, for a deploy hand-over, the deploy wake (DeployWaits) takes
+// it from there.
 //
 // WHAT FOLLOWS (TaskService.SettleRunning): the question is settled with a line in the thread naming the version and the
 // pull requests, and the session is woken through the watch's nudges to report the deploy and finish (deployed, done). Its
@@ -68,8 +69,8 @@ namespace Deskbar.Core.Tasks;
 // and each time a question is asked (TaskService.Ask, task 23b1f7de): GitHub's answers about this build are usually all in
 // within seconds of a start, so a hand-over asked after them would otherwise wait for an answer that never changes.
 // A task that also records another app's pull request is settled only by an answer that lands after that app's deploy
-// report; until then that pull request keeps it on DeployWaits' schedule (it is not this build's), so its session is
-// woken to check either way.
+// report; until then that pull request keeps a deploy hand-over on DeployWaits' schedule (it is not this build's), so its
+// session is woken to check either way.
 //
 // A PURE FUNCTION: the board, the running build, GitHub's answers and when this Deskbar started come in.
 public static class RunningQuestions

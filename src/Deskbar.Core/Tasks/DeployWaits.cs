@@ -14,14 +14,24 @@ namespace Deskbar.Core.Tasks;
 // session to check, rather than trusting each session to remember.
 //
 // WHO IS WOKEN. An open task waiting on the user (Waiting on you) whose question is a deploy hand-over (`task ask
-// --deploy`, task a87891ca) or mentions a deploy ("Redeploy the portal"; "deploy" matches redeploy, deployed and
-// deploying too), that DeployNotices.WaitingOn says
-// still waits on one (a session, not Done, Closed, snoozed or between runs, and a pull request outside this build's
+// --deploy`, task a87891ca; see ONLY A HAND-OVER below), that DeployNotices.WaitingOn says still waits on one (a
+// session, not Done, Closed, snoozed or between runs, and a pull request outside this build's
 // repository that GitHub says is merged with no deploy reported), with a LIVE session and none of its sessions busy. Both
 // halves are needed: the question alone would wake a task whose change is reported already, and the merged pull request
 // alone would wake a task waiting on the user for something else entirely (d8ec9aa7 waited hours on clinical questions
 // with its design pull request merged and no deploy reported). A session that has ended is left alone: resuming a dead
 // session every two hours for good costs more than the nudge is worth, and the user sees the question anyway.
+//
+// ONLY A HAND-OVER, AND NEVER AFTER "CANNOT TELL" (Deskbar-reports #157 and #185, task f177f7ca). Any question holding the
+// word "deploy" used to count, for sessions whose briefing did not know --deploy yet. But a merged pull request with no
+// deploy report plus a passing mention is common: a phone install that named a redeploy as an extra (#157), a decision
+// on who fixes two code gaps that said a deploy pull request was merged (#185). Each woke its session to check a deploy
+// nobody was making, and told it to run `task answered`, which would have closed the user's open decision. The session
+// says which question is a deploy, so its mark alone is read; the reply to a plain ask that mentions a deploy tells the
+// session so (RemoteControl.HandOverHintText). A session that reported `task deployed - --unknown` (TaskItem.DeployUnknown)
+// said it cannot look, so a hand-over of its is not checked either while that stands: a new pull request or a deploy
+// report clears it. A recipe handed over later and dropped is newer word that it can look (DeployRecipes.DroppedUnreported
+// compares the times), so that one is still checked.
 //
 // WHEN. On a schedule counted from when the question began to stand (RepliedTasks.AskedAt), backing off: 15 minutes after
 // the ask, then 30 minutes later, then 60, then every 2 hours. Most deploys land within the hour, so the first checks are
@@ -99,12 +109,9 @@ public static class DeployWaits
             DeployNotices.Recorded(task).Select(p => DeployNotices.RepositoryOf(p.Key)).Distinct().ToList(),
             pullRequests, selfChecked).Count > 0;
 
-    // The task waits on the user with a deploy question. A deploy hand-over (`task ask --deploy`, task a87891ca) says so
-    // itself; the word stays for sessions that ask a deploy as a plain question (an older briefing, or one asked together
-    // with a merge).
-    static bool AsksDeploy(TaskItem task) =>
-        task is { Status: TaskStatus.WaitingOnYou, Question.HasValue: true }
-        && (task.QuestionIsDeploy || task.Question.Value.Contains("deploy", StringComparison.OrdinalIgnoreCase));
+    // The task waits on the user with a deploy hand-over whose outcome its session has not said it cannot see. Never read
+    // from the question's words (see ONLY A HAND-OVER above).
+    static bool AsksDeploy(TaskItem task) => task.AwaitsDeploy && task.DeployUnknown.HasNoValue;
 
     /// <summary>
     /// When the task's check schedule starts: the drop of its recipe when one was dropped with no deploy reported since

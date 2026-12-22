@@ -21,11 +21,12 @@ public sealed class DeployWaitsTests
     static TaskSession Live(string id) => new(id, @"E:\repos\portal", asked.AddDays(-1), Maybe<DateTimeOffset>.None);
     static TaskSession Ended(string id) => new(id, @"E:\repos\portal", asked.AddDays(-1), asked.AddMinutes(-5));
 
-    // A task waiting on the user with the question given, its pull request recorded and its session live.
-    static TaskItem Waiting(string question = Redeploy, TaskSession? session = null) =>
+    // A task waiting on the user with the question given, its pull request recorded and its session live. A deploy
+    // hand-over (`task ask - --deploy`) unless the test says otherwise.
+    static TaskItem Waiting(string question = Redeploy, TaskSession? session = null, bool handOver = true) =>
         new TaskItem(id1, "Cycle tracker", Maybe<Guid>.None, TaskStatus.WaitingOnYou, "", Maybe<string>.From(question),
             asked.AddDays(-1), asked, asked, [session ?? Live("s1")], [])
-        with { PullRequests = [portal], WaitingSince = asked };
+        with { PullRequests = [portal], WaitingSince = asked, QuestionIsDeploy = handOver };
 
     static readonly IReadOnlyDictionary<string, PullRequestArrival> merged =
         new Dictionary<string, PullRequestArrival> { [portal.Key] = new(PullRequestState.Merged, false) };
@@ -142,7 +143,28 @@ public sealed class DeployWaitsTests
     [Fact]
     public void A_question_that_does_not_mention_a_deploy_is_not_checked()
     {
-        Assert.Empty(Step(Waiting("Answer the three clinical questions in PR 578 and merge it."), asked.AddHours(1)).Nudge);
+        Assert.Empty(Step(Waiting("Answer the three clinical questions in PR 578 and merge it.", handOver: false), asked.AddHours(1)).Nudge);
+    }
+
+    // Deskbar-reports #157 and #185: the word "deploy" in a plain question woke its session on the schedule, though the
+    // user had a decision to make and no deploy was pending. Only a question asked with --deploy is checked.
+    [Fact]
+    public void A_plain_question_that_mentions_a_deploy_is_not_checked()
+    {
+        const string decision = "Who fixes the two code gaps? The deploy pull request is merged.";
+        Assert.Empty(Step(Waiting(decision, handOver: false), asked.AddHours(1)).Nudge);
+        Assert.Empty(Step(Waiting(Redeploy, handOver: false), asked.AddHours(1)).Nudge);
+    }
+
+    // Deskbar-reports #185: the session said it cannot see the deploy (`task deployed - --unknown`), so a check could only
+    // hear the same again, whichever way the next question was asked.
+    [Fact]
+    public void A_task_whose_session_cannot_see_the_deploy_is_not_checked()
+    {
+        var unknown = new DeployUnknownReport(asked.AddMinutes(-5), "no access to Portainer");
+        Assert.Empty(Step(Waiting() with { DeployUnknown = unknown }, asked.AddHours(1)).Nudge);
+        // Cleared by a new pull request or a deploy report, the hand-over is checked again.
+        Assert.Equal([id1], Step(Waiting(), asked.AddHours(1)).Nudge);
     }
 
     [Fact]
