@@ -689,6 +689,49 @@ public sealed class TilerResizeTests : IDisposable
         Assert.Equal(0, Stored(AreaKey).Opening);
     }
 
+    // The same when the screen changed while the tile was away, so it comes back beside its old neighbour: W1 over W2
+    // beside W3 over W4, the left rows dragged, W1 minimized (plain, so the entry goes), W4 closed, W1 restored.
+    [Fact]
+    public void A_resized_tile_back_on_a_changed_screen_still_keeps_the_space_of_a_closing_tile()
+    {
+        StartFour();
+        ResizedByHand(W(1), surface.Frames[W(1)] with { Bottom = 300 });
+        Echo();
+        Minimizes(W(1), true);
+        Echo();
+        Closes(W(4));
+        Echo();
+        Minimizes(W(1), false);
+        Echo();
+        var left = FramesOf([W(1), W(2)]);
+
+        Closes(W(3));
+
+        Assert.Equal(left, FramesOf([W(1), W(2)]));
+        Assert.True(Stored(AreaKey).HasOpeningFor(2));
+    }
+
+    // Restoring a tile can put back a layout from before the drag. Those sizes are nobody's drag, so neither is the mark.
+    [Fact]
+    public void A_restore_that_undoes_the_drag_takes_the_mark_with_it()
+    {
+        Enumerable.Range(1, 3).ToList().ForEach(n => Exists(W(n), alpha));
+        var shape = Tree(Across(C(L, .4), C(L, .3), C(L, .3)));
+        GridLayout.Arrange(Area, 3, Gap, shape).Select((cell, i) => (cell, i)).ToList()
+            .ForEach(c => surface.Frames[W(c.i + 1)] = c.cell);
+        Start(layouts: [new ScreenTileLayout(AreaKey, shape)]);
+        Minimizes(W(3), true);
+        Echo();
+        ResizedByHand(W(1), surface.Frames[W(1)] with { Right = 600 });
+        Echo();
+        Assert.True(StoredLayouts.Single().HandSized);
+
+        Minimizes(W(3), false);
+
+        Assert.Equal(shape, Stored(AreaKey));
+        Assert.False(StoredLayouts.Single().HandSized);
+    }
+
     // Minimizing is not closing: the other tile takes the room, as Minimizing_one_of_two_tiles_keeps_the_split pins.
     //
     // A window that opened after the resize and closes with nothing changed since gives the user's sizes back
