@@ -64,6 +64,44 @@ public partial class ClaudeSessionsTests
         Assert.Contains("It is deployed.", Prompt(resume));
     }
 
+    // A resume that was refused started no turn, so the next comment is planned afresh: it used to go into the inbox for a
+    // minute, where nobody read it (Deskbar task 16693cca).
+    [Fact]
+    public async Task A_comment_right_after_a_refused_resume_resumes_the_session()
+    {
+        using var rig = new Rig();
+        var id = Guid.NewGuid().ToString();
+        BigTranscript(rig, id, 1_000, Origin - TimeSpan.FromMinutes(10), cutOff: false);
+        rig.Cli.Resume = _ => Result.Failure<string>("the folder is gone");
+        var acts = ActsOf(rig, InboxOf(rig));
+
+        var refused = await Finish(rig, acts.Carry(CommentFor(id, "first words")));
+        rig.Cli.Resume = null;
+        var second = await Finish(rig, acts.Carry(CommentFor(id, "second words")));
+
+        Assert.True(refused.IsFailure);
+        Assert.Equal(HostedActRoad.Resumed, second.Value.Road);
+        Assert.Contains("second words", Prompt(rig.Cli.Resumes[^1]));
+    }
+
+    // Ended at its time limit, `claude` may have started the turn all the same: the next comment waits in the inbox, since a
+    // second resume would be a second copy.
+    [Fact]
+    public async Task A_comment_right_after_a_resume_that_timed_out_starts_no_second_copy()
+    {
+        using var rig = new Rig();
+        var id = Guid.NewGuid().ToString();
+        BigTranscript(rig, id, 1_000, Origin - TimeSpan.FromMinutes(10), cutOff: false);
+        rig.Cli.Resume = _ => Result.Failure<string>("claude timed out after 30 s and was ended.");
+        var acts = ActsOf(rig, InboxOf(rig));
+
+        await Finish(rig, acts.Carry(CommentFor(id, "first words")));
+        var second = await Finish(rig, acts.Carry(CommentFor(id, "second words")));
+
+        Assert.Equal(HostedActRoad.Inbox, second.Value.Road);
+        Assert.Single(rig.Cli.Resumes);
+    }
+
     // Idle with a live waiter, the inbox road would hand it the comment on the whole cold conversation: stopped instead.
     [Fact]
     public async Task A_comment_stops_and_compacts_an_idle_big_cold_hosted_session_with_a_live_waiter()

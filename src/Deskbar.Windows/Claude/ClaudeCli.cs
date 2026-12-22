@@ -135,6 +135,9 @@ public sealed class ClaudeCli(string? executable = null) : IClaudeCli
         }
     }
 
+    /// <summary>Whether a failure of Run says the program ran out of time, so what it was asked may still have happened.</summary>
+    public static bool TimedOut(string error) => error.Contains(" timed out after ", StringComparison.Ordinal);
+
     // How long the pipes get to deliver their last bytes after the program has exited.
     static readonly TimeSpan PipeGrace = TimeSpan.FromSeconds(2);
 

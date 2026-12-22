@@ -138,8 +138,10 @@ public sealed class RemoteHosting : IDisposable
         Func<string, Maybe<HostedOutcome>>? outcomeOf = null, Func<string, Maybe<DateTimeOffset>>? jobBegan = null,
         Func<string, bool>? unread = null, string? picturesFolder = null,
         Action<IReadOnlyCollection<string>>? approveMoves = null, Func<IReadOnlyList<string>>? logins = null,
-        Action<WakeEntry>? recordWake = null)
+        Action<WakeEntry>? recordWake = null, string? trustFile = null)
     {
+        // Claude Code's own .claude.json, where a folder's trust is written; a test names a file of its own.
+        this.trustFile = trustFile ?? ClaudeTrustFile.DefaultPath;
         // Report Deskbar-reports #166: the wake a hosted session's Stop nudge starts, recorded in this PC's ledger, where the
         // session's transcript is (see the ProxyReply subscription below). None by default (a rig, the Linux host).
         this.recordWake = recordWake ?? (_ => { });
@@ -665,13 +667,17 @@ public sealed class RemoteHosting : IDisposable
                     or HostedActKind.AnswerStart or HostedActKind.Screen or HostedActKind.ScreenPress or HostedActKind.RemoteControl
                     or HostedActKind.SwitchModel
                     or HostedActKind.HoldForMove
-                ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
-                    known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text, request.TurnAgeMs,
-                    request.IntoTurnOnly, request.StopsTurn,
-                    WaitsAtStart: lastWaiting.Contains(known.Value.SessionId ?? request.SessionId),
-                    TaskId: request.TaskId, Wake: request.Wake)).ConfigureAwait(false)
+                // A comment resumes a sleeping session in its folder, so a worktree removed meanwhile is made again first.
+                // Not for one meant only for a running turn: it never resumes anything.
+                ? await (request.Kind == HostedActKind.Comment && !request.IntoTurnOnly ? WithFolder(known.Value.Folder, request.Text) : Task.FromResult(Result.Success(request.Text)))
+                    .Bind(text => Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
+                        known.Value.ShortId.AsMaybe(), known.Value.Folder, text, request.TurnAgeMs,
+                        request.IntoTurnOnly, request.StopsTurn,
+                        WaitsAtStart: lastWaiting.Contains(known.Value.SessionId ?? request.SessionId),
+                        TaskId: request.TaskId, Wake: request.Wake))).ConfigureAwait(false)
                 : Result.Failure<HostedActOutcome>($"this server does not know the act {request.Kind}");
         trace($"remote hosting: {request.Kind} {request.Id:N} for {request.SessionId} of task {request.TaskId}: {(done.IsSuccess ? done.Value.Road : done.Error)}");
+        if (done.IsSuccess && request.Kind == HostedActKind.Comment && !request.IntoTurnOnly && TakesLine(request.Text)) madeAgain.TryRemove(known.Value.Folder, out _);
         if (done.IsSuccess) RecordWake(request, known.Value.SessionId ?? request.SessionId, arrived, done.Value.TurnBegun);
         // An End or a Leave that worked ends the record now (Deskbar task e88e67d0, bug 2). It used to stay Running until
         // the session had been missing from `claude agents` for ListLag (two minutes): meanwhile WantsStart refused every
@@ -695,6 +701,75 @@ public sealed class RemoteHosting : IDisposable
         // the person on the client, and rows first would make the client take it for a silent end and ask where to start
         // it again.
         if (endedRecord) await SendRows().ConfigureAwait(false);
+    }
+
+    // THE FOLDER A COMMENT'S SESSION RESUMES IN, MADE AGAIN WHEN IT IS GONE (Deskbar task 16693cca; RemovedWorktree has the
+    // why). Answers the comment's text, with a last line telling the session its checkout is a new one. A worktree that is
+    // there, the usual case, costs one File.Exists. A folder that is no worktree of a clone still on this PC goes on
+    // unchanged, and the resume refuses it in its own words. Under the repo's lock, as Prepare is, and looked at again
+    // inside it, so two comments sent together make it once.
+    //   * Its .git file is the test, not the folder: a removal that failed half way leaves a folder without one, and git
+    //     there finds the enclosing clone, so the session would work in the person's main checkout. A leftover with files in
+    //     it is refused, as Reuse refuses it.
+    //   * The new checkout gets what Run gives a new one: the trust, and the MCP servers' answers the clone already has, or
+    //     the session would stop at a question nobody sees.
+    //   * The line is owed (`madeAgain`) until a comment that carries it went through, so a resume that fails after the
+    //     folder was made does not lose it.
+    //   * Nothing may escape: an act that throws here would never be answered (HostedActLedger keeps it Running).
+    async Task<Result<string>> WithFolder(string folder, string text)
+    {
+        if (!RemovedWorktree.CloneOf(folder).TryGetValue(out var clone)) return text;
+        try
+        {
+            if (!IsCheckout(folder) && Directory.Exists(clone)
+                && await MakeAgain(clone, folder).ConfigureAwait(false) is { IsFailure: true } notMade)
+                return Result.Failure<string>(notMade.Error);
+        }
+        catch (Exception e)
+        {
+            return Result.Failure<string>($"its worktree {folder} was removed and could not be made again: {e.Message}");
+        }
+        return madeAgain.TryGetValue(folder, out var at) && TakesLine(text)
+            ? text.TrimEnd() + "\n\n" + SessionBriefing.WorktreeMadeAgain(at)
+            : text;
+    }
+
+    // A comment that is a typed slash command stays the whole prompt: a line after it would become its arguments.
+    static bool TakesLine(string text) => !text.StartsWith('/');
+
+    static bool IsCheckout(string folder) => File.Exists(Path.Combine(folder, ".git"));
+
+    // Worktrees made again whose session has not been told yet, with where each stands (WithFolder).
+    readonly ConcurrentDictionary<string, string> madeAgain = new(StringComparer.OrdinalIgnoreCase);
+
+    async Task<Result> MakeAgain(string clone, string folder)
+    {
+        var origin = await git.Run(clone, "remote", "get-url", "origin").ConfigureAwait(false);
+        if (origin.IsFailure) return Result.Failure($"its worktree {folder} was removed, and the origin of {clone} could not be read to make it again: {origin.Error.Trim()}");
+        var repoLock = repoLocks.GetOrAdd(GitOrigin.RepoOfUrl(origin.Value.Trim()).GetValueOrDefault(origin.Value.Trim()), _ => new SemaphoreSlim(1, 1));
+        await repoLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (IsCheckout(folder)) return Result.Success();
+            if (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any())
+                return Result.Failure($"{folder} is there but is not a git worktree; remove it on this PC first.");
+            var made = await RemovedWorktree.MakeAgain(git, clone, folder, FetchTimeout).ConfigureAwait(false);
+            trace($"remote hosting: the removed worktree {folder} {(made.IsSuccess ? $"made again at {made.Value} for a comment" : $"not made again: {made.Error}")}");
+            if (made.IsFailure)
+            {
+                // Nothing was in the folder before, so what a checkout stopped at its time limit left there is only its own.
+                if (Directory.Exists(folder)) DeleteTree(folder);
+                return made;
+            }
+            madeAgain[folder] = made.Value;
+            TrustForStart(folder, clone);
+            McpApprovalFile.Inherit(folder).TapError(error => trace($"remote hosting: MCP answers not carried into {folder}: {error}"));
+            return Result.Success();
+        }
+        finally
+        {
+            repoLock.Release();
+        }
     }
 
     // A DELIVERED COMMENT'S WAKE (after report Deskbar-reports #166, which did the same for the Stop nudge's, ProxyReply.Wake).
@@ -1213,9 +1288,11 @@ public sealed class RemoteHosting : IDisposable
 
     // Writes the yes for a hosted start's folder and, when it differs (a worktree), for the clone it belongs to (Run says
     // why). Failures are only traced: Claude's own refusal then says more than ours would.
+    readonly string trustFile;
+
     void TrustForStart(string folder, Maybe<string> clone) =>
         (clone.HasValue && !paths.Same(clone.Value, folder) ? new List<string> { folder, clone.Value } : [folder])
-            .ForEach(f => ClaudeTrustFile.Accept(ClaudeTrustFile.DefaultPath, f).TapError(e => trace($"remote hosting: trust {f}: {e}")));
+            .ForEach(f => ClaudeTrustFile.Accept(trustFile, f).TapError(e => trace($"remote hosting: trust {f}: {e}")));
 
     Maybe<string> Refusal(StartHosted start, int running) =>
         HostedRefusal.Of(settings, start, busyHold, () => running, Directory.Exists);
