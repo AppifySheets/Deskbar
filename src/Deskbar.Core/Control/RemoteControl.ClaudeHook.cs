@@ -478,9 +478,10 @@ public sealed partial class RemoteControl
     // next Stop or the user's next prompt would (PromptsSettledBy).
     ControlReply DialogAnswered(TaskService service, ClaudeHookEvent hook)
     {
-        // The dialog is closed, so its placement (and its transcript watch) goes, settling the question it placed; the
+        // The dialog is closed, so its placement (and its transcript watch) goes, settling the question it placed, and not
+        // another asker's, whose dialog may still wait (Deskbar task b6865c5d); the
         // older rule below still settles a dialog question placed before this Deskbar started (same text).
-        Settle(service, prompts.Take(hook.SessionId));
+        Settle(service, prompts.Answered(hook.SessionId, hook.AgentId));
         // What was picked goes in the task's thread as Deskbar's line (task c047d0a0), whether it was answered in the
         // terminal or on the task's card, so the chat keeps the decision. A Deskbar line wakes no session (TaskService.Note).
         hook.DialogAnswers.Tap(summary => service.Board.TaskOf(hook.SessionId)

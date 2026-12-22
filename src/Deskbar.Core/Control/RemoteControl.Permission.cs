@@ -85,10 +85,11 @@ public sealed partial class RemoteControl
         if (permissions is not { } desk || tasks is not { } service) return Quiet;
         // Housekeeping first, so a question held past its time is not counted as on show.
         desk.Expire();
-        // A newer question from the session settles its older ones (the review's L5: answered in the terminal, or given
-        // up), whether or not this one goes on a card: an AskUserQuestion dialog or a refused question means the session
-        // no longer waits on the old one either. Their slots go, so a click can never reach a hook that stopped waiting.
-        desk.Forget(asked.SessionId);
+        // A newer question settles its own asker's older one (the review's L5: answered in the terminal, or given up),
+        // whether or not this one goes on a card: an AskUserQuestion dialog or a refused question means the asker no
+        // longer waits on the old one either. Its slot goes, so a click can never reach a hook that stopped waiting. The
+        // session's other agents, and its main thread, may still wait on theirs (PermissionDesk's header, b6865c5d).
+        desk.AskedAgain(asked);
         // The hosted session's question is registered here, where its script waits, and relayed to the client's task page.
         if (taskSessions?.RelaysQuestions(asked.SessionId) == true) return Relayed(desk, request, hook, asked);
         var fromManager = IsManagerFolder(Folder(request.From) ?? Folder(hook.Folder));
@@ -100,12 +101,12 @@ public sealed partial class RemoteControl
             && request.Slot is { Length: > 0 } slot
             // A task's session, or the manager, whose questions go on its own page (PermissionDesk.OfManager).
             && (fromManager || service.Board.TaskOf(asked.SessionId).HasValue)
-                // A background session is watched through `claude agents` (listed); any other through where its
+                // A background session is watched through `claude agents` (listed), and through its transcripts too when
+                // the list cannot tell (PermissionDesk.Settle); any other session through where the asker's
                 // transcript stands now, which grows only once the question is answered (TranscriptMark). A dialog's mark
                 // names its tool, so the asking line written a moment late does not take the card off (task 0978f3f4).
                 ? desk.Register(slot, asked, listed: hook.Background,
-                        mark: hook.Background ? null : TranscriptMark.Take(TranscriptMark.For(hook.Transcript, asked.AgentId),
-                            asked.IsDialog ? Maybe.From(asked.Tool) : Maybe<string>.None).GetValueOrDefault(),
+                        mark: TranscriptMark.Of(asked, hook.Transcript).GetValueOrDefault(),
                         manager: fromManager)
                     // A dialog's slot is told so ("<code> dialog"): its script then fetches and prints the line Deskbar
                     // holds for the dialog word and nothing else (PermissionAnswer.LineFor).
@@ -129,8 +130,7 @@ public sealed partial class RemoteControl
         && (!asked.IsDialog || DialogAsk.Of(asked).HasValue || PlanAsk.Of(asked).HasValue)
         && request.Slot is { Length: > 0 } slot
             ? desk.Register(slot, asked, listed: hook.Background,
-                    mark: hook.Background ? null : TranscriptMark.Take(TranscriptMark.For(hook.Transcript, asked.AgentId),
-                        asked.IsDialog ? Maybe.From(asked.Tool) : Maybe<string>.None).GetValueOrDefault(),
+                    mark: TranscriptMark.Of(asked, hook.Transcript).GetValueOrDefault(),
                     relayId: Guid.NewGuid())
                 .Match(code => Said(asked.IsDialog ? $"{code} {PermissionAnswer.DialogKind}\r\n" : code + "\r\n"), _ => Quiet)
             : Quiet;
@@ -203,10 +203,13 @@ public sealed partial class RemoteControl
             .Tap(found => PlaceQuestion(service, found.Task, found.Text, hook));
     }
 
-    // A SESSION THAT MOVED ON SETTLED ITS QUESTIONS. Its turn ended (Stop, and a background session's SessionEnd at the end
-    // of every turn), a new prompt started one (UserPromptSubmit), or it ended: no permission prompt of it can still be
-    // waiting, so a question still on its page was answered in the terminal. It is taken off and its slot deleted, which
-    // ends the hook script without a word (PermissionDesk). Notification is NOT one of these: Claude Code sends the
+    // A SESSION THAT MOVED ON SETTLED ITS QUESTIONS. Its turn ended (Stop, Interrupt) or the user's prompt started one
+    // (UserPromptSubmit): no permission prompt OF THE MAIN THREAD can still be waiting, so its question still on the page
+    // was answered in the terminal. It is taken off and its slot deleted, which ends the hook script without a word
+    // (PermissionDesk.TurnWentOn). An AGENT's prompt can wait on through all of these: an agent in the background outlives
+    // the turn that started it, and on 2026-12-22 a Stop came 0.2 s after one asked, its dialog still up (Deskbar task
+    // b6865c5d). Its question goes when its own transcript goes on. When the session ENDED (SessionEnd) its agents ended
+    // with it, so every question goes (PermissionDesk.Forget). Notification is NOT one of these: Claude Code sends the
     // permission prompt's own Notification about six seconds into the wait (the hooks reference).
     // A prompt counts only when it is the user typing (TheUserTyped, the rule PromptsSettledBy applies to the dialog
     // question; Deskbar task 72929f75). A subagent's hand-back or a background job's notice can be queued while the
@@ -223,19 +226,31 @@ public sealed partial class RemoteControl
     // a live process of the same id whose dialog still waits (the rule OrphanedWaiterRetired keeps for the same reason).
     void QuestionsSettledBy(ClaudeHookEvent hook)
     {
-        var wentOn = hook.Event switch
+        if (AskersGone(hook)) permissions?.Forget(hook.SessionId);
+        else if (MainThreadWentOn(hook)) permissions?.TurnWentOn(hook.SessionId);
+    }
+
+    // Whether the process that asked is gone, its agents with it: the session ended, or was resumed in a new process (the
+    // rules above). A background session's SessionEnd counts too: 2.1.355 sent none at the end of a turn whose agents were
+    // still running (measured 2026-12-22, two turns), unlike the older builds RemoteControl.ClaudeHook's Ended speaks of.
+    static bool AskersGone(ClaudeHookEvent hook) =>
+        hook.Event == "SessionEnd"
+        || hook.Event == "SessionStart" && !hook.Headless && hook.Source.Map(source => source == "resume").GetValueOrDefault(false);
+
+    // Whether this hook says the session's main thread went on, so no dialog of ITS OWN still waits; an agent's may
+    // (QuestionsSettledBy above). PromptsSettledBy reads it too, for the dialog question on the task.
+    bool MainThreadWentOn(ClaudeHookEvent hook) =>
+        hook.Event switch
         {
-            "Stop" or "SessionEnd" => true,
-            // An interrupt ended the turn as a Stop does (task 5dd21d5c, TurnInterrupted), so no dialog of it still waits.
-            // Not a subagent's own (agent_id set): stopping one subagent leaves another's dialog waiting, and the settle
-            // takes every question of the session id, whichever agent asked it.
+            "Stop" => true,
+            // An interrupt ended the turn as a Stop does (task 5dd21d5c, TurnInterrupted). Not a subagent's own (agent_id
+            // set), which says nothing of the main thread.
             "Interrupt" => !hook.FromSubagent,
-            "SessionStart" => !hook.Headless && hook.Source.Map(source => source == "resume").GetValueOrDefault(false),
+            // A subagent's prompt hook (agent_id set) is not the user typing to the session either (Deskbar-reports #34),
+            // the same rule RemoteControl.Prompted applies.
             "UserPromptSubmit" => TheUserTyped(hook),
             _ => false,
         };
-        if (wentOn) permissions?.Forget(hook.SessionId);
-    }
 
     // The setting (AppState.ClaudePermissions), the remote twin of Manage's box. Like claude-tasks, the reply says
     // whether it is in effect, since it is off while sessions do not keep tasks, and whether the Inbox look is on, since

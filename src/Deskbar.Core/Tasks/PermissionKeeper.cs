@@ -17,15 +17,15 @@ namespace Deskbar.Core.Tasks;
 //     count (ListLag), because a list read before a question arrived cannot show it. That list holds background sessions only, so it judges only their questions (PermissionDesk.Pending.Listed);
 //   * every `expireEvery` the questions held past their hold go (PermissionDesk.HeldFor, or UnwatchedHeldFor for a dialog
 //     nothing can watch), and so do those of terminal and VS Code
-//     sessions whose transcript went on past the question (PermissionDesk.Settle, TranscriptMark): the user answered in
+//     sessions (and of background ones the list cannot judge) whose transcript went on past the question (PermissionDesk.Settle, TranscriptMark): the user answered in
 //     the session's own dialog. That look costs a file-size check per question while nothing has been written;
 //   * on the same tick, the questions whose hook script stopped touching its heartbeat file (PermissionDesk.Quiet): the
 //     script was killed or its session's console went, so nothing would read a click;
 //   * Dispose (Deskbar exits): every question is released.
 //
-// The session's own hook events (Stop, UserPromptSubmit, SessionEnd, and SessionStart for a resumed session) forget its
-// questions too; that is in
-// RemoteControl.ClaudeHook, where those events arrive. Everything here runs on `scheduler`, the UI thread in the app,
+// The session's own hook events take questions off too: SessionEnd, and SessionStart for a resumed session, all of them;
+// Stop, Interrupt and UserPromptSubmit the main thread's (PermissionDesk.TurnWentOn). That is in
+// RemoteControl.Permission (QuestionsSettledBy), called from RemoteControl.ClaudeHook, where those events arrive. Everything here runs on `scheduler`, the UI thread in the app,
 // which is where the pipe's handler and the page's clicks use the desk too.
 public sealed class PermissionKeeper : IDisposable
 {

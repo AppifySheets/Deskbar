@@ -49,12 +49,13 @@ public static class PermissionHandover
     /// a restart of the server puts it back relayed; a file from before it reads null, a question kept on this PC.
     /// </summary>
     public sealed record Entry(string Slot, string Code, string Hook, DateTimeOffset Arrived, DateTimeOffset Until, bool Listed,
-        string? MarkPath = null, long MarkLength = 0, string? MarkAsking = null, bool Manager = false, Guid? RelayId = null)
+        string? MarkPath = null, long MarkLength = 0, string? MarkAsking = null, bool Manager = false, Guid? RelayId = null,
+        string? MarkCall = null)
     {
         /// <summary>The question as it was on the desk, read again from the hook's JSON; none when that does not read.</summary>
         public Maybe<PermissionDesk.Pending> ToPending() =>
             PermissionRequest.Parse(Hook).AsMaybe().Map(request => new PermissionDesk.Pending(Slot, request, Arrived, Until, Listed,
-                MarkPath is { Length: > 0 } path ? new TranscriptMark(path, MarkLength, Maybe.From(MarkAsking)) : null, Manager, RelayId));
+                MarkPath is { Length: > 0 } path ? new TranscriptMark(path, MarkLength, Maybe.From(MarkAsking), Maybe.From(MarkCall)) : null, Manager, RelayId));
 
         /// <summary>
         /// A question on the desk as an entry; none for a request not read from a hook (nothing to read again), and none for
@@ -64,7 +65,8 @@ public static class PermissionHandover
         public static Maybe<Entry> Of(PermissionDesk.Pending pending, string code) =>
             pending.Request.Hook is { Length: > 0 } hook && pending.Host is null
                 ? new Entry(pending.Slot, code, hook, pending.Arrived, pending.Until, pending.Listed,
-                    pending.Mark?.Path, pending.Mark?.Length ?? 0, pending.Mark?.Asking.GetValueOrDefault(), pending.Manager, pending.RelayId)
+                    pending.Mark?.Path, pending.Mark?.Length ?? 0, pending.Mark?.Asking.GetValueOrDefault(), pending.Manager, pending.RelayId,
+                    pending.Mark?.Call.GetValueOrDefault())
                 : Maybe<Entry>.None;
     }
 

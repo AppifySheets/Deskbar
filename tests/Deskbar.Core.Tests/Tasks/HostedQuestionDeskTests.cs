@@ -345,6 +345,22 @@ public sealed class HostedQuestionDeskTests : IDisposable
         Assert.Equal(taken, Assert.Single(desk.All));
     }
 
+    // Deskbar task b6865c5d: a hosted session's agents can wait at the same time, so the client keeps a copy for each and
+    // puts one back beside the others.
+    [Fact]
+    public void Each_agent_of_a_session_keeps_its_own_copy()
+    {
+        var desk = Desk();
+        var (one, two) = (CopyOf(Bash() with { AgentId = "a1" }), CopyOf(Bash() with { AgentId = "a2" }));
+        desk.Mirror(Server, [one, two]);
+        Assert.Equal([PermissionDesk.CopySlot(one.Id), PermissionDesk.CopySlot(two.Id)], desk.All.Select(p => p.Slot));
+
+        var taken = desk.TakeCopy(PermissionDesk.CopySlot(one.Id), _ => CSharpFunctionalExtensions.Result.Success(), onCard: false).Value;
+        desk.PutBack(taken);
+
+        Assert.Equal(2, desk.All.Count);
+    }
+
     [Fact]
     public void A_copy_is_not_put_back_when_the_session_has_another_question()
     {

@@ -134,7 +134,8 @@ public sealed class RemoteControlPermissionTests : IDisposable
         Assert.Empty(desk.All);
     }
 
-    // A background session's question is judged by the session list as before, and carries no transcript mark.
+    // A background session's question is judged by the session list. Here its transcript is not there, so it carries no mark
+    // (Of_a_background_sessions_two_cards_the_answered_one_goes has one that is).
     [Fact]
     public void A_background_sessions_question_is_listed_and_carries_no_mark()
     {
@@ -353,7 +354,7 @@ public sealed class RemoteControlPermissionTests : IDisposable
 
         Assert.Equal("", reply.Output);
         // A second call on a slot already held (another process of the user replaying it) cannot take it over: the
-        // session's newer request takes the held one off first (one card per session), and the slot is gone with it, so
+        // session's newer request takes the held one off first (one card per asker), and the slot is gone with it, so
         // both hooks end in the terminal. Nothing is ever held for the replay.
         Assert.Empty(desk.All);
     }
@@ -573,6 +574,172 @@ public sealed class RemoteControlPermissionTests : IDisposable
             "--json", $$"""{"session_id":"{{Session}}","cwd":"C:\\repos\\proj1","hook_event_name":"UserPromptSubmit","prompt":"carry on"}"""]);
 
         Assert.False(desk.Asks(Session));
+    }
+
+    // --- a session whose agents ask at the same time (Deskbar task b6865c5d) ------------------------------------------
+    // Measured on 2026-12-22 with Claude Code 2.1.355, in a terminal and in a background session: the main thread's Stop
+    // came within half a second of an agent's PermissionRequest while the agent's dialog still waited, and a second agent
+    // asked while the first one's dialog was up.
+
+    // The session's transcript, and the file an agent of it writes to.
+    string Transcript => Path.Combine(box, "talk.jsonl");
+
+    string AgentFile(string agent) => Path.Combine(box, "talk", "subagents", $"agent-{agent}.jsonl");
+
+    // A question of the main thread (no agent) or of an agent, whose transcripts exist, registered under its own slot.
+    void Asks(WorkspaceManager manager, string slot, string? agent = null, bool background = false, bool agentFile = true, string tool = "Bash")
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(AgentFile("x"))!);
+        if (!File.Exists(Transcript)) File.WriteAllText(Transcript, "{\"type\":\"user\"}\n");
+        // The agent's file as it stands when the hook runs: one message with two calls, the asking one and a Read.
+        if (agent is not null && agentFile) File.WriteAllText(AgentFile(agent),
+            $$$"""{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"read","name":"Read","input":{"file_path":"x"}},{"type":"tool_use","id":"ask","name":"{{{tool}}}","input":{"description":"d","command":"{{{Secret}}}"}}]}}""" + "\n");
+        var json = Hook(tool).Replace("\"transcript_path\":\"t\"",
+            "\"transcript_path\":" + System.Text.Json.JsonSerializer.Serialize(Transcript) + (agent is null ? "" : $",\"agent_id\":\"{agent}\""));
+        Assert.Matches("^[0-9a-f]{32}\r\n$", Registered(manager, background
+            ? Call(Slot(slot), json)
+            : ["claude-permission", "--entry", "cli", "--attended", "1", "--from", Repo, "--slot", Slot(slot), "--json", json]).Output);
+    }
+
+    // A call's result in the agent's file: "ask" is the asking call's.
+    void Returned(string agent, string call) => File.AppendAllText(AgentFile(agent),
+        $$$"""{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"{{{call}}}","content":"x"}]}}""" + "\n");
+
+    void Hears(WorkspaceManager manager, string hookEvent, string extra = "") =>
+        Control(manager).Execute(["claude-hook", "--entry", "cli", "--attended", "1", "--from", Repo,
+            "--json", $$"""{"session_id":"{{Session}}","cwd":"C:\\repos\\proj1","hook_event_name":"{{hookEvent}}"{{extra}}}"""]);
+
+    IEnumerable<string> Shown => desk.All.Select(p => p.Slot);
+
+    // The main thread's turn says nothing of an agent's dialog: its card stays and its own transcript settles it.
+    [Theory]
+    [InlineData("Stop", "", false)]
+    [InlineData("Stop", "", true)]
+    [InlineData("Interrupt", "", false)]
+    [InlineData("UserPromptSubmit", ",\"prompt\":\"carry on\"", false)]
+    public void The_main_threads_turn_leaves_an_agents_waiting_card(string hookEvent, string extra, bool background)
+    {
+        var manager = Ready();
+        Asks(manager, "req-1-1", background: background);
+        Asks(manager, "req-2-2", "a1", background);
+
+        Hears(manager, hookEvent, extra);
+
+        Assert.Equal(["req-2-2"], Shown);
+        Assert.True(Directory.Exists(Path.Combine(box, "req-2-2")));
+    }
+
+    // With no file of its own to watch, an agent's card would have nothing to take it off, so the Stop still does.
+    [Fact]
+    public void A_stop_takes_an_agents_card_that_nothing_watches()
+    {
+        var manager = Ready();
+        Asks(manager, "req-1-1", "a1", agentFile: false);
+
+        Hears(manager, "Stop");
+
+        Assert.Empty(Shown);
+    }
+
+    // A background session's card is watched by the session list too, so there the Stop leaves it.
+    [Fact]
+    public void A_stop_leaves_a_background_agents_card_that_only_the_list_watches()
+    {
+        var manager = Ready();
+        Asks(manager, "req-1-1", "a1", background: true, agentFile: false);
+
+        Hears(manager, "Stop");
+
+        Assert.Equal(["req-1-1"], Shown);
+    }
+
+    // The process that asked is gone, its agents with it.
+    [Theory]
+    [InlineData("SessionEnd", "")]
+    [InlineData("SessionStart", ",\"source\":\"resume\"")]
+    public void The_sessions_end_takes_its_agents_cards_too(string hookEvent, string extra)
+    {
+        var manager = Ready();
+        Asks(manager, "req-1-1", "a1");
+
+        Hears(manager, hookEvent, extra);
+
+        Assert.Empty(Shown);
+    }
+
+    // Each asker has one card: a newer question replaces the older one of the same agent (or of the main thread) only.
+    [Fact]
+    public void A_newer_question_replaces_only_its_own_askers_card()
+    {
+        var manager = Ready();
+        Asks(manager, "req-1-1");
+        Asks(manager, "req-2-2", "a1");
+        Asks(manager, "req-3-3", "a2");
+        Assert.Equal(["req-1-1", "req-2-2", "req-3-3"], Shown);
+
+        Asks(manager, "req-4-4", "a1");
+        Assert.Equal(["req-1-1", "req-3-3", "req-4-4"], Shown);
+
+        Asks(manager, "req-5-5");
+        Assert.Equal(["req-3-3", "req-4-4", "req-5-5"], Shown);
+    }
+
+    // `claude agents` says "blocked" for as long as any dialog of a background session waits, so the list cannot say
+    // which was answered: the agents' own transcripts do, the last card's too. The result of another call of the same message
+    // is no answer.
+    [Fact]
+    public void Of_a_background_sessions_two_cards_the_answered_one_goes()
+    {
+        var manager = Ready();
+        Asks(manager, "req-1-1", "a1", background: true);
+        Asks(manager, "req-2-2", "a2", background: true);
+        Assert.False(desk.Settle());
+
+        Returned("a1", "read");
+        Assert.False(desk.Settle());
+        Returned("a1", "ask");
+        Assert.True(desk.Settle());
+        Assert.Equal(["req-2-2"], Shown);
+
+        Returned("a2", "read");
+        Assert.False(desk.Settle());
+        Returned("a2", "ask");
+        Assert.True(desk.Settle());
+        Assert.Empty(Shown);
+    }
+
+    // An agent's card beside the main thread's plan does not keep the plan's question off the task.
+    [Fact]
+    public void A_plan_places_its_question_beside_an_agents_card()
+    {
+        var manager = Ready();
+        Asks(manager, "req-1-1", "a1");
+        var call = Call(Slot("req-2-2"), PlanHook());
+        Control(manager).Execute(call);
+        Assert.Equal(["req-1-1", "req-2-2"], Shown);
+
+        // One control for both hooks: it holds the plan's noted detail.
+        var control = Control(manager);
+        control.Execute(["claude-hook", "--entry", "cli", "--attended", "1", "--from", Repo, "--json", PlanHook()]);
+        control.Execute(["claude-hook", "--entry", "cli", "--attended", "1", "--from", Repo, "--json",
+            $$"""{"session_id":"{{Session}}","cwd":"C:\\repos\\proj1","hook_event_name":"Notification","message":"Claude Code needs your approval for the plan","notification_type":"permission_prompt"}"""]);
+
+        Assert.StartsWith(SessionPrompt.PlanOnCardLead, tasks.Board.TaskOf(Session).Value.Question.GetValueOrDefault(""));
+    }
+
+    // A restart puts back every asker's card, not the session's newest only.
+    [Fact]
+    public void A_restart_keeps_the_cards_of_a_sessions_agents()
+    {
+        var manager = Ready();
+        Asks(manager, "req-1-1", "a1");
+        Asks(manager, "req-2-2", "a2");
+
+        var next = new PermissionDesk(box, () => new DateTimeOffset(2026, 11, 26, 12, 0, 0, TimeSpan.Zero));
+
+        Assert.Equal(2, next.Resume(desk.HandOver()));
+        Assert.Equal(["req-1-1", "req-2-2"], next.All.Select(p => p.Slot).Order());
+        Assert.All(next.All, p => Assert.Equal("ask", p.Mark!.Call.Value));
     }
 
     [Fact]
