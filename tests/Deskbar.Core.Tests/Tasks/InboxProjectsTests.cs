@@ -16,6 +16,7 @@ public class InboxProjectsTests
     static readonly TaskProject Gepha = new(Guid.NewGuid(), "Gepha", [Gph, Ecom]);
     static readonly TaskProject EuroCredit = new(Guid.NewGuid(), "EuroCredit", [Services]);
     static readonly IReadOnlyList<TaskProject> Projects = [Gepha, EuroCredit];
+    static Maybe<Guid> ProjectOf(Guid workspace) => TaskProjects.ProjectOf(Projects)(workspace);
 
     readonly Dictionary<Guid, TaskItem> tasks = [];
 
@@ -469,7 +470,7 @@ public class InboxProjectsTests
         };
         var stale = Task(Gph, "stale repo work") with { PullRequests = [new PullRequestLink("AppifySheets", "stale", 1)] };
 
-        var reds = InboxProjects.RedMainsOf(Gepha, watch, [owner, closedInShop, otherProject, stale], At);
+        var reds = InboxProjects.RedMainsOf(Gepha, watch, [owner, closedInShop, otherProject, stale], At, ProjectOf);
 
         Assert.Equal(["appifysheets/deskbar", "appifysheets/shop"], reds.Select(r => r.Repository));
         Assert.Equal("Fix main", reds[0].OwnerTitle.Value);
@@ -496,14 +497,42 @@ public class InboxProjectsTests
             LastSuccess = new Dictionary<string, DateTimeOffset> { ["appifysheets/deskbar"] = At, ["appifysheets/credit"] = At },
         };
 
-        var gepha = InboxProjects.RedMainsOf(Gepha, watch, [owner, done], At);
-        var credit = InboxProjects.RedMainsOf(EuroCredit, watch, [owner, done], At);
+        var gepha = InboxProjects.RedMainsOf(Gepha, watch, [owner, done], At, ProjectOf);
+        var credit = InboxProjects.RedMainsOf(EuroCredit, watch, [owner, done], At, ProjectOf);
 
         Assert.Equal(["appifysheets/deskbar"], gepha.Select(r => r.Repository));
         // The owner has no session, so it is not in flight and not named.
         Assert.True(gepha[0].OwnerTitle.HasNoValue);
         Assert.Equal(["appifysheets/credit"], credit.Select(r => r.Repository));
         Assert.True(credit[0].OwnerTitle.HasNoValue);
+    }
+
+    // Deskbar task 964abf45: iam.ge's line said "main red" for Deskbar's red main, because two of its closed tasks had once
+    // had a pull request in Deskbar. A repository is the project's own only when no other project works in it more.
+    [Fact]
+    public void A_red_main_does_not_show_on_a_project_that_only_once_had_a_pull_request_there()
+    {
+        TaskItem Worked(Guid workspace, int pull, TaskStatus status = TaskStatus.Closed) =>
+            Task(workspace, $"work {pull}") with { Status = status, PullRequests = [new PullRequestLink("AppifySheets", "Deskbar", pull)] };
+        TaskItem[] tasks = [Worked(Gph, 1), Worked(Services, 2), Worked(Services, 3)];
+        var watch = RepoWatchState.Empty with
+        {
+            RedMains = new Dictionary<string, RedMain> { ["appifysheets/deskbar"] = Red() },
+            LastSuccess = new Dictionary<string, DateTimeOffset> { ["appifysheets/deskbar"] = At },
+        };
+
+        Assert.Empty(InboxProjects.RedMainsOf(Gepha, watch, tasks, At, ProjectOf));
+        var home = Assert.Single(InboxProjects.RedMainsOf(EuroCredit, watch, tasks, At, ProjectOf));
+        Assert.Equal("main red", home.Words(alone: true));
+        Assert.Equal("deskbar main red", home.Words(alone: false));
+
+        // A pull request of the project open there now waits on that main: the chip shows, naming the repository.
+        var open = Worked(Gph, 4, TaskStatus.InProgress);
+        var seen = watch with { Seen = new Dictionary<string, PullRequestState> { [open.PullRequests[0].Key] = PullRequestState.Open } };
+        var visiting = Assert.Single(InboxProjects.RedMainsOf(Gepha, seen, [.. tasks, open, Worked(Services, 5)], At, ProjectOf));
+        Assert.False(visiting.Home);
+        Assert.Equal("deskbar main red", visiting.Words(alone: true));
+        Assert.NotEqual(InboxProjects.RedMainKeys(watch, At), InboxProjects.RedMainKeys(seen, At));
     }
 
     // The Inbox repaints for a red main's new run and for its repository's watch turning fresh or stale (review finding).

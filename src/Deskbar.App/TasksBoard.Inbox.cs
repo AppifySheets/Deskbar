@@ -450,7 +450,7 @@ public sealed partial class TasksBoard
                     .Select(WithAssistant).Select(WithClosing)
                     // Deskbar task f4561130: the red mains of the project's repositories, a red chip each on its head.
                     .Select(summary => projects.TryFirst(p => p.Id == summary.Project) is { HasValue: true } project
-                        ? summary with { RedMains = InboxProjects.RedMainsOf(project.Value, watch, tasks.Board.Tasks, at) }
+                        ? summary with { RedMains = InboxProjects.RedMainsOf(project.Value, watch, tasks.Board.Tasks, at, TaskProjects.ProjectOf(projects)) }
                         : summary)
                     .ToArray()
                 : [],

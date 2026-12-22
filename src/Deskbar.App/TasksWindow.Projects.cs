@@ -136,16 +136,16 @@ public partial class TasksWindow
 
     // THE RED MAIN CHIP (Deskbar task f4561130, "show red main somewhere clear"; Core's InboxProjects.RedMainsOf picks which).
     // Drawn louder than the kind chips on purpose: a dark red fill with a red edge, the warning mark and the words in the
-    // usage-limit red, "main red" (the branch's own name when it is not main). A project spanning several repositories
-    // names the repository too, so two chips can be told apart. A press opens the red run on GitHub, the way a link in
-    // the owning task's text opens (TasksBoard.OpenLink: that task's workspace first). The tooltip says since when, which
+    // usage-limit red, "main red" (the branch's own name when it is not main). With several red mains, or one in a
+    // repository that is not the project's own, the chip names the repository too (ProjectRedMain.Words). A press opens
+    // the red run on GitHub, the way a link in the owning task's text opens (TasksBoard.OpenLink: that task's workspace first). The tooltip says since when, which
     // checks failed, and who owns the fix, or that nobody does yet.
     static readonly Brush RedMainFill = Frozen(0xFF, 0x3A, 0x16, 0x1A);
 
     Button RedMainChip(InboxProjectSummary project, ProjectRedMain red)
     {
         var repo = red.Repository.Split('/').Last();
-        var words = project.RedMains.Count > 1 ? $"{repo} {red.Red.Branch} red" : $"{red.Red.Branch} red";
+        var words = red.Words(alone: project.RedMains.Count == 1);
         var content = new StackPanel { Orientation = Orientation.Horizontal };
         content.Children.Add(Text("⚠ ", 11.5, InboxLook.UsageRed, FontWeights.Bold));
         content.Children.Add(Text(words, 11.5, InboxLook.UsageRed, FontWeights.SemiBold));
@@ -430,7 +430,7 @@ public partial class TasksWindow
         // The lines a pressed merge chip lists for their green pull request (Deskbar task 626a3527).
         + $"[{string.Join(';', project.WithGreenPull.Order())}]"
         // The red main chips (Deskbar task f4561130): what each says, its tooltip and where its click goes.
-        + $"[{string.Join(';', project.RedMains.Select(r => $"{r.Repository}{r.Red.Branch}{r.Red.Url}{r.Red.At:O}{string.Join(',', r.Red.Checks)}{r.OwnerTitle.GetValueOrDefault("")}{r.Anchor}"))}]"
+        + $"[{string.Join(';', project.RedMains.Select(r => $"{r.Repository}{r.Red.Branch}{r.Red.Url}{r.Red.At:O}{string.Join(',', r.Red.Checks)}{r.OwnerTitle.GetValueOrDefault("")}{r.Anchor}{r.Home}"))}]"
         + project.Next.Map(n => $"[{n.At:O}{n.Text}]").GetValueOrDefault("")
         + $"[{project.AssistantSays.GetValueOrDefault("")}{project.AssistantAsks}{project.AssistantUnread}]"
         // Close finished's count and its Undo (Deskbar task d1e06aa0).
