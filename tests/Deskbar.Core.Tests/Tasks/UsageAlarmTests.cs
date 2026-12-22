@@ -99,6 +99,10 @@ public sealed class UsageAlarmTests
             resumed.Summary);
         Assert.Equal(59_000, resumed.Spent!.Spent.Written);
 
+        // A compaction started beside the reload that came back first (Deskbar task ee8fa37d): its session was idle all the same.
+        var compaction = Typed("compaction", 6, 0, 320_000);
+        Assert.False(Runaway(compaction with { Call = compaction.Call with { Compaction = true } }, Typed("r", 5, 1_000_000)).Tripped);
+
         // The turn goes on to write 900K in warm calls: $7.20, 6.1 points.
         Assert.True(Runaway([Typed("r", 9, 400_000), .. Enumerable.Range(0, 9).Select(i => Typed($"w{i}", 8 - i / 2, 100_000, 400_000))]).Tripped);
         // A big file read into a small session at work is no resume: it made a call two minutes before.
@@ -160,7 +164,7 @@ public sealed class UsageAlarmTests
         Assert.False(storm.Tripped);
         Assert.Equal(1, storm.Value);
         Assert.Equal("1 cold reloads of 100K tokens or more in 10 minutes from Deskbar's own wakes "
-            + "(5 subagent or after-compaction writes, not counted)", storm.Summary);
+            + "(5 subagent or compaction writes, not counted)", storm.Summary);
         // Without the rewrites named, the same calls trip it, as they did that day.
         Assert.True(Of(UsageAlarm.Check(Input(expected.Concat(cold)), null), UsageSignal.ReloadStorm).Tripped);
     }

@@ -259,12 +259,13 @@ public sealed partial class UsageInvestigationActions : IDisposable
     }
 
     // Every session that wrote since `since`: its main transcript (<projects>\<project>\<session>.jsonl) with its
-    // helper agents' (its subagents and its Workflow runs' agents, SubagentFiles) appended, since their calls are the session's
+    // helper agents' (its subagents, its Workflow runs' agents and its compactions, SubagentFiles) appended, since their calls are the session's
     // spend too (ClaudeUsage's header), without the lines that would read as turns of the session's (SubagentFiles.WithoutTurns).
     // A folder that cannot be listed, or a file that cannot be read, is left out.
     IReadOnlyList<(string SessionId, string Project, string Path, IReadOnlyList<string> Lines)> Transcripts(DateTimeOffset since)
     {
-        var files = Result.Try(() => Directory.EnumerateFiles(projectsDir, "*.jsonl", SearchOption.AllDirectories)
+        var files = Result.Try(() => Directory.EnumerateFiles(projectsDir, SubagentFiles.Pattern, SearchOption.AllDirectories)
+                .Where(SubagentFiles.Holds)
                 .Where(path => File.GetLastWriteTimeUtc(path) >= since.UtcDateTime)
                 .ToList())
             .TapError(e => trace?.Invoke($"usage investigator: {projectsDir} not listed: {e}"))

@@ -12,7 +12,7 @@ namespace Deskbar.Core.Remote;
 // of its steps, its Terminal tab had nothing to draw and its cost was nothing. Claude Code's .jsonl transcripts only grow, so
 // the client asks for what it does not have yet (TranscriptWant, the length of each file it holds) and the server answers
 // with the bytes past those lengths (TranscriptParts). Subagents' transcripts come along: Claude Code writes them beside the
-// session's own, under <session id>\subagents (a Workflow run's agents two folders deeper, SubagentFiles). The cost reads all
+// session's own, under <session id>\subagents (a Workflow run's agents and the record of its compactions' calls deeper, SubagentFiles). The cost reads all
 // of them there, the page's progress panel the subagents'.
 //
 // The client keeps the files in the server's own layout, under one folder per server (HostedTranscripts in the app:
@@ -39,7 +39,8 @@ public static class TranscriptMirror
     /// <summary>
     /// Whether a file name from the server is one the client may write for this session: "&lt;project&gt;/&lt;session&gt;.jsonl",
     /// "&lt;project&gt;/&lt;session&gt;/subagents/&lt;name&gt;.jsonl", or a Workflow agent's
-    /// "&lt;project&gt;/&lt;session&gt;/subagents/workflows/&lt;run id&gt;/&lt;name&gt;.jsonl", every part a plain name (no "..", no
+    /// "&lt;project&gt;/&lt;session&gt;/subagents/workflows/&lt;run id&gt;/&lt;name&gt;.jsonl", or the record of its compactions' calls,
+    /// "&lt;project&gt;/&lt;session&gt;/subagents/model-calls/&lt;name&gt;.jsonl.record", every part a plain name (no "..", no
     /// separator, no drive).
     /// </summary>
     public static bool IsSafe(string file, string sessionId) =>
@@ -50,6 +51,8 @@ public static class TranscriptMirror
                 Plain(project) && session == sessionId && Plain(name) && name.EndsWith(Extension, StringComparison.Ordinal),
             [var project, var session, SubagentFiles.Folder, SubagentFiles.Workflows, var run, var name] =>
                 Plain(project) && session == sessionId && Plain(run) && Plain(name) && name.EndsWith(Extension, StringComparison.Ordinal),
+            [var project, var session, SubagentFiles.Folder, SubagentFiles.ModelCalls, var name] =>
+                Plain(project) && session == sessionId && Plain(name) && name.EndsWith(SubagentFiles.RecordExtension, StringComparison.Ordinal),
             _ => false,
         };
 
@@ -79,15 +82,17 @@ public static class TranscriptMirror
 
     /// <summary>
     /// The session's files, as names under the projects folder (the folder above the main transcript's project folder): the
-    /// main transcript first, then its subagents' in name order, and its Workflow agents' when <paramref name="workflows"/>
-    /// says the client takes them (TranscriptWant.Workflows). Only files that exist.
+    /// main transcript first, then its subagents' in name order, with its Workflow agents' when <paramref name="workflows"/>
+    /// and the record of its compactions' calls when <paramref name="modelCalls"/> says the client takes them
+    /// (TranscriptWant.Workflows, ModelCalls). Only files that exist.
     /// </summary>
-    public static IReadOnlyList<(string File, string Path)> FilesOf(string mainPath, string sessionId, bool workflows)
+    public static IReadOnlyList<(string File, string Path)> FilesOf(string mainPath, string sessionId, bool workflows, bool modelCalls)
     {
         var project = Path.GetFileName(Path.GetDirectoryName(mainPath) ?? "");
         var main = File.Exists(mainPath) ? [($"{project}/{sessionId}{Extension}", mainPath)] : Array.Empty<(string, string)>();
         var subagents = Helpers(mainPath)
             .Where(f => workflows || !f.File.Contains($"/{SubagentFiles.Folder}/{SubagentFiles.Workflows}/", StringComparison.Ordinal))
+            .Where(f => modelCalls || !f.File.Contains($"/{SubagentFiles.Folder}/{SubagentFiles.ModelCalls}/", StringComparison.Ordinal))
             .OrderBy(f => f.File, StringComparer.Ordinal);
         return main.Concat(subagents).Where(f => IsSafe(f.Item1, sessionId)).ToList();
     }
@@ -111,7 +116,7 @@ public static class TranscriptMirror
         var parts = new List<TranscriptPart>();
         var left = (long)budget;
         var more = false;
-        foreach (var (file, path) in FilesOf(mainPath, want.SessionId, want.Workflows))
+        foreach (var (file, path) in FilesOf(mainPath, want.SessionId, want.Workflows, want.ModelCalls))
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var length = stream.Length;

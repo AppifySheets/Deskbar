@@ -556,7 +556,8 @@ public sealed record HostLoad(
 // One transcript file and how many bytes of it the client holds. File is the server's path under its projects folder, with
 // "/" between the parts (TranscriptMirror.IsSafe): "<project>/<session>.jsonl", or a subagent's
 // "<project>/<session>/subagents/<name>.jsonl", or a Workflow agent's
-// "<project>/<session>/subagents/workflows/<run id>/<name>.jsonl".
+// "<project>/<session>/subagents/workflows/<run id>/<name>.jsonl", or the record of its compactions' calls,
+// "<project>/<session>/subagents/model-calls/<name>.jsonl.record".
 public sealed record TranscriptHave(string File, long Length);
 
 // Client to server: send me what session SessionId of my task TaskId wrote past Have. A file the client does not list it
@@ -568,6 +569,10 @@ public sealed record TranscriptWant(Guid Ask, Guid TaskId, string SessionId, Val
     // The client takes Workflow agents' files (Deskbar task fa05e53b). An older client does not say it, and the server then
     // leaves them out: that client refuses the names, and one refused name holds off the session's whole mirror.
     public bool Workflows { get; init; }
+
+    // The client takes the record of Claude Code's own calls (Deskbar task ee8fa37d), said apart from Workflows for the same
+    // reason: a client of the release between the two takes those and refuses this.
+    public bool ModelCalls { get; init; }
 }
 
 // Bytes of one file starting at Offset, as base64url (RFC 4648 section 5: "-" and "_" for "+" and "/"). Not plain base64:

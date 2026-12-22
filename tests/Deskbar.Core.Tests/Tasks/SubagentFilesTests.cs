@@ -13,6 +13,8 @@ public sealed class SubagentFilesTests : IDisposable
     string Subagent => Path.Combine(projects, "P", "s1", "subagents", "agent-a.jsonl");
     string Workflow => Path.Combine(projects, "P", "s1", "subagents", "workflows", "wf_1", "agent-b.jsonl");
 
+    string Record => Path.Combine(projects, "P", "s1", "subagents", "model-calls", "calls.jsonl.record");
+
     public void Dispose() => Directory.Delete(projects, recursive: true);
 
     static string Line(string id) =>
@@ -81,6 +83,66 @@ public sealed class SubagentFilesTests : IDisposable
 
         Assert.Empty(ClaudeTurns.StartsOf(kept));
         Assert.Equal(["mflow|rflow"], ClaudeUsage.CallsOf(kept).Select(c => c.Key));
+    }
+
+    // The three lines of one compaction's call (ClaudeUsage's header), shortened from a real record.
+    static string Sent(string id, string model) =>
+        "{\"parentUuid\":null,\"isSidechain\":true,\"agentId\":\"model-calls\",\"type\":\"attachment\",\"uuid\":\"" + id + "1\",\"timestamp\":\""
+        + T0.UtcDateTime.ToString("O") + "\",\"attachment\":{\"type\":\"model_call\",\"source\":\"compact\",\"sent\":{\"model\":\"" + model + "\"}}}\n"
+        + "{\"parentUuid\":\"" + id + "1\",\"isSidechain\":true,\"promptId\":\"p\",\"agentId\":\"model-calls\",\"type\":\"user\",\"message\":{\"role\":\"user\","
+        + "\"content\":\"CRITICAL\"},\"isMeta\":true,\"uuid\":\"" + id + "2\",\"timestamp\":\"" + T0.UtcDateTime.ToString("O") + "\"}\n";
+
+    static string Came(string id, string rest) =>
+        "{\"parentUuid\":\"" + id + "2\",\"isSidechain\":true,\"agentId\":\"model-calls\",\"type\":\"attachment\",\"uuid\":\"" + id + "3\",\"timestamp\":\""
+        + T0.AddMinutes(1).UtcDateTime.ToString("O") + "\",\"attachment\":{\"type\":\"model_call\",\"source\":\"compact\",\"came\":{\"requestId\":\"req_" + id + "\"," + rest + "}}}\n";
+
+    const string Usage = "\"isAborted\":false,\"isAnswered\":true,\"usage\":{\"input_tokens\":19670,\"cache_creation_input_tokens\":319630,"
+        + "\"cache_read_input_tokens\":7,\"output_tokens\":3398,\"cache_creation\":{\"ephemeral_1h_input_tokens\":0,\"ephemeral_5m_input_tokens\":319630},\"speed\":\"standard\"}";
+
+    // Deskbar task ee8fa37d: the call a compaction makes, whose two halves can land in two reads.
+    [Fact]
+    public void The_reader_counts_a_compactions_own_call_once_it_came()
+    {
+        Written();
+        Directory.CreateDirectory(Path.GetDirectoryName(Record)!);
+        File.WriteAllText(Record, Sent("a", "claude-sonnet-5-5"));
+        var reader = new UsageReader();
+        Assert.Equal(3, reader.CallsOf(Main).Count);
+
+        File.AppendAllText(Record, Came("a", Usage));
+        var expected = new UsageCall("compact|req_a", T0.AddMinutes(1), "claude-sonnet-5-5", 19_670, 319_630, 0, 7, 3_398, false, Compaction: true);
+        Assert.Equal(expected, Assert.Single(reader.CallsOf(Main), c => c.Compaction));
+        // The session's own context holds none of it, and its write is no context gone cold.
+        Assert.Equal(["mmain|rmain"], reader.OwnCallsOf(Main).Select(c => c.Key));
+        Assert.Contains("compact|req_a", reader.RewritesOf(Main));
+
+        // The next compaction's call is found beside the first.
+        File.AppendAllText(Record, Sent("b", "claude-opus-5-5") + Came("b", Usage));
+        Assert.Equal(["claude-sonnet-5-5", "claude-opus-5-5"], reader.CallsOf(Main).Where(c => c.Compaction).Select(c => c.Model));
+        Assert.Equal(("s1", "P", true), SubagentFiles.OwnerOf(projects, Record).Value);
+    }
+
+    // Two calls open at once keep their own models; one refused (429) or aborted has no usage and is no call.
+    [Fact]
+    public void Each_compactions_call_has_its_own_model_and_a_failed_one_is_none()
+    {
+        var lines = (Sent("a", "claude-sonnet-5-5") + Sent("b", "claude-opus-5-5") + Came("a", Usage) + Came("b", Usage)
+            + Sent("c", "claude-opus-5-5") + Came("c", "\"status\":429,\"isAborted\":false,\"isAnswered\":false")
+            + Sent("d", "claude-opus-5-5") + Came("d", "\"isAborted\":true,\"isAnswered\":false")).Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+        // As the digest reads them: the prompt's line starts no turn, and dropping turns keeps the chain whole.
+        Assert.Equal([("compact|req_a", "claude-sonnet-5-5"), ("compact|req_b", "claude-opus-5-5")],
+            ClaudeUsage.CallsOf(SubagentFiles.WithoutTurns(lines)).Select(c => (c.Key, c.Model)));
+    }
+
+    // Only the record in its own folder is read; another file with that ending is not a transcript.
+    [Fact]
+    public void Only_transcripts_and_the_record_hold_calls()
+    {
+        Assert.True(SubagentFiles.Holds(Main));
+        Assert.True(SubagentFiles.Holds(Record));
+        Assert.False(SubagentFiles.Holds(Main + ".record"));
+        Assert.False(SubagentFiles.Holds(Main + ".bak"));
     }
 
     [Fact]

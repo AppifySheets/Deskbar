@@ -25,6 +25,12 @@ public sealed class UsageAuditTests
         new(session, new UsageCall($"{session}-{at:HHmmss}-{written}", at, Opus, 0, 0, written, 0, 0, false), cause,
             woken is { } w ? Maybe.From(w) : Maybe<DateTimeOffset>.None);
 
+    // The same as a compaction's own call, which also read 1K of the cache and sent 2K of plain input.
+    static DigestCall Compacting(string session, DateTimeOffset at, long written, string cause, DateTimeOffset? woken = null) =>
+        Call(session, at, written, cause, woken) is var made
+            ? made with { Call = made.Call with { Compaction = true, Read = 1_000, Input = 2_000 } }
+            : made;
+
     static UsageEvent Event(DateTimeOffset at, UsageEventKind kind, Guid? task, string text) =>
         new(at, kind, task is { } id ? Maybe.From(id) : Maybe<Guid>.None, text);
 
@@ -53,7 +59,7 @@ public sealed class UsageAuditTests
                 .. Enumerable.Range(2, 10).Select(i => Call("b1", At(18, 40 + i), 0, "stall-ask", At(18, 40))),
                 // A compaction's 180K at 19:30, recorded under the wake that asked for it, as ClaudeSessions.RunCompaction
                 // does (so not "typed"), then the resume writes 20K and works on.
-                Call("c1", At(19, 30), 180_000, "machine-busy-resume", At(19, 30)),
+                Compacting("c1", At(19, 30), 180_000, "machine-busy-resume", At(19, 30)),
                 Call("c1", At(19, 33), 20_000, "machine-busy-resume", At(19, 33)),
                 .. Enumerable.Range(1, 10).Select(i => Call("c1", At(19, 33 + i), 5_000, "machine-busy-resume", At(19, 33))),
                 // The user's comment at 19:50: 500K over two calls.
@@ -213,8 +219,9 @@ public sealed class UsageAuditTests
         // Keep-warm's cost is its ping's own call (10K written), not the log's rounded "cost 0.1 points".
         Assert.Equal(new AuditKeepWarm(1, 1, UsageAudit.PointsOf(10_000), 0), report.KeepWarm);
         Assert.Equal(1, report.Compaction.Count);
-        // The compaction's own call (180K) where one shows, plus the resume's first call after it (20K at 19:33).
-        Assert.Equal(UsageAudit.PointsOf(200_000), report.Compaction.Points, 6);
+        // The resume's first call after it (20K at 19:33), and apart from it the compaction's own call.
+        Assert.Equal(UsageAudit.PointsOf(20_000), report.Compaction.Points, 6);
+        Assert.Equal(new AuditOwnCalls(1, UsageAudit.PointsOf(180_000), 180_000, 1_000, 2_000), report.Compaction.Own);
         Assert.Equal(UsageAudit.PointsOf(160_000), report.Compaction.Saved, 6);
         // The meter first read 85% or more at 19:20; after it Deskbar's own spent the compaction and the busy resume
         // (180K + 20K + 50K) and you the comment (500K).
@@ -249,6 +256,29 @@ public sealed class UsageAuditTests
         Assert.Empty(UsageAudit.UnloggedCompactions(Evening() with { Boundaries = [("gone", ran)] }));
     }
 
+    // Deskbar task ee8fa37d: a cold compaction Claude Code ran by itself writes as much as a reload and is none, nor does its
+    // price make the wake it ran in one that found nothing to do. It is still that turn's spend, a keep-warm ping near it or not.
+    [Fact]
+    public void An_automatic_compactions_call_is_spend_but_no_suspect()
+    {
+        var evening = Evening();
+        var before = UsageAudit.Build(evening);
+        var after = UsageAudit.Build(evening with
+        {
+            Calls =
+            [
+                .. evening.Calls,
+                Call("b1", At(18, 0).AddSeconds(30), 1_000, "watch-nudge", At(18, 0)),
+                Compacting("b1", At(18, 1), 319_630, "watch-nudge", At(18, 0)),
+            ],
+        });
+
+        Assert.Equal(before.Avoidable, after.Avoidable);
+        Assert.Equal(before.ByTask.Sum(r => r.Reloads), after.ByTask.Sum(r => r.Reloads));
+        Assert.Equal(UsageAudit.PointsOf(319_630), after.ByCause.Single(r => r.Cause == "watch-nudge").Points, 6);
+        Assert.Equal(2, after.Compaction.Own!.Count);
+    }
+
     [Fact]
     public void The_markdown_says_what_a_person_needs()
     {
@@ -267,7 +297,7 @@ public sealed class UsageAuditTests
         // The ping's own call, 10K written: 0.097 points, to two decimals.
         Assert.Contains("Keep-warm: 1 ping to 1 task, 0.10 points; 1 cold reload it should have caught (above).", text);
         Assert.Contains("Compaction: 1 before a resume", text);
-        Assert.Contains("their cost is in the meter's gap", text);
+        Assert.Contains("The compactions' own calls (subagents' included), 1 in this range and counted above, cost 1.7 points: 180K written, 1K read from the cache and 2K sent uncached", text);
         Assert.Contains("Pace: the meter read 85% or more from 19:20", text);
         Assert.DoesNotContain("—", text);
     }
