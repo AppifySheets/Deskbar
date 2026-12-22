@@ -87,7 +87,7 @@ public partial class TasksWindow : Window
     static readonly Brush Ink = Frozen(0xFF, 0xE6, 0xE6, 0xE6);
     static readonly Brush DimInk = Frozen(0xFF, 0xA9, 0xAD, 0xB8);
     static readonly Brush HeaderInk = Frozen(0xFF, 0x8B, 0x8F, 0x99);
-    static readonly Brush Orange = Frozen(0xFF, FloatingBar.AskingOrange.R, FloatingBar.AskingOrange.G, FloatingBar.AskingOrange.B);
+    static readonly Brush Orange = Theme.Raw(FloatingBar.AskingOrange);
     static readonly Brush AskTint = Frozen(0xFF, 0x3A, 0x2C, 0x1C);
     // A toolbar chip that is ON is filled, not only edged (task 10b49554, Petre: "change selected color so that the button
     // gets the color, not only the ring"): the blue of the selected edge (PickedEdge) darkened enough that the light ink
@@ -3433,7 +3433,7 @@ public partial class TasksWindow : Window
             Template = (ControlTemplate)FindResource("BareTextBox"),
             Background = Frozen(0xFF, 0x15, 0x16, 0x1A),
             Foreground = Ink,
-            CaretBrush = Brushes.White,
+            CaretBrush = Theme.Bright,
             BorderBrush = PickedEdge,
             BorderThickness = new Thickness(1),
             FontSize = 12,
@@ -3525,7 +3525,7 @@ public partial class TasksWindow : Window
             Template = (ControlTemplate)FindResource("BareTextBox"),
             Background = Brushes.Transparent,
             Foreground = Ink,
-            CaretBrush = Brushes.White,
+            CaretBrush = Theme.Bright,
             BorderThickness = new Thickness(0),
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,
@@ -3786,7 +3786,9 @@ public partial class TasksWindow : Window
         return stop;
     }
 
-    static readonly Brush StopDiscFill = Frozen(0xFF, 0x4A, 0x4D, 0x55);
+    // The discs keep one look in both themes: a dark or blue ground under a white mark.
+    static readonly Brush StopDiscFill = Theme.Raw(Color.FromRgb(0x4A, 0x4D, 0x55));
+    static readonly Brush SendDiscFill = Theme.Raw(Color.FromRgb(0x2E, 0x5B, 0xAA));
 
     // CLOSE WHEN FINISHED (Deskbar task 4283d685; the user: "add a button which will close the task after completing the last
     // action, close, not done and remove the task from my view, unless it doesn't close for some reason, let's say it has a
@@ -3826,7 +3828,7 @@ public partial class TasksWindow : Window
             Width = 22,
             Height = 22,
             CornerRadius = new CornerRadius(11),
-            Background = marked ? PickedFill : StopDiscFill,
+            Background = marked ? SendDiscFill : StopDiscFill,
             Child = new TextBlock
             {
                 Text = TaskMenuIcons.Close,
@@ -3861,7 +3863,7 @@ public partial class TasksWindow : Window
         Width = 22,
         Height = 22,
         CornerRadius = new CornerRadius(11),
-        Background = PickedFill,
+        Background = SendDiscFill,
         Child = new System.Windows.Shapes.Path
         {
             Data = Geometry.Parse("M 5.5,10 L 5.5,1.5 M 2,5 L 5.5,1.5 L 9,5"),
@@ -3993,7 +3995,7 @@ public partial class TasksWindow : Window
             Template = (ControlTemplate)FindResource("BareTextBox"),
             Background = Frozen(0xFF, 0x15, 0x16, 0x1A),
             Foreground = Ink,
-            CaretBrush = Brushes.White,
+            CaretBrush = Theme.Bright,
             BorderBrush = PickedEdge,
             BorderThickness = new Thickness(1),
             FontSize = 12,
@@ -4763,11 +4765,11 @@ public partial class TasksWindow : Window
     }
 
     static Brush Faded(Brush? accent) =>
-        accent is SolidColorBrush { Color: var colour } ? Frozen(0x66, colour.R, colour.G, colour.B) : ButtonFill;
+        accent is SolidColorBrush { Color: var colour } ? Theme.Raw(Color.FromArgb(0x66, colour.R, colour.G, colour.B)) : ButtonFill;
 
     static Brush Frozen(byte a, byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        var brush = new SolidColorBrush(Theme.Paint(Color.FromArgb(a, r, g, b)));
         brush.Freeze();
         return brush;
     }

@@ -722,6 +722,14 @@ public sealed record AppState(
     // The reading the app wants. Not stored.
     [JsonIgnore] public bool SeeThrough => !NoSeeThrough && !NoGrain;
 
+    // The theme's name (ThemePalette: "midnight" or "paper", Deskbar task a9475f99). A name rather than the enum, so a
+    // state.json from a version with more themes still loads here: a name this one does not know reads as Midnight, and
+    // so does a file without the key. The app draws in it from its next start (Theme.cs says why).
+    public string? Theme { get; init; }
+
+    // The reading the app wants. Not stored.
+    [JsonIgnore] public Theming.DeskbarTheme ThemeInEffect => Theming.ThemePalette.Named(Theme) ?? Theming.DeskbarTheme.Midnight;
+
     // Whether the previous workspace's item ("↩ <previous>", WorkspaceJumps.BackItem) is drawn at the end of every
     // screen strip, in the current workspace's titled list and as a button on Windows' taskbar. A user did not want
     // it and had no way to turn it off, so it is a choice (Manage's box, `previous-workspace on|off`).

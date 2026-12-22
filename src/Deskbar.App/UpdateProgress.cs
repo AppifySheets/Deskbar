@@ -25,13 +25,13 @@ public sealed class UpdateProgress : Window
     readonly TextBlock headline = new()
     {
         FontWeight = FontWeights.SemiBold,
-        Foreground = Brushes.White,
+        Foreground = Theme.Bright,
         TextWrapping = TextWrapping.Wrap,
     };
 
     readonly TextBlock detail = new()
     {
-        Foreground = new SolidColorBrush(Color.FromArgb(0x8C, 0xFF, 0xFF, 0xFF)),
+        Foreground = new SolidColorBrush(Theme.Paint(Color.FromArgb(0x8C, 0xFF, 0xFF, 0xFF))),
         Margin = new Thickness(0, 6, 0, 0),
         TextWrapping = TextWrapping.Wrap,
     };
@@ -58,7 +58,7 @@ public sealed class UpdateProgress : Window
         // Topmost for the same reason the bar is: this app's whole surface lives above other windows, and
         // an update the user just asked for should not open behind the thing they were reading.
         Topmost = true;
-        Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x1E));
+        Background = new SolidColorBrush(Theme.Paint(Color.FromRgb(0x1E, 0x1E, 0x1E)));
 
         headline.Text = $"Downloading Deskbar {version}…";
         detail.Text = "";

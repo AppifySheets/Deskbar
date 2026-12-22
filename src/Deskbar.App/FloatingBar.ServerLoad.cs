@@ -215,13 +215,13 @@ public partial class FloatingBar
 
     static Brush FrozenServerBrush(Color color)
     {
-        var brush = new SolidColorBrush(color);
+        var brush = new SolidColorBrush(Theme.Paint(color));
         brush.Freeze();
         return brush;
     }
 
     // The stats line's hover and press, plus a rim the busy and filter looks colour through BorderBrush.
-    static readonly ControlTemplate ServerButtonTemplate = Sealed((ControlTemplate)XamlReader.Parse(
+    static readonly ControlTemplate ServerButtonTemplate = Sealed((ControlTemplate)XamlReader.Parse(Theme.Xaml(
         """
         <ControlTemplate TargetType="Button" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -240,5 +240,5 @@ public partial class FloatingBar
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
-        """));
+        """)));
 }

@@ -178,6 +178,12 @@ public sealed partial class RemoteControl
             _ => ControlReply.Fail(ControlUsage.LineFor("see-through")),
         };
 
+    // The theme (AppState.Theme), the remote twin of Settings' choice on the General page. The reply says the restart it takes.
+    ControlReply ThemeTo(string name) =>
+        Theming.ThemePalette.Named(name) is { } theme
+            ? Reply(manager.SetTheme(theme), () => new { theme = Theming.ThemePalette.NameOf(theme), applies = "when Deskbar next starts" })
+            : ControlReply.Fail(ControlUsage.LineFor("theme"));
+
     // The previous workspace's item (AppState.PreviousWorkspaceItemChoice), the remote twin of Manage's checkbox. A
     // script's on or off is a choice, kept whatever the taskbar or the list's place does after.
     ControlReply PreviousWorkspace(string onOff) =>

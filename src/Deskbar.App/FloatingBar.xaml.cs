@@ -5738,7 +5738,7 @@ public partial class FloatingBar : Window
 
     static Brush Frozen(byte a, byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        var brush = new SolidColorBrush(Theme.Paint(Color.FromArgb(a, r, g, b)));
         brush.Freeze();
         return brush;
     }
@@ -5794,7 +5794,7 @@ public partial class FloatingBar : Window
     // right-hand edge of the screen.
     void ShowReadout(string text)
     {
-        readoutText ??= new TextBlock { Foreground = Brushes.White, FontSize = Text(11.5) };
+        readoutText ??= new TextBlock { Foreground = Theme.Bright, FontSize = Text(11.5) };
         readoutBody ??= new Border
         {
             Background = CardBackground,
@@ -6317,7 +6317,7 @@ public partial class FloatingBar : Window
         // still lifts it to white, and leaving lets the pulse show again.
         // A row that is neither: its resting white dims with the time since you used it (`fadeStep`, see
         // FloatingBar.Recency.cs), down to a floor every name stays readable at. Step 0 is RestingRowForeground's own alpha.
-        var resting = asking ? AskingCaption : isCurrent ? currentColour ?? CurrentRowForeground : RestingCaption(fadeStep);
+        var resting = asking ? AskingCaption : isCurrent ? currentColour is { } own ? Theme.Ink(own) : CurrentRowForeground : RestingCaption(fadeStep);
         var textBlock = new TextBlock
         {
             Text = text,
@@ -7510,8 +7510,8 @@ public partial class FloatingBar : Window
 
     // Amber rather than the red a notification badge usually is: red on this bar would read as
     // an error, and "someone messaged you" is not one.
-    static readonly Brush AttentionDot = Frozen(0xFF, 0xFF, 0xA7, 0x26);
-    static readonly Brush AttentionDotRim = Frozen(0xB0, 0x20, 0x20, 0x24);
+    static readonly Brush AttentionDot = Theme.Raw(Color.FromRgb(0xFF, 0xA7, 0x26));
+    static readonly Brush AttentionDotRim = Theme.Raw(Color.FromArgb(0xB0, 0x20, 0x20, 0x24));
 
     // Bright and saturated, and painted at FULL strength -- which is the difference from the lane
     // tints, now that those are bright too (#68). A lane colour is diluted to ~22% before it goes
@@ -7536,12 +7536,12 @@ public partial class FloatingBar : Window
 
     static readonly IReadOnlyList<Brush> OrdinalBands =
     [
-        Frozen(0xFF, 0x4F, 0xC3, 0xF7), // sky
-        Frozen(0xFF, 0xFF, 0xB7, 0x4D), // amber
-        Frozen(0xFF, 0x81, 0xC7, 0x84), // green
-        Frozen(0xFF, 0xF0, 0x62, 0x92), // pink
-        Frozen(0xFF, 0xBA, 0x68, 0xC8), // violet
-        Frozen(0xFF, 0xFF, 0xF1, 0x76), // yellow
+        Theme.Raw(Color.FromArgb(0xFF, 0x4F, 0xC3, 0xF7)), // sky
+        Theme.Raw(Color.FromArgb(0xFF, 0xFF, 0xB7, 0x4D)), // amber
+        Theme.Raw(Color.FromArgb(0xFF, 0x81, 0xC7, 0x84)), // green
+        Theme.Raw(Color.FromArgb(0xFF, 0xF0, 0x62, 0x92)), // pink
+        Theme.Raw(Color.FromArgb(0xFF, 0xBA, 0x68, 0xC8)), // violet
+        Theme.Raw(Color.FromArgb(0xFF, 0xFF, 0xF1, 0x76)), // yellow
     ];
 
     // The space between two screens' lanes, which is where the hairline used to be.

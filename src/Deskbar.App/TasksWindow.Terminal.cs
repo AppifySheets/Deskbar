@@ -97,7 +97,7 @@ public partial class TasksWindow
 
     static Brush FrozenGround()
     {
-        var brush = new SolidColorBrush(Color.FromRgb(0x0C, 0x0F, 0x14));
+        var brush = new SolidColorBrush(Theme.Paint(Color.FromRgb(0x0C, 0x0F, 0x14)));
         brush.Freeze();
         return brush;
     }

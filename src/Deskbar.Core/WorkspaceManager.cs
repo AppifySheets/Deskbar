@@ -5378,6 +5378,13 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { NoSeeThrough = !on, NoGrain = false }));
 
+    // The theme (AppState.Theme): Settings' choice and `theme midnight|paper`. A no-op when unchanged, as above. It is only
+    // stored here: the app draws in it from its next start.
+    public Result SetTheme(Theming.DeskbarTheme theme) =>
+        State.ThemeInEffect == theme
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { Theme = Theming.ThemePalette.NameOf(theme) }));
+
     // Whether the previous workspace's item is drawn now (WorkspaceJumps.BackItemWanted). Auto-hide is a fact of the
     // machine that Core cannot read, so the caller passes it: the bar and Manage read the taskbar, tests pass a value.
     public bool PreviousWorkspaceItemShown(Func<bool> taskbarAutoHides) =>

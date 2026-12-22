@@ -23,7 +23,7 @@ public static class BarSurface
 {
     // The bar's flat colour: one step lighter than the old #141518, and still dark enough that the white text and
     // the icons keep the contrast they were tuned for. The fade's plates are mixed from it.
-    public static readonly Color Base = Color.FromRgb(0x1B, 0x1C, 0x21);
+    public static readonly Color Base = Theme.Paint(Color.FromRgb(0x1B, 0x1C, 0x21));
 
     // The base as a brush: the bar's top and footer, the strips, the stats window, the due card, the volume knob's rim
     // (a ring that reads as a cut-out in the bar) and the flat patches drawn with a DrawingContext. Frozen, as every
@@ -31,7 +31,10 @@ public static class BarSurface
     public static readonly Brush Solid = Freeze(new SolidColorBrush(Base));
 
     // How much of the base the see-through band keeps: 85%, Petre's pick from the mockup over his wallpaper.
-    public const double SeeThroughOpacity = 0.85;
+    public static readonly double SeeThroughOpacity = Theme.IsPaper ? 0.92 : 0.85;
+
+    // Paper keeps more, here and over the frost below: a dark wallpaper under a light veil comes out mid-grey, and dark
+    // text on it is hard to read, where a dark veil over any wallpaper still carries white text.
 
     // The base at that opacity, for the band behind the workspace rows. 0xD9 is 85% of 0xFF, rounded.
     public static readonly Brush SeeThrough =
@@ -40,7 +43,7 @@ public static class BarSurface
     // How much of the base the band keeps over the FROST (FloatingBar.Frost.cs): half. The frost behind it is the
     // wallpaper blurred until it has no edges, so the legibility argument that set 85% above (a busy picture reading
     // through the captions) no longer applies, and half is what the mockup Petre picked from ("d") showed.
-    public const double FrostVeilOpacity = 0.5;
+    public static readonly double FrostVeilOpacity = Theme.IsPaper ? 0.85 : 0.5;
 
     // The base at that opacity, laid over the frost behind the workspace rows. 0x80 is 50% of 0xFF, rounded.
     public static readonly Brush FrostVeil =

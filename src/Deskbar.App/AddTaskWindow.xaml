@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Deskbar.App"
         Title="New task" Width="640" Height="660" MinWidth="480" MinHeight="440"
-        WindowStartupLocation="CenterScreen" Background="#FF1E1F24">
+        WindowStartupLocation="CenterScreen" Background="{local:Paint #FF1E1F24}">
     <!-- A NEW TASK IN A WINDOW OF ITS OWN. The tasks panel's "+ New" (Inbox), "+ Add" (List) and Shift+N open it, for a task
          that needs more than one line: a title, a long markdown description with a Preview, pictures, the two flags and
          the workspace. The bar's "Add to deskbar…" box stays the quick one (the panel's N puts the keyboard there).
@@ -43,7 +43,7 @@
             </Border>
             <ControlTemplate.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter TargetName="Face" Property="Background" Value="#FF2A2C33"/>
+                    <Setter TargetName="Face" Property="Background" Value="{local:Paint #FF2A2C33}"/>
                 </Trigger>
                 <Trigger Property="IsEnabled" Value="False">
                     <Setter TargetName="Face" Property="Opacity" Value="0.4"/>
@@ -62,13 +62,13 @@
         </ControlTemplate>
         <!-- The card's edge goes blue while it has the keyboard, as in the task window. -->
         <Style x:Key="FieldEdge" TargetType="Border">
-            <Setter Property="Background" Value="#FF15161A"/>
+            <Setter Property="Background" Value="{local:Paint #FF15161A}"/>
             <Setter Property="BorderThickness" Value="1"/>
             <Setter Property="CornerRadius" Value="10"/>
-            <Setter Property="BorderBrush" Value="#FF33353C"/>
+            <Setter Property="BorderBrush" Value="{local:Paint #FF33353C}"/>
             <Style.Triggers>
                 <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                    <Setter Property="BorderBrush" Value="#FF4F8CFF"/>
+                    <Setter Property="BorderBrush" Value="{local:Paint #FF4F8CFF}"/>
                 </Trigger>
             </Style.Triggers>
         </Style>
@@ -80,10 +80,10 @@
             <StackPanel x:Name="FootStart" Orientation="Horizontal"/>
         </DockPanel>
         <!-- The keys; which add the first one names depends on whether Claude can be started (AddTaskWindow.PaintAddButtons). -->
-        <TextBlock x:Name="HintText" DockPanel.Dock="Bottom" Foreground="#FF8B8F99" FontSize="11.5" TextWrapping="Wrap"
+        <TextBlock x:Name="HintText" DockPanel.Dock="Bottom" Foreground="{local:Paint #FF8B8F99}" FontSize="11.5" TextWrapping="Wrap"
                    Margin="0,12,0,0"/>
         <!-- Why the last add failed, until the next try. -->
-        <TextBlock x:Name="ProblemText" DockPanel.Dock="Bottom" Foreground="#FFFFA726" FontSize="12" TextWrapping="Wrap"
+        <TextBlock x:Name="ProblemText" DockPanel.Dock="Bottom" Foreground="{local:Paint #FFFFA726}" FontSize="12" TextWrapping="Wrap"
                    Margin="0,10,0,0" Visibility="Collapsed"/>
         <!-- THE FLAGS at the left, the workspace at the right (AddTaskWindow.PaintOptions). -->
         <DockPanel x:Name="Options" DockPanel.Dock="Bottom" Margin="0,14,0,0" Height="30">
@@ -105,21 +105,21 @@
                 <!-- The title: one line, where the keyboard starts. Enter moves on to the description. A TextBox insets its
                      text by 2px, so the placeholder's margin is 2px too and both start at the same x. -->
                 <Grid Grid.Row="0" Margin="14,12,14,10">
-                    <TextBox x:Name="TitleBox" FontSize="17" FontWeight="SemiBold" Foreground="#FFE6E6E6" Background="Transparent"
-                             BorderThickness="0" CaretBrush="White" Padding="0" Template="{StaticResource BareTextBox}"
+                    <TextBox x:Name="TitleBox" FontSize="17" FontWeight="SemiBold" Foreground="{local:Paint #FFE6E6E6}" Background="Transparent"
+                             BorderThickness="0" CaretBrush="{local:Paint #FFFFFFFF}" Padding="0" Template="{StaticResource BareTextBox}"
                              AutomationProperties.Name="Title"/>
-                    <TextBlock x:Name="TitlePlaceholder" Text="Title" FontSize="17" FontWeight="SemiBold" Foreground="#FF8B8F99"
+                    <TextBlock x:Name="TitlePlaceholder" Text="Title" FontSize="17" FontWeight="SemiBold" Foreground="{local:Paint #FF8B8F99}"
                                Margin="2,0,0,0" IsHitTestVisible="False"/>
                 </Grid>
-                <Border Grid.Row="1" Height="1" Margin="14,0" Background="#FF2A2C33"/>
+                <Border Grid.Row="1" Height="1" Margin="14,0" Background="{local:Paint #FF2A2C33}"/>
                 <!-- The description, or its Preview, filling the free height. -->
                 <Grid Grid.Row="2">
                     <Grid x:Name="DescriptionField" Margin="14,10,14,10">
-                        <TextBox x:Name="DescriptionBox" FontSize="13.5" Foreground="#FFE6E6E6"
-                                 Background="Transparent" BorderThickness="0" CaretBrush="White" Padding="0"
+                        <TextBox x:Name="DescriptionBox" FontSize="13.5" Foreground="{local:Paint #FFE6E6E6}"
+                                 Background="Transparent" BorderThickness="0" CaretBrush="{local:Paint #FFFFFFFF}" Padding="0"
                                  TextWrapping="Wrap" AcceptsReturn="True" AcceptsTab="True" Template="{StaticResource BareTextBox}"
                                  AutomationProperties.Name="Description"/>
-                        <TextBlock x:Name="DescriptionPlaceholder" FontSize="13.5" Foreground="#FF8B8F99" IsHitTestVisible="False"
+                        <TextBlock x:Name="DescriptionPlaceholder" FontSize="13.5" Foreground="{local:Paint #FF8B8F99}" IsHitTestVisible="False"
                                    TextWrapping="Wrap" Margin="2,0,0,0"
                                    Text="Describe the task (optional). Paste or drop a picture to add it."/>
                     </Grid>
@@ -143,9 +143,9 @@
                 <!-- The foot: a divider, then "Add picture…" and the microphone at the left and the Write | Preview switch at
                      the right. -->
                 <StackPanel Grid.Row="5">
-                    <Border Height="1" Margin="14,0" Background="#FF2A2C33"/>
+                    <Border Height="1" Margin="14,0" Background="{local:Paint #FF2A2C33}"/>
                     <DockPanel Margin="8">
-                        <Border DockPanel.Dock="Right" Background="#FF1E1F24" CornerRadius="8" Padding="2">
+                        <Border DockPanel.Dock="Right" Background="{local:Paint #FF1E1F24}" CornerRadius="8" Padding="2">
                             <StackPanel x:Name="EditTabs" Orientation="Horizontal"/>
                         </Border>
                         <StackPanel x:Name="TabsEnd" Orientation="Horizontal" VerticalAlignment="Center"/>

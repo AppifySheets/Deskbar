@@ -37,7 +37,7 @@ namespace Deskbar.App;
 public partial class FloatingBar
 {
     // Where a rail ends up: a cool grey a touch lighter than the bar, at 0x30, so it is a trace and not a stripe.
-    static readonly Color IdleRail = Color.FromRgb(0x4A, 0x4E, 0x58);
+    static readonly Color IdleRail = Theme.Paint(Color.FromRgb(0x4A, 0x4E, 0x58));
     const byte IdleRailAlpha = 0x30;
 
     // LaneTint's 0x38, the current row's tint, and a third of it for a row you used lately.
@@ -109,11 +109,11 @@ public partial class FloatingBar
         {
             var solid = (Color)ColorConverter.ConvertFromString(hex);
             var at = FractionOf(step);
-            var brush = Frozen(
+            var brush = Theme.Raw(Color.FromArgb(
                 Between(0xFF, IdleRailAlpha, at),
                 Between(solid.R, IdleRail.R, at),
                 Between(solid.G, IdleRail.G, at),
-                Between(solid.B, IdleRail.B, at));
+                Between(solid.B, IdleRail.B, at)));
             return fadedAccents.GetOrAdd((hex, step), brush);
         }
         catch (FormatException)
@@ -142,7 +142,7 @@ public partial class FloatingBar
             var under = BarSurface.Base;
             var tint = TryColour(hex) ?? under;
             var alpha = current ? CurrentTintAlpha : Between(RecentTintAlpha, 0, at);
-            return Frozen(opacity, Mix(under.R, tint.R, alpha), Mix(under.G, tint.G, alpha), Mix(under.B, tint.B, alpha));
+            return Theme.Raw(Color.FromArgb(opacity, Mix(under.R, tint.R, alpha), Mix(under.G, tint.G, alpha), Mix(under.B, tint.B, alpha)));
         });
     }
 
@@ -166,6 +166,6 @@ public partial class FloatingBar
         {
             var header = ((SolidColorBrush)GroupHeaderForeground).Color;
             var ratio = Between(FreshCaptionAlpha, FadedCaptionAlpha, FractionOf(s)) / (double)FreshCaptionAlpha;
-            return Frozen((byte)Math.Round(header.A * ratio), header.R, header.G, header.B);
+            return Theme.Raw(Color.FromArgb((byte)Math.Round(header.A * ratio), header.R, header.G, header.B));
         });
 }

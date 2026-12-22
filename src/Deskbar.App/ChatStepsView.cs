@@ -302,7 +302,7 @@ internal sealed class ChatStepsView : Border
 
     static Brush Frozen(byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
+        var brush = new SolidColorBrush(Theme.Paint(Color.FromRgb(r, g, b)));
         brush.Freeze();
         return brush;
     }

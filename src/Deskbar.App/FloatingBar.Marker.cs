@@ -59,7 +59,7 @@ public partial class FloatingBar
     // The glow's colour: white for the focused and landing windows, the pulsing orange for a window whose session
     // asked for the user (FloatingBar.Asking.cs).
     public static readonly DependencyProperty MarkerGlowBrushProperty =
-        DependencyProperty.RegisterAttached("MarkerGlowBrush", typeof(Brush), typeof(FloatingBar), new PropertyMetadata(Brushes.White));
+        DependencyProperty.RegisterAttached("MarkerGlowBrush", typeof(Brush), typeof(FloatingBar), new PropertyMetadata(Theme.Bright));
 
     public static Brush GetMarkerGlowBrush(DependencyObject element) => (Brush)element.GetValue(MarkerGlowBrushProperty);
     public static void SetMarkerGlowBrush(DependencyObject element, Brush value) => element.SetValue(MarkerGlowBrushProperty, value);
@@ -107,7 +107,7 @@ public partial class FloatingBar
         icon.Background = ringed || focused ? FocusedFill : Brushes.Transparent;
         SetMarkerBar(icon, focused ? FocusedBar : landing ? LandingBar : null);
         SetMarkerGlow(icon, asking is not null ? 1.0 : focused ? FocusedGlow : landing || fronted ? LandingGlow : 0);
-        SetMarkerGlowBrush(icon, asking ?? Brushes.White);
+        SetMarkerGlowBrush(icon, asking ?? Theme.Bright);
     }
 
     // BareButton and BareStretchButton (see there for why the stock chrome is gone) plus the marker's two parts:

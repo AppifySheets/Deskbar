@@ -774,7 +774,7 @@ sealed class BookmarkIcons
             // (DarkArtwork, task 99d92467). Any other favicon comes back as the same array, untouched. Done here, at
             // the one place a favicon becomes pixels, so the memory cache, the store's reload and the ordinal band's
             // fingerprint all see the same lit picture.
-            var drawn = DarkArtwork.Legible(pixels);
+            var drawn = Theme.IsPaper ? pixels : DarkArtwork.Legible(pixels); // Paper's row is light: black shows as it is
             var image = BitmapSource.Create(frame.PixelWidth, frame.PixelHeight, 96, 96, PixelFormats.Pbgra32, null, drawn, stride);
             image.Freeze();
             return image;

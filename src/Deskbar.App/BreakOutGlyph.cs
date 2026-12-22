@@ -24,9 +24,9 @@ static class BreakOutGlyph
 
     // The ink at rest and under the pointer, and the hover fill: the strip's quiet grey, white, and one step above the
     // strip's surface, as the mockup drew them.
-    static readonly Brush InkRest = Frozen(new SolidColorBrush(Color.FromRgb(0xCF, 0xD3, 0xDA)));
-    static readonly Brush InkHot = Brushes.White;
-    static readonly Brush FillHot = Frozen(new SolidColorBrush(Color.FromRgb(0x33, 0x36, 0x3F)));
+    static readonly Brush InkRest = Frozen(new SolidColorBrush(Theme.Paint(Color.FromRgb(0xCF, 0xD3, 0xDA))));
+    static readonly Brush InkHot = Theme.Bright;
+    static readonly Brush FillHot = Frozen(new SolidColorBrush(Theme.Paint(Color.FromRgb(0x33, 0x36, 0x3F))));
 
     public const string Tooltip = "Move this screen's windows to a new workspace";
     public const string WindowTooltip = "Break out to a new workspace";

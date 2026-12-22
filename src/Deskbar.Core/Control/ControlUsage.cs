@@ -900,6 +900,8 @@ public static class ControlUsage
                 + "      says what is set"),
             new("see-through", "on|off",
                 "Let the desktop show faintly through the floating bar behind workspaces you have not used lately, or keep it flat"),
+            new("theme", "midnight|paper",
+                "The colours of the bar, the tasks panel and its chat: midnight is dark, paper is light. Applies when Deskbar next starts"),
             new("previous-workspace", "on|off",
                 "Show the previous workspace (\"↩ <name>\") at the end of every screen strip, in the titled list and on the taskbar, or hide it\n"
                 + "(until chosen: on while the window list is on the screens and the taskbar auto-hides)"),
