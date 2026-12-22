@@ -119,7 +119,10 @@ public static class ControlUsage
                 "a project's do-next list, drawn on its line at the top of the Inbox in place of the one Deskbar picks:\n"
                 + "      short and ordered, e.g. \"Merge stock#792, then answer the WEB-583 question\"; - reads it from stdin,\n"
                 + "      an empty text clears it. A project's assistant writes its own project's and gives no --project"),
-            new("task", "show <id>", "one task in full, its thread included (the JSON of list, for one task)"),
+            new("task", "show <id> [--all]",
+                "one task in full, its thread included (the JSON of list, for one task). Of its ended sessions and\n"
+                + "      status changes only the latest are printed, and sessionsLeftOut and statusLogLeftOut count the\n"
+                + "      rest; --all prints every one"),
             // The user's merge-commands skill reads this (ClaudeSkill.MergeCommandsText); it was a button on a project's
             // line until 2026-12-16.
             new("task", "merge-commands [--repo <owner/name>]",
