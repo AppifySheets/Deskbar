@@ -4,6 +4,7 @@ using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using CSharpFunctionalExtensions;
+using Deskbar.Core.Domain;
 
 namespace Deskbar.Core.Tasks;
 
@@ -41,6 +42,7 @@ public sealed class RepoWatchPoll : IDisposable
     readonly Func<string, IReadOnlyList<PullRequestLink>, Task<Result<IReadOnlyList<PullFacts>>>> lookRepository;
     readonly Func<PullRequestLink, string, Task<Result<IReadOnlyList<RunFacts>>>> lookRuns;
     readonly Func<PullRequestLink, string, RunFacts, Task<Result<IReadOnlyList<RunFacts>>>> lookLater;
+    readonly Func<PullRequestLink, string, Task<Result<IReadOnlyList<Taker>>>> lookTakers;
     readonly IScheduler scheduler;
     readonly IScheduler background;
     readonly Action<string>? trace;
@@ -73,16 +75,23 @@ public sealed class RepoWatchPoll : IDisposable
     /// a newer merge cancelled a run on a followed merge commit (RepoWatch.Superseded), so the follow can wait for the run
     /// that took over. Without it no later run is ever found, and such a follow ends at its three-hour limit.
     /// </param>
+    /// <param name="lookTakers">
+    /// The pull requests whose head is a given branch (GitHubCli.Takers, Deskbar-reports #179): asked once when a pull request
+    /// merged into a branch that is not the default one (RepoWatch.NeedTakers). Without it none is ever found, and such a
+    /// merge's own runs are followed.
+    /// </param>
     public RepoWatchPoll(TaskService tasks,
         Func<string, IReadOnlyList<PullRequestLink>, Task<Result<IReadOnlyList<PullFacts>>>> lookRepository,
         Func<PullRequestLink, string, Task<Result<IReadOnlyList<RunFacts>>>> lookRuns,
         IScheduler scheduler, IScheduler? background = null, Action<string>? trace = null, Func<bool>? enabled = null,
-        Func<PullRequestLink, string, RunFacts, Task<Result<IReadOnlyList<RunFacts>>>>? lookLater = null)
+        Func<PullRequestLink, string, RunFacts, Task<Result<IReadOnlyList<RunFacts>>>>? lookLater = null,
+        Func<PullRequestLink, string, Task<Result<IReadOnlyList<Taker>>>>? lookTakers = null)
     {
         this.tasks = tasks;
         this.lookRepository = lookRepository;
         this.lookRuns = lookRuns;
         this.lookLater = lookLater ?? ((_, _, _) => Task.FromResult(Result.Success<IReadOnlyList<RunFacts>>([])));
+        this.lookTakers = lookTakers ?? ((_, _) => Task.FromResult(Result.Success<IReadOnlyList<Taker>>([])));
         this.scheduler = scheduler;
         this.background = background ?? TaskPoolScheduler.Default;
         this.trace = trace;
@@ -142,8 +151,14 @@ public sealed class RepoWatchPoll : IDisposable
     // A Poll that throws for one repository is traced and the tick goes on with the rest (the same review finding): an
     // exception inside the Select would otherwise end the whole observable and skip every repository after it.
     IObservable<Unit> Repositories() =>
-        Observable.Defer(() => RepoWatch.InFlight(tasks.Board, tasks.Watch).ToObservable()
-            .Select(group => Looked(group.Key, () => lookRepository(group.Key, [.. group.Value.Select(x => x.Link).DistinctBy(l => l.Key)]))
+        Observable.Defer(() => Repositories(tasks.Board, tasks.Watch));
+
+    // The board and the memory as they stood when the tick began, since the looks run off the thread those live on.
+    IObservable<Unit> Repositories(TaskBoard board, RepoWatchState watch) =>
+        RepoWatch.InFlight(board, watch).ToObservable()
+            .Select(group => Looked(group.Key, () => LookRepository(board, watch, group.Key,
+                    // The pull requests a stacked merge waits on ride in the same query (RepoWatch.Stacked.cs).
+                    [.. group.Value.Select(x => x.Link).Concat(RepoWatch.CarriersIn(watch, group.Key)).DistinctBy(l => l.Key)]))
                 .Select(answer => (Repository: group.Key, Answer: answer)))
             .Concat()
             .ObserveOn(scheduler)
@@ -169,7 +184,28 @@ public sealed class RepoWatchPoll : IDisposable
                     trace?.Invoke($"repo watch: applying the look at {x.Repository} threw: {e.Message}");
                 }
                 return Unit.Default;
+            });
+
+    // One look at a repository: its pull requests, then, for each that just merged into a branch other than the default one
+    // (RepoWatch.NeedTakers, Deskbar-reports #179), the pull requests that take that branch on. When THAT cannot be read the
+    // merge is left out of this answer and stays unseen, so the next minute tries again: guessing either way would
+    // announce a deploy that is not coming, or hold a task on nothing. The repository's other pull requests are not held up.
+    async Task<Result<IReadOnlyList<PullFacts>>> LookRepository(TaskBoard board, RepoWatchState watch, string repository, IReadOnlyList<PullRequestLink> links)
+    {
+        var answer = await lookRepository(repository, links);
+        if (answer.IsFailure) return answer;
+        var stacked = RepoWatch.NeedTakers(watch, board, repository, answer.Value).Select(f => f.Link.Key).ToHashSet();
+        return stacked.Count == 0
+            ? answer
+            : Result.Success(await answer.Value.Aggregate(Task.FromResult<IReadOnlyList<PullFacts>>([]), async (soFar, f) =>
+            {
+                var done = await soFar;
+                if (!stacked.Contains(f.Link.Key)) return [.. done, f];
+                var takers = await lookTakers(f.Link, f.BaseRef)
+                    .TapError(error => trace?.Invoke($"repo watch: could not read what takes {f.BaseRef} on for {f.Link.Key}: {error}"));
+                return takers.IsSuccess ? [.. done, f with { Takers = takers.Value.ToValueList() }] : done;
             }));
+    }
 
     // One look per followed merge, on the memory as it stands after the repositories' answers. A merge whose task is no
     // longer open or is Done is dropped first, with no look and no nudge (RepoWatch.Drop). A look that FAILS still runs
@@ -178,12 +214,15 @@ public sealed class RepoWatchPoll : IDisposable
     IObservable<Unit> Merges() =>
         Observable.Defer(() =>
         {
-            Following().Where(m => !IsLive(m.TaskId)).ToList().ForEach(m => tasks.Followed(RepoWatch.Drop(tasks.Watch, m)));
+            // So is one waiting on another pull request whose own left the task (`task pr --remove`): its repository may no
+            // longer be asked about, and with no limit on the wait nothing else would end it (RepoWatch.Stacked.cs).
+            Following().Where(m => !IsLive(m.TaskId) || m.Waiting && !Holds(m)).ToList().ForEach(m => tasks.Followed(RepoWatch.Drop(tasks.Watch, m)));
             // A follow already past its three-hour limit ends BEFORE its look (task 425d78cb review): one taken back from
             // follows.json after Deskbar was off overnight would otherwise wake its session with day-old "finished" news, or
             // record a day-old failure as a fresh red run. RepoWatch.GiveUp changes nothing for a follow inside its limit.
             Following().ToList().ForEach(m => tasks.Followed(RepoWatch.GiveUp(tasks.Watch, m, scheduler.Now)));
-            return Following().ToObservable()
+            // One waiting on another pull request (RepoWatch.Stacked.cs) has no runs to look at yet.
+            return Following().Where(m => !m.Waiting).ToObservable()
                 .Select(merge => Looked(merge.Link.Key, () => LookMerge(merge))
                     .Select(answer => (Merge: merge, Answer: answer)))
                 .Concat()
@@ -242,6 +281,10 @@ public sealed class RepoWatchPoll : IDisposable
     // Whether the task of a followed merge can still be told anything: it is open and not Done.
     bool IsLive(Guid taskId) =>
         tasks.Board.Tasks.Any(t => t.Id == taskId && t is { IsOpen: true } && t.Status != TaskStatus.Done);
+
+    // Whether the task still has the merged pull request as its own.
+    bool Holds(FollowedMerge merge) =>
+        tasks.Board.Tasks.Any(t => t.Id == merge.TaskId && t.PullRequests.Any(p => p.Key == merge.Link.Key));
 
     // Starts one gh look off the UI thread. A fault `look` did not turn into a Result would otherwise end the whole tick
     // and leave `looking` set (RunningChangeWatch's header), so it becomes a failed look here.

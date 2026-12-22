@@ -102,6 +102,62 @@ public static class StackedMerges
             .OrderBy(c => c.MergedAt)
             .ToArray();
 
+    // WHO TAKES A BRANCH ON (Deskbar-reports #179, RepoWatch.Stacked.cs). The carriers above are asked about a change that
+    // may already run, so only merged ones count. The repository watch asks at the moment of the merge, when the base
+    // branch's own pull request is usually still open, so its takers are the open and the merged ones.
+
+    /// <summary>The REST path of every pull request whose head is <paramref name="branch"/>, as <see cref="CarriersPath"/> but open ones too.</summary>
+    public static string TakersPath(PullRequestLink link, string branch) =>
+        CarriersPath(link, branch).Replace("?state=closed&", "?state=all&");
+
+    /// <summary>The jq that keeps the open and the merged of <see cref="TakersPath"/>, with what <see cref="ParseTakers"/> reads.</summary>
+    public const string TakersJq =
+        """[.[] | select(.state == "open" or .merged_at != null) | {number, mergedAt: .merged_at, base: .base.ref}]""";
+
+    /// <summary>What <see cref="TakersJq"/> printed, e.g. <c>[{"base":"main","mergedAt":null,"number":819}]</c>. A failure for anything else.</summary>
+    public static Result<IReadOnlyList<Taker>> ParseTakers(string json)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Array)
+                return Result.Failure<IReadOnlyList<Taker>>($"GitHub's list of takers is not an array: {json}");
+            var takers = document.RootElement.EnumerateArray()
+                .Select(e => (Number: e.TryGetProperty("number", out var n) && n.TryGetInt32(out var number) ? number : 0,
+                    MergedAt: Text(e, "mergedAt").Bind(t => DateTimeOffset.TryParse(t, out var at) ? Maybe.From(at) : Maybe<DateTimeOffset>.None),
+                    Base: Text(e, "base")))
+                .ToArray();
+            return takers.All(t => t.Number > 0 && t.Base.HasValue)
+                ? Result.Success<IReadOnlyList<Taker>>(takers.Select(t => new Taker(t.Number, t.MergedAt, t.Base.Value)).ToArray())
+                : Result.Failure<IReadOnlyList<Taker>>($"GitHub's list of takers lacks a field: {json}");
+        }
+        catch (JsonException e)
+        {
+            return Result.Failure<IReadOnlyList<Taker>>($"GitHub's list of takers is not JSON: {e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The pull request that takes a branch on with a change merged into it at <paramref name="mergedAt"/>: one into
+    /// <paramref name="defaultBranch"/> before any other (a branch may go to staging as well, which ships nothing), then one
+    /// merged since before an open one, the oldest first. None when there is none, and None when the branch was already
+    /// merged into the same place, or into the default branch, BEFORE that change: a branch that outlives its own merge is a
+    /// lasting one (develop, a release branch), which a repository may release from on purpose, so its merges are not made
+    /// to wait for the next one.
+    /// </summary>
+    public static Maybe<Taker> TakerOf(IReadOnlyList<Taker> takers, DateTimeOffset? mergedAt, string defaultBranch)
+    {
+        bool Before(Taker t) => mergedAt is { } at && t.MergedAt.HasValue && t.MergedAt.Value < at;
+        return takers
+            .Where(t => !Before(t))
+            .OrderBy(t => t.Base == defaultBranch ? 0 : 1)
+            .ThenBy(t => t.MergedAt.HasValue ? 0 : 1)
+            .ThenBy(t => t.MergedAt.GetValueOrDefault())
+            .ThenBy(t => t.Number)
+            .TryFirst()
+            .Where(found => !takers.Any(t => Before(t) && (t.Base == defaultBranch || t.Base == found.Base)));
+    }
+
     static Maybe<string> Text(JsonElement element, string name) =>
         element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text
             ? Maybe.From(text)
@@ -117,3 +173,9 @@ public sealed record Carrier(int Number, DateTimeOffset MergedAt, string MergeCo
     /// <summary>Whether it merged into a branch other than the default one, so it is followed in turn.</summary>
     public bool Stacked => Base != DefaultBranch;
 }
+
+/// <summary>
+/// A pull request whose head is some branch, so it takes that branch on (StackedMerges.TakerOf): its number, when it
+/// merged (None while open) and the branch it goes into.
+/// </summary>
+public sealed record Taker(int Number, Maybe<DateTimeOffset> MergedAt, string Base);
