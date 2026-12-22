@@ -50,10 +50,14 @@ namespace Deskbar.Core.Tasks;
 //   * IssueClosedTaskOpen: an open task picked up from an issue (side Picked) whose every such issue has closed, not Done,
 //     no question, quiet for MergedAfter. The issue watch told its session of the close; nothing came of it.
 //
+// GITHUB ACTIONS RUNS (Deskbar tasks a4dc53da and 08f94ea2): RunnerWait, SlowStep and RunPileUp, one finding per kind and
+// repository, from a snapshot of the recent runs of the project's repositories (RunHealth has the rules, the thresholds and
+// why they are here). They wake the project's assistant by themselves (AssistantWakes), since no task owns them.
+//
 // A PURE CLASS: the facts come in (InspectionFacts), the findings go out. ManagerActions gathers the facts.
 
 /// <summary>What the inspector found wrong, one problem each.</summary>
-public enum FindingKind { HeldWake, Stuck, MergedUnfinished, RedMainUntaken, AssignedUnlinked, AssignedClosedTask, UnassignedClaude, IssueClosedTaskOpen }
+public enum FindingKind { HeldWake, Stuck, MergedUnfinished, RedMainUntaken, AssignedUnlinked, AssignedClosedTask, UnassignedClaude, IssueClosedTaskOpen, RunnerWait, SlowStep, RunPileUp }
 
 /// <summary>
 /// One problem: its kind, the task it is about (none for a red main nobody owns), and the line the manager reads, which
@@ -67,6 +71,9 @@ public sealed record Finding(FindingKind Kind, Maybe<Guid> TaskId, string Line)
     /// word of its line, which is the repository or the issue's link.
     /// </summary>
     public string Key => $"{Kind}:{TaskId.Map(id => id.ToString()).GetValueOrDefault(Line.Split(' ')[0])}";
+
+    /// <summary>When the newest evidence of a run finding is from (RunHealth); none for the other kinds, which stand for as long as they are found.</summary>
+    public Maybe<DateTimeOffset> Since { get; init; }
 }
 
 /// <summary>A message to a session Deskbar holds for a slot (CommentWaker's held list): its task, what it is and how long it waited.</summary>
@@ -103,6 +110,9 @@ public sealed record InspectionFacts(
 {
     /// <summary>The last GitHub issue snapshot (ManagerActions), or none when it never succeeded: then no issue findings.</summary>
     public Maybe<IssueSnapshot> Issues { get; init; }
+
+    /// <summary>The last look at the repositories' workflow runs (ManagerActions), or none when it never succeeded: then no run findings.</summary>
+    public Maybe<RunSnapshot> Runs { get; init; }
 }
 
 public static class TaskInspection
@@ -159,6 +169,7 @@ public static class TaskInspection
             .Concat(issues.Map(snapshot => AssignedThreads(facts, snapshot)).GetValueOrDefault([]))
             .Concat(issues.Map(snapshot => UnassignedClaude(facts, snapshot)).GetValueOrDefault([]))
             .Concat(IssueClosedTaskOpen(facts, open))
+            .Concat(facts.Runs.Where(runs => facts.Now - runs.At <= SnapshotStale).Map(RunHealth.Find).GetValueOrDefault([]))
             .ToList();
     }
 
@@ -305,6 +316,31 @@ public static class TaskInspection
         return (fresh, kept.Concat(fresh.DistinctBy(f => f.Key).Select(f => KeyValuePair.Create(f.Key, now))).ToDictionary());
     }
 
+    /// <summary>
+    /// The repositories whose workflow runs a project's assistant looks at: those its open tasks work in, less any that
+    /// another project has more open tasks in (a tie goes to the project listed first), so one slow run is reported by one
+    /// assistant. Most used first, at most ReposScanned.
+    /// </summary>
+    public static IReadOnlyList<string> RunRepos(TaskBoard board, IReadOnlyList<TaskProject> projects, TaskProject mine) =>
+        projects
+            .SelectMany((project, order) => WorkedIn(TaskProjects.Scope(board, project).Tasks)
+                .GroupBy(repo => repo)
+                .Select(g => (Repo: g.Key, project.Id, order, Uses: g.Count())))
+            .GroupBy(x => x.Repo)
+            .Select(g => g.OrderByDescending(x => x.Uses).ThenBy(x => x.order).First())
+            .Where(x => x.Id == mine.Id)
+            .OrderByDescending(x => x.Uses)
+            .Take(ReposScanned)
+            .Select(x => x.Repo)
+            .ToList();
+
+    // The repository of every pull request and issue (not the briefing issues) of the open tasks, in lower case, once per use.
+    static IEnumerable<string> WorkedIn(IEnumerable<TaskItem> tasks) =>
+        tasks.Where(t => t.IsOpen)
+            .SelectMany(t => t.PullRequests.Select(p => p.Repository)
+                .Concat(t.Issues.Where(i => i.Side != IssueSide.Briefing).Select(i => $"{i.Link.Owner}/{i.Link.Repo}")))
+            .Select(r => r.ToLowerInvariant());
+
     static DateTimeOffset Later(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
 
     /// <summary>
@@ -319,11 +355,7 @@ public static class TaskInspection
     {
         var mine = TaskProjects.Scope(board, project).Tasks;
         var ids = mine.Select(t => t.Id).ToHashSet();
-        var repos = mine.Where(t => t.IsOpen)
-            .SelectMany(t => t.PullRequests.Select(p => p.Repository)
-                .Concat(t.Issues.Where(i => i.Side != IssueSide.Briefing).Select(i => $"{i.Link.Owner}/{i.Link.Repo}")))
-            .Select(r => r.ToLowerInvariant())
-            .ToHashSet();
+        var repos = WorkedIn(mine).ToHashSet();
         return findings.Where(f => f.TaskId.HasValue ? ids.Contains(f.TaskId.Value) : RepoOf(f).Map(repos.Contains).GetValueOrDefault(false)).ToList();
     }
 
@@ -343,6 +375,14 @@ public static class TaskInspection
         span.TotalHours >= 48 ? $"{(int)span.TotalDays} days"
         : span.TotalMinutes >= 120 ? $"{(int)span.TotalHours} hours"
         : $"{Math.Max(1, (int)span.TotalMinutes)} minutes";
+
+    /// <summary>What to do about the run findings, in the Inspect message and in an assistant's wake alike.</summary>
+    public const string RunAdvice =
+        "Slow, waiting or piled-up GitHub Actions runs. All that name one repository are one problem: check task overview for a task that already covers it and comment there; otherwise file one task (task add - --workspace <the repository's workspace>) with these numbers and links, asking its session to find the cause (the runner provider's status page, what else was running, the step's log) and put any choice to the user, then start it with task start <id>. Cancel no runs.";
+
+    /// <summary>The kinds RunHealth finds.</summary>
+    public static readonly IReadOnlySet<FindingKind> RunKinds =
+        new HashSet<FindingKind> { FindingKind.RunnerWait, FindingKind.SlowStep, FindingKind.RunPileUp };
 
     /// <summary>
     /// The findings as a section of a manager message: a heading line, each kind with what to do about it, and at most
@@ -369,6 +409,12 @@ public static class TaskInspection
             "Issues labelled claude that nobody is assigned to, in repositories the board works in but Team intake does not cover, so no Deskbar will take them. Ask the user in one task ask, naming each, whether to assign them to themselves (the Claude inbox then takes them) or add the repository to Team intake (deskbar intake add <owner/repo>).");
         Kind(FindingKind.IssueClosedTaskOpen,
             "Tasks picked up from a GitHub issue that has since closed, quiet for hours. Comment on each (task comment <id> -) to finish it or say why it stays open.");
+        var runs = findings.Where(f => RunKinds.Contains(f.Kind)).ToList();
+        if (runs.Count > 0)
+        {
+            text.AppendLine(RunAdvice);
+            runs.ForEach(f => text.AppendLine($"- {f.Line}"));
+        }
         return text.ToString();
 
         void Kind(FindingKind kind, string what)
@@ -386,6 +432,6 @@ public static class TaskInspection
     /// </summary>
     public static string Message(IReadOnlyList<Finding> findings, int running, int cap) =>
         findings.Count == 0
-            ? $"{ManagerWakes.Prefix} Inspect. The user asked Deskbar's inspector to look over the board; it found nothing wrong (no message held for a slot, no session stuck in a turn, no merged work left unfinished, no red main without an owner, no GitHub issue of the user's without a task). Tell the user so in one line, and look over the board yourself only if they asked for more."
+            ? $"{ManagerWakes.Prefix} Inspect. The user asked Deskbar's inspector to look over the board; it found nothing wrong (no message held for a slot, no session stuck in a turn, no merged work left unfinished, no red main without an owner, no GitHub issue of the user's without a task, no slow or stuck workflow run). Tell the user so in one line, and look over the board yourself only if they asked for more."
             : $"{ManagerWakes.Prefix} Inspect. The user asked Deskbar's inspector to look over the board now.\n{Section(findings, running, cap)}Never close a task or mark one a duplicate. End with one line: what you did about each.";
 }

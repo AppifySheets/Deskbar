@@ -161,6 +161,25 @@ public class AssistantWakesTests
         Assert.Empty(pruned.Store.Value.Seen);
     }
 
+    // Slow workflow runs belong to no task, so the repository is the news: once a day, however often it is found.
+    [Fact]
+    public void Slow_runs_wake_once_a_day()
+    {
+        Finding Waits(DateTimeOffset since, string line = "acme/shop 3 jobs waited") => new(FindingKind.RunnerWait, Maybe<Guid>.None, line) { Since = since };
+        var seed = ((AssistantWake.Nothing)Plan(null, [Task()], At)).Store.Value;
+
+        var wake = Assert.IsType<AssistantWake.Wake>(Plan(seed, [Task()], At, findings: [Waits(At)]));
+        Assert.Contains("- acme/shop 3 jobs waited", wake.Message);
+        Assert.Contains(TaskInspection.RunAdvice, wake.Message);
+
+        Assert.IsType<AssistantWake.Nothing>(Plan(wake.After, [Task()], At.AddHours(1), findings: [Waits(At.AddHours(1), "acme/shop 9 jobs waited")]));
+        Assert.IsType<AssistantWake.Wake>(Plan(wake.After, [Task()], At.AddDays(7), findings: [Waits(At.AddDays(7))]));
+
+        // The repository moved to another project the same day: its assistant is not told again.
+        Assert.Empty(AssistantWakes.NotReportedBy([wake.After], [Waits(At.AddHours(1))]));
+        Assert.Single(AssistantWakes.NotReportedBy([seed], [Waits(At)]));
+    }
+
     [Fact]
     public void Route_gives_each_project_its_tasks_and_repositories()
     {

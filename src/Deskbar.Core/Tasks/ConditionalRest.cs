@@ -64,12 +64,17 @@ public static class ConditionalRest
     static Result<(string Output, Maybe<RestAnswer> Remember)> Answered(string printed)
     {
         var text = printed.Replace("\r\n", "\n");
+        // An answer the --jq made nothing of (a repository with no workflow runs) is headers alone, and ClaudeCli trims the
+        // blank line that ended them.
+        if (HeadersAlone.IsMatch(text)) text = text.TrimEnd() + "\n\n";
         var split = text.IndexOf("\n\n", StringComparison.Ordinal);
         if (split < 0) return Result.Failure<(string, Maybe<RestAnswer>)>($"gh api --include printed no headers: {printed}");
         var output = text[(split + 2)..].Trim();
         var etag = ETag.Match(text[..split]);
         return Result.Success((output, etag.Success ? Maybe.From(new RestAnswer(etag.Groups[1].Value.Trim(), output)) : Maybe<RestAnswer>.None));
     }
+
+    static readonly Regex HeadersAlone = new(@"\AHTTP/\S+ \d{3}[^\n]*(?:\n[A-Z][\w-]*:[^\n]*)*\s*\z");
 
     // "HTTP/2.0 304 Not Modified" (or HTTP/1.1) at the start of a line of the failure text.
     static readonly Regex NotModified = new(@"^HTTP/\S+ 304\b", RegexOptions.Multiline);

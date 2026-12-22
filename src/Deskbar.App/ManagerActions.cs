@@ -197,6 +197,15 @@ public sealed class ManagerActions : IDisposable
     IssueSnapshot? issues;
     int scanning;
     DateTimeOffset lastScan = DateTimeOffset.MinValue;
+
+    // THE INSPECTOR'S LOOK AT WORKFLOW RUNS (Deskbar tasks a4dc53da and 08f94ea2, RunHealth): the recent runs of the
+    // project's repositories, every RunHealth.ScanEvery. A scan of its own beside `scanIssues`, because it is due more
+    // often, asks only for this project's repositories, and must go on while the assistant sleeps with no record for today:
+    // a finding is what wakes it. `runs` and `scanningRuns` as `issues` and `scanning`.
+    readonly Func<IReadOnlyList<string>, Task<Result<RunSnapshot>>>? scanRuns;
+    RunSnapshot? runs;
+    int scanningRuns;
+    DateTimeOffset lastRunScan = DateTimeOffset.MinValue;
     // When the Inspect being handled began to wait for its fresh scan; null while none waits. `scheduler` only.
     DateTimeOffset? inspectSince;
     // When the user last asked for an Inspect (UTC ticks, written from any thread): a request no tick could take for
@@ -262,11 +271,13 @@ public sealed class ManagerActions : IDisposable
         Func<string, string>? shortPath = null, TaskService? tasks = null, CommentInbox? inbox = null,
         Action<WakeEntry>? recordWake = null, Func<IReadOnlyList<HeldWake>>? heldWakes = null,
         Func<IReadOnlyList<string>, Task<Result<IssueSnapshot>>>? scanIssues = null, Func<IReadOnlyCollection<string>>? intakeRepos = null,
-        Guid? project = null, Func<IReadOnlyCollection<Guid>>? permissionTasks = null)
+        Guid? project = null, Func<IReadOnlyCollection<Guid>>? permissionTasks = null,
+        Func<IReadOnlyList<string>, Task<Result<RunSnapshot>>>? scanRuns = null)
     {
         this.project = project;
         this.permissionTasks = permissionTasks ?? (() => []);
         this.scanIssues = scanIssues;
+        this.scanRuns = scanRuns;
         this.intakeRepos = intakeRepos ?? (() => []);
         this.heldWakes = heldWakes;
         this.recordWake = recordWake ?? (_ => { });
@@ -846,6 +857,23 @@ public sealed class ManagerActions : IDisposable
         return true;
     }
 
+    // Starts a look at the project's workflow runs when one is due and none is out, as ScanIssuesIfDue does for the issues.
+    // No repository to ask about spends the turn too: the next look is ScanEvery away.
+    void ScanRunsIfDue(TaskProject mine)
+    {
+        if (scanRuns is null || tasks is null || Volatile.Read(ref scanningRuns) == 1 || scheduler.Now - lastRunScan < RunHealth.ScanEvery) return;
+        lastRunScan = scheduler.Now;
+        var repos = TaskInspection.RunRepos(tasks.Board, manager.State.Projects, mine);
+        if (repos.Count == 0) return;
+        Interlocked.Exchange(ref scanningRuns, 1);
+        Task.Run(() => scanRuns(repos)).ContinueWith(done =>
+        {
+            if (done.IsCompletedSuccessfully && done.Result.IsSuccess) Volatile.Write(ref runs, done.Result.Value);
+            else trace?.Invoke($"manager: the look at workflow runs failed: {(done.IsCompletedSuccessfully ? done.Result.Error : done.Exception?.GetBaseException().Message)}");
+            Volatile.Write(ref scanningRuns, 0);
+        }, TaskScheduler.Default);
+    }
+
     // What the task inspector finds wrong now (TaskInspection.Find), from the board, the repo watch, the held messages,
     // this tick's list and the slots. On `scheduler`: the held messages are read on the UI thread.
     IReadOnlyList<Finding> Findings(IReadOnlyCollection<ClaudeAgent> listed)
@@ -855,7 +883,7 @@ public sealed class ManagerActions : IDisposable
         var (running, cap) = (slots.Running, slots.Cap);
         return TaskInspection.Find(new InspectionFacts(tasks.Board, tasks.Watch, listed,
             heldWakes?.Invoke() ?? [], running, cap, tasks.TurnsStarted, tasks.StateOf, scheduler.Now)
-            { Issues = Maybe.From(Volatile.Read(ref issues)!) });
+            { Issues = Maybe.From(Volatile.Read(ref issues)!), Runs = Maybe.From(Volatile.Read(ref runs)!) });
     }
 
     /// <summary>
@@ -970,8 +998,10 @@ public sealed class ManagerActions : IDisposable
         // Not while tasks.json failed to load: the empty board would look like every task closed (review finding, as for
         // SettledOnTask below).
         if (tasks is null || tasks.LoadProblem.HasValue || manager.State.Projects.FirstOrDefault(p => p.Id == own) is not { } mine) return false;
+        ScanRunsIfDue(mine);
         var watch = manager.State.AssistantWatches?.GetValueOrDefault(own);
-        switch (AssistantWakes.Plan(watch, TaskProjects.Scope(tasks.Board, mine), permissionTasks(), StallFindings(listed, mine), scheduler.Now, manager.State.DuetChatId))
+        switch (AssistantWakes.Plan(watch, TaskProjects.Scope(tasks.Board, mine), permissionTasks(),
+            AssistantWakes.NotReportedBy((manager.State.AssistantWatches ?? new Dictionary<Guid, AssistantWatch>()).Where(w => w.Key != own).Select(w => w.Value), StallFindings(listed, mine)), scheduler.Now, manager.State.DuetChatId))
         {
             case AssistantWake.Nothing(var store):
                 store.Tap(kept => manager.SetAssistantWatch(own, kept));

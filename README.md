@@ -904,7 +904,11 @@ for a slot for half an hour or more, a session busy in one turn for three hours 
 whose pull requests merged two hours ago that was never marked done, and a red main that no task has taken on for half
 an hour. It also looks at GitHub every half hour: an issue or pull request assigned to you that no task holds, one
 whose task is closed, an issue labelled claude that nobody is assigned to in a repository the board works in but Team
-intake does not cover, and a task picked up from an issue that has since closed. The manager acts on each one. It sends held messages and reports a slot Deskbar failed to use, nudges stuck and
+intake does not cover, and a task picked up from an issue that has since closed. Every quarter of an hour it looks at the
+GitHub Actions runs of the repositories a project's open tasks work in, for three things: jobs that waited four minutes or
+more for a runner (three of them within two hours), a step that takes twice its usual time or longer, finished or still
+running, and five or more runs of one workflow (and twice the usual number) under way at once on one branch. One of these wakes the project's assistant,
+which files one task with the numbers and links to the runs, at most once a day for each kind and repository. The manager acts on each one. It sends held messages and reports a slot Deskbar failed to use, nudges stuck and
 unfinished tasks, and files and starts a task for each red main. When something looks off between sweeps, the manager
 page's **Inspect** button (`deskbar.cmd task manager inspect`) runs the inspector now and hands the findings to the
 manager without clearing its conversation. A sweep repeats a problem only once a day; Inspect shows them all.

@@ -314,6 +314,51 @@ public static partial class GitHubCli
             .Map(lines => InboxRules.ParseThreads(lines, true));
 
     /// <summary>
+    /// The task inspector's look at workflow runs (Deskbar task a4dc53da; RunHealth holds the rules): the latest hundred
+    /// runs of each repository, and the jobs of those worth asking about. The repositories go one after another, so a slow
+    /// gh never piles calls up. One that fails (Actions off, no access) is left out; when every one does, the look fails.
+    /// </summary>
+    public static async Task<Result<RunSnapshot>> InspectionRuns(IReadOnlyList<string> repos)
+    {
+        if (Find() is not { HasValue: true } gh) return Result.Failure<RunSnapshot>(NoGh);
+        var now = DateTimeOffset.Now;
+        var each = Math.Max(1, RunHealth.JobsPerLook / Math.Max(1, repos.Count));
+        var looks = await repos.Aggregate(Task.FromResult<IReadOnlyList<Result<RepositoryRuns>>>([]),
+            async (sofar, repo) => [.. await sofar, await RecentRuns(gh.Value, repo, now, each)]);
+        var read = looks.Where(look => look.IsSuccess).Select(look => look.Value).ToList();
+        return read.Count == 0 && looks.Count > 0 ? Result.Failure<RunSnapshot>(looks[0].Error) : new RunSnapshot(now, read);
+    }
+
+    // One repository's runs with their jobs. The list is asked with its ETag, so a quiet repository costs nothing. A finished
+    // run's jobs never change, so they are remembered (FinishedJobs) until the run leaves the list; those of a run under way
+    // are asked again each time. At most `jobRequests` requests, one after another; a run past that, or one whose
+    // jobs could not be read, has none this time and is asked about again in the next look.
+    static async Task<Result<RepositoryRuns>> RecentRuns(string gh, string repo, DateTimeOffset now, int jobRequests)
+    {
+        var list = await Conditional(gh, $"runs:{repo}", RunHealth.RunsPath(repo), RunHealth.RunsJq);
+        if (list.IsFailure) return Result.Failure<RepositoryRuns>(list.Error);
+        var runs = RunHealth.ParseRuns(list.Value);
+        var known = FinishedJobs.GetValueOrDefault(repo) ?? new Dictionary<(long, int), IReadOnlyList<RunJob>>();
+        var asked = await RunHealth.WorthAsking(runs, now)
+            .Where(run => !known.ContainsKey((run.Id, run.Attempt)))
+            .Take(jobRequests)
+            .Aggregate(Task.FromResult<IReadOnlyList<(WorkflowRun Run, IReadOnlyList<RunJob> Jobs)>>([]), async (sofar, run) =>
+            {
+                var before = await sofar;
+                var jobs = await new ClaudeCli(gh).Run(["api", RunHealth.JobsPath(repo, run.Id), "--jq", RunHealth.JobsJq], null, Timeout);
+                return jobs.IsSuccess ? [.. before, (run, RunHealth.ParseJobs(jobs.Value))] : before;
+            });
+        var jobsOf = known.Concat(asked.Select(a => KeyValuePair.Create((a.Run.Id, a.Run.Attempt), a.Jobs))).ToDictionary();
+        FinishedJobs[repo] = runs.Where(run => run.Completed && jobsOf.ContainsKey((run.Id, run.Attempt)))
+            .DistinctBy(run => (run.Id, run.Attempt))
+            .ToDictionary(run => (run.Id, run.Attempt), run => jobsOf[(run.Id, run.Attempt)]);
+        return new RepositoryRuns(repo, runs.Select(run => new RunWithJobs(run, jobsOf.GetValueOrDefault((run.Id, run.Attempt)) ?? [])).ToList());
+    }
+
+    // The jobs of finished runs by repository, then by run and attempt (RecentRuns). At most a page of runs each.
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, IReadOnlyDictionary<(long Run, int Attempt), IReadOnlyList<RunJob>>> FinishedJobs = new();
+
+    /// <summary>
     /// The task inspector's GitHub snapshot (Deskbar task 9a61011a, TaskInspection's issue checks): every open issue and
     /// pull request assigned to the signed-in user, ANY label (the inbox's <see cref="Assigned"/> asks only for `claude`),
     /// and the open, unassigned `claude` issues of each repository named (TaskInspection.ScanRepos, which leaves Team
