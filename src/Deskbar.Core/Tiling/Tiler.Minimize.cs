@@ -161,7 +161,7 @@ public sealed partial class Tiler
 
             // The screen changed meanwhile: beside what it was next to, when any of that is still here.
             return gone.Spot
-                .Bind(spot => BesideItsNeighbours(workspace, screen, current, w, spot))
+                .Bind(spot => BesideItsNeighbours(workspace, screen, current, w, spot, gone.HandSized))
                 .GetValueOrDefault(() =>
                 {
                     // Nothing it was next to is on the screen: it arrives as a new window does, on the board at its
@@ -175,7 +175,7 @@ public sealed partial class Tiler
     // settled), the new layout stored first. None when no remembered neighbour is on the screen, or when the board
     // would not take the new order (it always does, by construction; the window must never be lost for it).
     Maybe<TileBoard> BesideItsNeighbours(Workspace workspace, TileScreen screen, TileBoard current, WindowHandle window,
-        TileArrange.ReturnSpot spot)
+        TileArrange.ReturnSpot spot, bool handSized)
     {
         var others = current.On(screen.Number);
         return TileArrange.Returned(others, ShownLayout(workspace, screen, others.Count), window, spot)
@@ -183,7 +183,8 @@ public sealed partial class Tiler
             .Where(r => r.Board.ScreenOf(window).HasValue)
             .Map(r =>
             {
-                StoreLayout(workspace, KeyOf(screen), r.Layout)
+                // It brings its share of a size the user dragged back with it; the mark of the others' sizes stays otherwise.
+                StoreLayout(workspace, KeyOf(screen), r.Layout, handSized ? true : null)
                     .Tap(() => trace?.Invoke($"tile: {window.Value:X} came back beside {string.Join(" ", spot.Siblings.Where(others.Contains).Select(s => s.Value.ToString("X")))} ({spot.Side}) on screen {screen.Number}, which changed meanwhile, sizes {Show(r.Layout)}"))
                     .TapError(error => trace?.Invoke($"tile: {window.Value:X} came back to screen {screen.Number}, storing its place failed: {error}"));
                 return r.Board;

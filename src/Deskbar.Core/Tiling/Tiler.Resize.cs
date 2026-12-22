@@ -259,9 +259,9 @@ public sealed partial class Tiler
     // off, the gap changed, while a placement pumped messages) must still make its own pulse evaluate. A key that
     // is None (a handler threw, see Guarded) stays None, so the next pulse still repairs everything.
     //
-    // `handSized`: the sizes are the user's own drag (MovedASplit), or such sizes coming back with a minimized tile.
-    // False keeps whatever mark the entry has (SetTileLayout).
-    Result StoreLayout(Workspace workspace, string key, TileLayout layout, bool handSized = false) =>
+    // `handSized`: true for the user's own drag (MovedASplit), and what a remembered layout was when a minimized tile
+    // puts it back (Tiler.Minimize.cs). Null keeps whatever mark the entry has (SetTileLayout).
+    Result StoreLayout(Workspace workspace, string key, TileLayout layout, bool? handSized = null) =>
         manager.SetTileLayout(workspace.Id, key, layout, handSized)
             .Tap(() => stateKey = stateKey.Map(k => k with { Layouts = CurrentStateKey().Layouts }));
 

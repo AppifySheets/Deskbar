@@ -3,7 +3,7 @@ using Deskbar.Core.Control;
 
 namespace Deskbar.Core.Tests.Control;
 
-// `keep-space <workspace> on|off` on the control pipe: the twin of the row menu's "Keep the space when a
+// `keep-space <workspace> on|off` on the control pipe: the twin of the row menu's "Always keep the space when a
 // window closes". It is a tiling command, so it is refused like `even` is, with the same message, where the copy
 // may not tile. Any word other than on or off matches no dispatch arm and is answered the way a known verb with
 // the wrong arguments is.
