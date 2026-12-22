@@ -89,9 +89,11 @@ public static partial class RepoWatch
     /// (task ede8dbe8), so a merge that settles a question is told exactly once.
     /// </summary>
     public static bool Covers(RepoWatchState state, TaskItem task, PullRequestLink link, DateTimeOffset now) =>
-        FlightLinks(task, state).Any(l => l.Key == link.Key)
-        && (state.Seen.TryGetValue(link.Key, out var seen) && seen == PullRequestState.Open
-            || state.Following.Any(m => m.TaskId == task.Id && m.Link.Key == link.Key))
+        // The pull request a merge of the task waits on counts too: Landing (RepoWatch.Stacked.cs) tells its merge.
+        (state.Following.Any(m => m.TaskId == task.Id && m.Waiting && m.Carrier?.Key == link.Key) && Flying(task)
+            || FlightLinks(task, state).Any(l => l.Key == link.Key)
+            && (state.Seen.TryGetValue(link.Key, out var seen) && seen == PullRequestState.Open
+                || state.Following.Any(m => m.TaskId == task.Id && m.Link.Key == link.Key)))
         && state.LastSuccess.TryGetValue(RepositoryOf(link), out var at) && now - at <= TimeSpan.FromMinutes(5);
 
     /// <summary>
@@ -105,6 +107,11 @@ public static partial class RepoWatch
     public static RepoWatchStep Poll(RepoWatchState state, TaskBoard board, string repository, IReadOnlyList<PullFacts> facts, DateTimeOffset now)
     {
         var flying = InFlight(board, state).GetValueOrDefault(repository.ToLowerInvariant(), []);
+        // The pull requests only a waiting merge brought into this look (Deskbar-reports #179, RepoWatch.Stacked.cs) speak to
+        // that wait alone (Landing, on `asked`): no task holds them, so no other rule here may read them.
+        var asked = facts;
+        var carriersOnly = CarriersIn(state, repository).Select(l => l.Key).Except(flying.Select(x => x.Link.Key)).ToHashSet();
+        facts = facts.Where(f => !carriersOnly.Contains(f.Link.Key)).ToArray();
         // The pull requests this poll sees merged or closed: a task's other deploy pull requests ending in this same poll
         // are not named as still open in its merge text (DeployOpen).
         var endingNow = facts.Where(f => f.State != PullRequestState.Open).Select(f => f.Link.Key).ToHashSet();
@@ -200,8 +207,9 @@ public static partial class RepoWatch
             // session under the old rule, since nothing says it is not already past this. "Seen Open" outlives a restart
             // (watch-memory.json, RepoWatch.Memory.cs, Deskbar-reports #152), so a merge made while Deskbar was off or
             // updating itself is told by the first poll after the start, and its runs are followed as usual.
-            if (IsNewMerge(f))
-                yield return ($"{label} merged. Deskbar follows the runs on its merge commit and nudges you with the result; you need not wait on them in a loop.", false);
+            // A merge into another branch than the default one is told as what it is (NewMerge, RepoWatch.Stacked.cs).
+            if (IsNewMerge(state, f) && NewMerge(state, task, f, facts, now).Text is { HasValue: true } merged)
+                yield return (merged.Value, false);
         }
 
         // The repeat of a rebase nudge THIS task already had at this head, while it waits on the user's answer (#91 above).
@@ -216,9 +224,13 @@ public static partial class RepoWatch
         bool Confirmed(PullFacts f) =>
             CannotLand(f).HasValue && state.BlockSeen.TryGetValue(f.Link.Key, out var seenAt) && seenAt == f.BaseHead;
 
-        bool IsNewMerge(PullFacts f) =>
-            f.State == PullRequestState.Merged && f.MergeCommit.HasValue
-            && state.Seen.TryGetValue(f.Link.Key, out var seen) && seen == PullRequestState.Open;
+        // What this poll makes of the merges waiting on another pull request (RepoWatch.Stacked.cs); one whose task left the
+        // board is kept as it is, for RepoWatchPoll's Drop.
+        var landings = WaitingIn(state, repository)
+            .GroupBy(m => (m.TaskId, m.Carrier!.Key))
+            .SelectMany(g => board.Tasks.Where(t => t.Id == g.Key.TaskId)
+                .SelectMany(t => Landings(state, t, g.ToArray(), asked, now).Select(landing => (Task: t, Landing: landing))))
+            .ToArray();
 
         // THE PULL REQUEST'S OWN CI (Deskbar task e741a4e0). The watch told the merge and the runs on the merge commit, but
         // not the pull request's checks before the merge, so sessions still polled those themselves and spent the shared
@@ -249,6 +261,7 @@ public static partial class RepoWatch
         // One nudge per task and kind: the rebase texts apart from the rest, so the rebase nudge can skip the usage pace (WatchNudge.Rebase) without taking a merge's news along with it.
         var nudges = facts
             .SelectMany(Nudges)
+            .Concat(landings.Where(x => x.Landing.Text.HasValue).Select(x => (x.Task, Text: x.Landing.Text.Value, Rebase: false, Key: x.Landing.Was.Link.Key)))
             .GroupBy(x => (x.Task.Id, x.Rebase))
             .Select(g => new WatchNudge(g.Key.Id, string.Join("\n", g.Select(x => x.Text)))
             {
@@ -266,8 +279,9 @@ public static partial class RepoWatch
         // Every pull request in flight on the board, in any repository: the checks memory keeps only these (#146).
         var flyingAnywhere = FlyingKeys(board, state);
         // A deploy pull request's merge is not followed (DEPLOY ENDED above): only the tasks it is their own work for.
-        var newMerges = facts.Where(IsNewMerge)
-            .SelectMany(f => tasksOf(f.Link).Where(task => !IsDeployOf(task, f.Link)).Select(task => new FollowedMerge(task.Id, f.Link, f.MergeCommit.Value, now) { Base = f.BaseRef }))
+        var newMerges = facts.Where(f => IsNewMerge(state, f))
+            .SelectMany(f => tasksOf(f.Link).Where(task => !IsDeployOf(task, f.Link)).Select(task => NewMerge(state, task, f, facts, now).Follow))
+            .Where(m => m.HasValue).Select(m => m.Value)
             .Where(m => !state.Following.Any(o => o.TaskId == m.TaskId && o.Link.Key == m.Link.Key))
             .ToArray();
         // A clear (GitHub can land it, CanLand) forgets the nudge so a later block at the same head is told again; Unknown
@@ -294,7 +308,13 @@ public static partial class RepoWatch
                     .SelectMany(n => n.PullRequests.Select(key => (n.TaskId, Fact: open.FirstOrDefault(f => f.Link.Key == key))))
                     .Where(x => x.Fact is not null)
                     .Select(x => KeyValuePair.Create(RebaseAskedKey(x.TaskId, x.Fact!.Link.Key), x.Fact.HeadCommit))),
-            Following = [.. state.Following, .. newMerges],
+            Following =
+            [
+                .. state.Following.SelectMany(m => landings.FirstOrDefault(x => x.Landing.Was == m) is { Task: not null } x
+                    ? x.Landing.Next.HasValue ? [x.Landing.Next.Value] : (FollowedMerge[])[]
+                    : [m]),
+                .. newMerges,
+            ],
             LastSuccess = Updated(state.LastSuccess, [KeyValuePair.Create(repository.ToLowerInvariant(), now)]),
             // Task e741a4e0: each open pull request's head and checks as seen now; a merged or closed one is forgotten, and
             // so is one no longer in flight anywhere on the board (Deskbar-reports #146, RepoWatch.Pruned), which keeps the
@@ -508,7 +528,8 @@ public static partial class RepoWatch
     public static FollowStep Follow(RepoWatchState state, FollowedMerge merge, IReadOnlyList<RunFacts> runs, DateTimeOffset now,
         IReadOnlyList<string>? usedBefore = null, IReadOnlyList<RunFacts>? later = null, TaskBoard? board = null, bool mergeIsEnough = false)
     {
-        var label = merge.Link.Label;
+        // The pull request whose merge commit it is: the one that carried a stacked merge on, when there is one.
+        var label = merge.Merged.Label;
         var repository = $"{merge.Link.Owner}/{merge.Link.Repo}";
         FollowStep Ends(string text, params RedRun[] red) => EndsFollow(state, merge, text, red);
         // A red run also speaks to the repository's red main (task fdf06e82, RedRunOnMain): this task owns its fix, or
@@ -544,10 +565,11 @@ public static partial class RepoWatch
                     : " Carry on in the briefing's order: released, deployed, done.")
                 + (!mergeIsEnough && usedBefore is { Count: > 0 } pages
                     ? $" Used before in this repository: {string.Join(", ", pages)} (hand one to Deskbar with task deploy-check -, the URL on stdin)."
-                    : ""));
+                    : "")
+                + NotDefault(merge));
         // No runs after ten minutes: a repository without workflows on its main branch is normal, so this is information.
         if (runs.Count == 0 && now - merge.Since >= NoRunsAfter)
-            return Ends($"{label} merged and no workflow runs started on its merge commit; carry on as the briefing says.");
+            return Ends($"{label} merged and no workflow runs started on its merge commit; carry on as the briefing says.{NotDefault(merge)}");
         // Runs that never finish must not be followed forever. A follow that goes on keeps the runs this look saw
         // (RunsSeen, task 6467ebcd), so the task's page can name the run its session waits for (RunWaitOf): the runs on
         // the commit, plus a run that took over from a cancelled one while it still runs (task 08bafb3c).
@@ -591,8 +613,12 @@ public static partial class RepoWatch
     /// </summary>
     public static Maybe<RunWait> RunWaitOf(RepoWatchState state, Guid taskId)
     {
-        var merges = state.Following.Where(m => m.TaskId == taskId).ToArray();
-        if (merges.Length == 0) return Maybe<RunWait>.None;
+        var followed = state.Following.Where(m => m.TaskId == taskId).ToArray();
+        if (followed.Length == 0) return Maybe<RunWait>.None;
+        // Runs that go now are named before a merge that waits on another pull request (RepoWatch.Stacked.cs).
+        var merges = followed.Where(m => !m.Waiting).ToArray();
+        if (merges.Length == 0)
+            return new RunWait($"Waits for {LabelsOf(followed)} to merge", Maybe<RunFacts>.None);
         var running = merges
             .SelectMany(m => state.RunsSeen.GetValueOrDefault(SeenKey(m), []).Where(r => !r.Finished).Select(r => (Merge: m, Run: r)))
             .ToArray();
@@ -605,7 +631,7 @@ public static partial class RepoWatch
     }
 
     // The pull requests of the followed merges, once each, in a sentence.
-    static string LabelsOf(IEnumerable<FollowedMerge> merges) => Joined(merges.Select(m => m.Link.Label).Distinct().ToArray());
+    static string LabelsOf(IEnumerable<FollowedMerge> merges) => Joined(merges.Select(m => m.Merged.Label).Distinct().ToArray());
 
     // "A", "A and B", "A, B and C": names in a sentence.
     static string Joined(IReadOnlyList<string> names) =>
@@ -619,10 +645,11 @@ public static partial class RepoWatch
     /// failed, every minute for ever. The poll calls this on a failed look, so the limit holds whatever gh says.
     /// </summary>
     public static FollowStep GiveUp(RepoWatchState state, FollowedMerge merge, DateTimeOffset now) =>
-        now - merge.Since < GiveUpAfter ? new FollowStep(state, [], [])
+        // One waiting on another pull request follows no runs yet, and that one may stay open for days (RepoWatch.Stacked.cs).
+        merge.Waiting || now - merge.Since < GiveUpAfter ? new FollowStep(state, [], [])
         // On a red main (report #163): no nudge; the red main's green nudge is the task's one wake.
         : RedMainUnder(state, merge) is { HasValue: true } red ? Waits(Drop(state, merge), merge, red.Value)
-        : EndsFollow(state, merge, $"Deskbar stopped following the runs on the merge commit of {merge.Link.Label} after 3 hours; check them yourself.", []);
+        : EndsFollow(state, merge, $"Deskbar stopped following the runs on the merge commit of {merge.Merged.Label} after 3 hours; check them yourself.", []);
 
     // A GIVE-UP ON A RED MAIN WOKE EVERY WAITING SESSION (Deskbar-reports #163, task dc47def0, 2026-12-20). Main was red, its
     // Build aborting itself on one failing test (a "cancelled" run, which the follow skips while it looks for the run that
@@ -968,6 +995,12 @@ public sealed record PullFacts(PullRequestLink Link, PullRequestState State, Mer
     public ValueList<MainCheck> MergeChecks { get; init; } = [];
 
     /// <summary>
+    /// The pull requests that have this one's base branch as their head, open or merged (Deskbar-reports #179): asked only
+    /// when it just merged into a branch that is not the default one (RepoWatch.NeedTakers), empty otherwise.
+    /// </summary>
+    public ValueList<Taker> Takers { get; init; } = [];
+
+    /// <summary>
     /// The repository's default branch as the same answer saw it (task fdf06e82): the same on every fact of one poll, read
     /// once by RepoWatch.ParseRepository. None when the answer did not carry it.
     /// </summary>
@@ -1090,9 +1123,28 @@ public sealed record FollowedMerge(Guid TaskId, PullRequestLink Link, string Mer
 {
     /// <summary>
     /// The branch the pull request merged into ("" when unknown): where the run that took over from a cancelled one is
-    /// looked for (task 08bafb3c).
+    /// looked for (task 08bafb3c). For a merge another pull request carried on, the branch THAT one merged into.
     /// </summary>
     public string Base { get; init; } = "";
+
+    /// <summary>
+    /// For a pull request merged into another feature branch (Deskbar-reports #179, RepoWatch.Stacked.cs): the pull request
+    /// that takes that branch on. While <see cref="Waiting"/> it is still to merge; after that <see cref="MergeCommit"/> is
+    /// its merge commit. <see cref="Link"/> stays the task's own pull request. Null for every other merge.
+    /// </summary>
+    public PullRequestLink? Carrier { get; init; }
+
+    /// <summary>Whether it waits for <see cref="Carrier"/> to merge: no runs are followed yet and no limit counts.</summary>
+    public bool Waiting { get; init; }
+
+    /// <summary>
+    /// The repository's default branch when <see cref="Base"/> is another one (Deskbar-reports #179), so the end of the follow
+    /// can say the change may not have shipped; "" for a merge into the default branch.
+    /// </summary>
+    public string Default { get; init; } = "";
+
+    /// <summary>The pull request whose merge ships the change: the carrier, or the task's own.</summary>
+    public PullRequestLink Merged => Carrier ?? Link;
 }
 
 /// <summary>

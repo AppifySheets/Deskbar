@@ -342,6 +342,8 @@ public static class AskedPullRequests
         + "."
         + (ended.Any(e => e.State == PullRequestState.Merged)
             ? " Deskbar did not follow the runs on the merge commit, so check them, then carry on in the briefing's order: released, deployed, done."
+              // Its base is not known here (Deskbar-reports #179, RepoWatch.Stacked.cs has the rule for the merges the watch sees).
+              + " One merged into another branch than the repository's default has not shipped: it ships with the pull request that takes that branch there, so wait for that one."
             : "");
 
     /// <summary>

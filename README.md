@@ -915,7 +915,8 @@ session at once, and the session checks whether its own change runs and reports 
 Deskbar also watches the pull requests of tasks that have a Claude session, so the sessions need no watch loops of
 their own. Once a minute it asks GitHub (through `gh`) about every pull request in flight, and tells the task's session
 when the base branch moved, when the pull request conflicts, when it merged, and when the runs on its merge commit have
-finished. It tells the manager only when a run on a merge commit failed. These nudges leave no line in the task's
+finished. A pull request merged into another feature branch has not shipped, so its task waits for the pull request that
+takes that branch to the default one. Deskbar tells the manager only when a run on a merge commit failed. These nudges leave no line in the task's
 thread. If `gh` is missing or signed out, Deskbar says so to the sessions after five minutes and they watch for
 themselves again.
 

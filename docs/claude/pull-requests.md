@@ -29,7 +29,9 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
   `docs/superpowers/specs/2026-11-27-repo-watcher-design.md`): once a minute it asks GitHub about every
   pull request a task has in flight, and nudges the session when the checks on its head commit
   finish (task e741a4e0, once per head, from the same GraphQL request: no REST call), when GitHub
-  cannot land the pull request, when it merges, and when the runs on its merge commit finish. A rebase nudge still waiting for
+  cannot land the pull request, when it merges, and when the runs on its merge commit finish. A
+  merge into another feature branch waits for the pull request that takes that branch on, and follows
+  that one's runs (`RepoWatch.Stacked.cs`). A rebase nudge still waiting for
   delivery is dropped once the watch sees the pull request merged, closed or mergeable again.
   When the session's prompt line says Deskbar watches its pull request, do not run the loop
   below: rebase and push when the nudge comes, after checking the state as above.

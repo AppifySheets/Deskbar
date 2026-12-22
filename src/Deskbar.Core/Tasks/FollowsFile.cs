@@ -27,7 +27,10 @@ public static class FollowsFile
     public const string FileName = "follows.json";
 
     // The file's shape, apart from FollowedMerge so a rename in the record cannot silently orphan a saved file.
-    sealed record Entry(Guid TaskId, string Owner, string Repo, int Number, string MergeCommit, DateTimeOffset Since, string Base);
+    sealed record Entry(Guid TaskId, string Owner, string Repo, int Number, string MergeCommit, DateTimeOffset Since, string Base,
+        // A merge that waits on, or was carried by, another pull request of the same repository (Deskbar-reports #179). Absent
+        // in a file from before, which reads as null and false.
+        int? Carrier = null, bool Waiting = false, string? Default = null);
 
     /// <summary>The follows saved at <paramref name="path"/>; none when there is no file or it cannot be read.</summary>
     public static IReadOnlyList<FollowedMerge> Read(string path, Action<string>? trace = null) =>
@@ -38,11 +41,17 @@ public static class FollowsFile
     /// <summary>The text <see cref="Read"/> takes back: one entry per followed merge.</summary>
     public static string Serialize(IReadOnlyList<FollowedMerge> follows) =>
         JsonSerializer.Serialize(follows
-            .Select(m => new Entry(m.TaskId, m.Link.Owner, m.Link.Repo, m.Link.Number, m.MergeCommit, m.Since, m.Base))
+            .Select(m => new Entry(m.TaskId, m.Link.Owner, m.Link.Repo, m.Link.Number, m.MergeCommit, m.Since, m.Base, m.Carrier?.Number, m.Waiting, m.Default))
             .ToArray());
 
     public static IReadOnlyList<FollowedMerge> Parse(string json) =>
         (JsonSerializer.Deserialize<Entry[]>(json) ?? [])
-            .Select(e => new FollowedMerge(e.TaskId, new PullRequestLink(e.Owner, e.Repo, e.Number), e.MergeCommit, e.Since) { Base = e.Base ?? "" })
+            .Select(e => new FollowedMerge(e.TaskId, new PullRequestLink(e.Owner, e.Repo, e.Number), e.MergeCommit, e.Since)
+            {
+                Base = e.Base ?? "",
+                Carrier = e.Carrier is { } number ? new PullRequestLink(e.Owner, e.Repo, number) : null,
+                Default = e.Default ?? "",
+                Waiting = e.Waiting && e.Carrier is not null,
+            })
             .ToArray();
 }
