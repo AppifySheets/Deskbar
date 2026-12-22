@@ -194,6 +194,10 @@ public sealed class HostedOutboxTests : IDisposable
         Assert.Equal(ControlReply.Ok, mine.ExitCode);
         Assert.Equal(ControlReply.Failed, none.ExitCode);
         Assert.Contains("deskbar.app/task#ffe77577", link.Output);
+        // --all on either side of the id (Deskbar-reports #189): another task is still refused, and the own one says it is cut.
+        Assert.Equal(ControlReply.Failed, HostedAway.Read(["task", "show", "--all", "12345678"], task, "the record", "LAPTOP").ExitCode);
+        Assert.Contains("--all needs that PC back", HostedAway.Read(["task", "show", "ffe77577", "--all"], task, "the record", "LAPTOP").Output);
+        Assert.DoesNotContain("--all", mine.Output);
         Assert.Equal(ControlReply.Failed, list.ExitCode);
     }
 

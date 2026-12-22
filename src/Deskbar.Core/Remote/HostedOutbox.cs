@@ -263,7 +263,10 @@ public static class HostedAway
     /// <summary>A read answered from the task as the client last sent it (none known: say so).</summary>
     public static ControlReply Read(IReadOnlyList<string> args, Guid taskId, Maybe<string> record, string machine)
     {
-        var words = args.Skip(1).TakeWhile(w => !w.StartsWith("--", StringComparison.Ordinal)).ToList();
+        // `task show --all <id>` (Deskbar-reports #189) puts a flag before the id: taken out first, or the id would be cut off
+        // with it and another task's id would be answered with this session's own task.
+        var all = args.Contains("--all");
+        var words = args.Skip(1).Where(w => w != "--all").TakeWhile(w => !w.StartsWith("--", StringComparison.Ordinal)).ToList();
         // Only a `task` read has a record here; a `project` read or any `goal` call is the task list's, made once it is back.
         if (!args[0].Equals("task", StringComparison.OrdinalIgnoreCase))
             return ControlReply.Fail($"{machine}, the PC that owns the tasks, is away; `{string.Join(' ', args.Take(1).Concat(words))}` waits for it: run it again once it is back. Nothing was queued.");
@@ -275,7 +278,7 @@ public static class HostedAway
         if (words is ["show", var other] && !taskId.ToString("D").StartsWith(other.Trim(), StringComparison.OrdinalIgnoreCase))
             return ControlReply.Fail($"{machine}, the PC that owns the tasks, is away; only this session's own task is known here until it is back.");
         return record.HasValue
-            ? new(ControlReply.Ok, $"{machine}, the PC that owns this task, is away; this is the task as it last sent it:\n{record.Value}")
+            ? new(ControlReply.Ok, $"{machine}, the PC that owns this task, is away; this is the task as it last sent it{(all ? ", its latest history only (--all needs that PC back)" : "")}:\n{record.Value}")
             : ControlReply.Fail($"{machine}, the PC that owns this task, is away, and has not sent the task yet. Try again later.");
     }
 

@@ -1045,6 +1045,56 @@ public partial class RemoteControlTaskTests
         Assert.Empty(entries[0].GetProperty("sessions").EnumerateArray());
     }
 
+    // Deskbar-reports #189: an hourly task's 103 ended sessions and 206 status changes filled every reply. Each run here is a
+    // session that joins (in progress), finishes (done) and ends, so the board keeps 12 sessions and more than 20 changes.
+    [Fact]
+    public void A_recurring_tasks_replies_print_its_latest_history_and_show_all_prints_everything()
+    {
+        var manager = Started();
+        TaskSession Session(int n) => new($"s{n}", @"C:\repos\TaskSpaces", clock, Maybe<DateTimeOffset>.None);
+        var id = tasks.Create("Hourly round", WorkspaceId(manager, "Deskbar"), Session(1)).Value.Id;
+        Enumerable.Range(1, 12).ToList().ForEach(n =>
+        {
+            if (n > 1) Assert.Equal(ControlReply.Ok, Run(manager, "task", "join", id.ToString(), "--session", $"s{n}").ExitCode);
+            clock = clock.AddMinutes(1);
+            if (n == 12) return;
+            Assert.True(tasks.MarkDone(id).IsSuccess);
+            tasks.SessionEnded($"s{n}");
+            clock = clock.AddMinutes(1);
+        });
+        var task = tasks.Board.Tasks.Single(t => t.Id == id);
+        Assert.Equal(12, task.Sessions.Count);
+        Assert.True(task.StatusLog.Count > 20);
+        string[] Sessions(JsonElement shown) => shown.GetProperty("sessions").EnumerateArray().Select(s => s.GetProperty("id").GetString()!).ToArray();
+
+        // The live one and the last five that ended, in the task's order; the count names the command that prints the rest.
+        var show = Json(Run(manager, "task", "show", id.ToString()));
+        Assert.Equal(["s7", "s8", "s9", "s10", "s11", "s12"], Sessions(show));
+        Assert.Equal($"6 earlier ended sessions; task show {id.ToString()[..8]} --all prints everything", show.GetProperty("sessionsLeftOut").GetString());
+        Assert.Equal(20, show.GetProperty("statusLog").GetArrayLength());
+        Assert.Equal(task.StatusLog[^1].At, show.GetProperty("statusLog")[19].GetProperty("at").GetDateTimeOffset());
+        Assert.StartsWith($"{task.StatusLog.Count - 20} earlier status change", show.GetProperty("statusLogLeftOut").GetString());
+
+        // Either order of the id and the flag.
+        new[] { Run(manager, "task", "show", id.ToString(), "--all"), Run(manager, "task", "show", "--all", id.ToString()) }.Select(Json).ToList().ForEach(all =>
+        {
+            Assert.Equal(12, Sessions(all).Length);
+            Assert.Equal(JsonValueKind.Null, all.GetProperty("sessionsLeftOut").ValueKind);
+            Assert.Equal(task.StatusLog.Count, all.GetProperty("statusLog").GetArrayLength());
+            Assert.Equal(JsonValueKind.Null, all.GetProperty("statusLogLeftOut").ValueKind);
+        });
+
+        // A join is cut the same way, and status-line and done answer with only what they can change.
+        Assert.Equal(6, Sessions(Json(Run(manager, "task", "join", id.ToString(), "--session", "s12"))).Length);
+        string[] progress = ["id", "title", "status", "statusLine", "updatedAt"];
+        var line = Json(Run(manager, "task", "status-line", "Nothing to read", "--session", "s12"));
+        Assert.Equal(progress, line.EnumerateObject().Select(p => p.Name));
+        Assert.Equal("Nothing to read", line.GetProperty("statusLine").GetString());
+        var done = Json(Run(manager, "task", "done", "--session", "s12"));
+        Assert.Equal(progress, done.EnumerateObject().Select(p => p.Name));
+        Assert.Equal("done", done.GetProperty("status").GetString());
+    }
+
     [Fact]
     public void Rename_move_comment_delete_by_prefix()
     {
@@ -1744,7 +1794,7 @@ public partial class RemoteControlTaskTests
              "cost <id>", "costs [--csv]",
              // Task 57d6d241: what each session spent in the limit window, or since a time.
              "costs --window | --since <time>",
-             "overview", "overview --project <name>", "project-next <text>|- [--project <name>]", "show <id>",
+             "overview", "overview --project <name>", "project-next <text>|- [--project <name>]", "show <id> [--all]",
              // Deskbar task 093f597f: the merge-commands skill's read, once a button on a project's line.
              "merge-commands [--repo <owner/name>]",
              // Deskbar-reports #172: what the merge loop asks before each merge.

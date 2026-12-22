@@ -1547,6 +1547,9 @@ public sealed partial class RemoteControl
                 ? ControlReply.Fail($"--pr takes pull request numbers, comma separated (--pr 12,15), not \"{pulls}\"")
                 : Own().Bind(t => service.TakeRedMain(t.Id, repository, share: true, pulls: numbers)).Match(Said, ControlReply.Fail);
         }
+        // status-line and done answer with only what they can change (Progress, Deskbar-reports #189).
+        ControlReply Progressed(Result<TaskItem> task) =>
+            task.Map(t => service.Board.Tasks.First(x => x.Id == t.Id)).Match(t => Success(Progress(t)), ControlReply.Fail);
         ControlReply Changed(Result<TaskItem> task) =>
             task.Map(t => service.Board.Tasks.First(x => x.Id == t.Id)).Match(t => Success(Describe(t)), ControlReply.Fail);
         // `task ask`, a question or (deploy) a deploy hand-over (task a87891ca): the options are split off the text before
@@ -1712,7 +1715,7 @@ public sealed partial class RemoteControl
                 .Bind(text => service.Create(text.Title, Here(), service.NewSession(session, folder ?? ""), text.Description))
                 .Map(t => service.Board.Tasks.First(x => x.Id == t.Id))
                 .Match(t => Success(Created(t)), ControlReply.Fail),
-            ["status-line", var text] => Changed(Own().Bind(t => service.SetStatusLine(t.Id, text).Map(() => t))),
+            ["status-line", var text] => Progressed(Own().Bind(t => service.SetStatusLine(t.Id, text).Map(() => t))),
             // THE SORT-OUT SESSION HANDS ITS TASK OFF (sort-out session design, step 7; SessionHandOff in
             // RemoteControl.Tasks.cs): files the task in the workspace, detaches this session and starts the repo session in
             // the folder. Refused, changing nothing, for any session but the live sort-out session of a task being sorted out.
@@ -1738,7 +1741,7 @@ public sealed partial class RemoteControl
             ["ask", var text, "--deploy"] => Ask(text, deploy: true),
             ["ask", "--deploy", var flagFirst] => Ask(flagFirst, deploy: true),
             ["ask", var text] => Ask(text, deploy: false),
-            ["done"] => Changed(Own().Bind(t => service.MarkDone(t.Id).Map(() => t))),
+            ["done"] => Progressed(Own().Bind(t => service.MarkDone(t.Id).Map(() => t))),
             // Deskbar-reports #137: the session's own side is finished and a colleague has the next move on a thread with
             // someone at its other end. The text (what they have to do) becomes the status line; TaskBoard.WaitOnOthers
             // refuses a task with no such open thread, or with a question still open.

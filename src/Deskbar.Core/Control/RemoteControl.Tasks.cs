@@ -15,7 +15,8 @@ namespace Deskbar.Core.Control;
 //   task list [--closed|--waiting] [--brief]   (--brief: one plain line per task, for a duplicate check)
 //   task merge-commands [--repo <owner/name>]  (the user's merge-commands skill: what waits on his merge, MergeCommands)
 //   task overview                     (one line per open task, for the manager session: TaskOverview)
-//   task show <id>                    (one task as `list` prints it, thread text included)
+//   task show <id> [--all]            (one task as `list` prints it, thread text included; --all: every past session
+//                                      and status change, which the other forms cut to the latest)
 //   task add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--session <sid>]
 //   task close <id> [--stop-claude|--anyway]
 //   task end-sessions <id> [<session>]  (End and End all sessions, Deskbar-reports #32)
@@ -204,11 +205,11 @@ public sealed partial class RemoteControl
                 or ["hand-off", ..] =>
                 ControlReply.Fail($"task {args[0]} is a session's form and needs --session <id>"),
             // In the bar's order, the Done tasks' full discs before their hollow rings (task a1debf34, TaskBoard.Pinned).
-            ["list"] => Success(service.Board.Pile(t => service.DeliveryOf(t).Shipping).Select(Listed).ToArray()),
+            ["list"] => Success(service.Board.Pile(t => service.DeliveryOf(t).Shipping).Select(t => Listed(t)).ToArray()),
             // The closed tasks, which every other view leaves out, so one closed by mistake can be found and reopened.
             // The latest closed first: closing stamps UpdatedAt, and nothing but Petre's own edits moves it after that.
             ["list", "--closed"] => Success(service.Board.Tasks.Where(t => t.Status == TaskStatus.Closed)
-                .OrderByDescending(t => t.UpdatedAt).Select(Listed).ToArray()),
+                .OrderByDescending(t => t.UpdatedAt).Select(t => Listed(t)).ToArray()),
             // THE BRIEF FORMS (Deskbar task 09d9e800): one short line per task, for the look a session takes through the
             // list before it starts (SessionBriefing, "Before you start"). The full list carries every task's whole thread
             // and status log, several MB on a long-used board: too big for the link a session on another PC talks over
@@ -221,7 +222,7 @@ public sealed partial class RemoteControl
             // The tasks queued to start or resume (task 0a64f87a: the manager started a task, it stayed in the backlog with no
             // session, and nothing said it was queued), in the bar's order, each with its waitsToStart reason.
             ["list", "--waiting"] => Success(service.Board.Pile(t => service.DeliveryOf(t).Shipping)
-                .Where(t => WaitsToStart(t).HasValue).Select(Listed).ToArray()),
+                .Where(t => WaitsToStart(t).HasValue).Select(t => Listed(t)).ToArray()),
             // The stats view's numbers (task 521d2b07, TaskStats): the burn-up's days with the tasks added and finished on
             // each, the open count at each day's end, and the headline numbers. Days are this machine's local days.
             ["stats"] => TaskStatsReply(service, TaskStats.DefaultDays),
@@ -255,6 +256,8 @@ public sealed partial class RemoteControl
             ["project-next", var text] when !text.StartsWith("--", StringComparison.Ordinal) => ProjectNextCommand(service, assistant, text, Maybe<string>.None),
             ["project-next", var text, "--project", var name] => ProjectNextCommand(service, assistant, text, name),
             ["project-next", "--project", var name, var text] => ProjectNextCommand(service, assistant, text, name),
+            ["show", "--all", var id] => service.Board.Find(id).Match(t => Success(Listed(t, all: true)), ControlReply.Fail),
+            ["show", var id, "--all"] => service.Board.Find(id).Match(t => Success(Listed(t, all: true)), ControlReply.Fail),
             ["show", var id] => service.Board.Find(id).Match(t => Success(Listed(t)), ControlReply.Fail),
             // Read-only, so the manager and the assistants may run it too. Every open task's merge asks, then one repo's.
             ["merge-commands"] => MergeCommandsReply(service, ""),
@@ -840,6 +843,39 @@ public sealed partial class RemoteControl
     // session that needs the history is sent to `task show` by its first message (ClaudeStart.CarryOn).
     object Describe(TaskItem task) => Describe(task, withText: _ => false);
 
+    // A RECURRING TASK'S HISTORY IS CUT TO ITS LATEST PART (Deskbar-reports #189). Every run adds a session and a few status
+    // changes and nothing ever takes them off, so an hourly task had 103 ended sessions (18 KB) and 206 status changes
+    // (36 KB) around a thread of 2 KB. The calling agent's output was cut off before the thread, and every run paid for the
+    // rest. So each reply prints every live session, the last EndedShown ended ones and, in `show` and `list`, the last
+    // StatusLogShown changes. `sessionsLeftOut` and `statusLogLeftOut` say how many are missing and how to get them, and
+    // are null when nothing is. `task show <id> --all` prints everything. The board itself keeps everything.
+    const int EndedShown = 5;
+    const int StatusLogShown = 20;
+
+    // The live sessions and the latest ended ones, in the task's own order. Latest by when each ended: a session that
+    // joined long ago and ended last is still the one to look at.
+    static IReadOnlyList<TaskSession> SessionsShown(TaskItem task)
+    {
+        var latest = task.Sessions.Where(s => !s.IsLive).OrderByDescending(s => s.Ended.Value).Take(EndedShown).ToArray();
+        return task.Sessions.Where(s => s.IsLive || latest.Any(l => ReferenceEquals(l, s))).ToArray();
+    }
+
+    // "98 earlier ended sessions; task show d4c973c5 --all prints them", or null when none is left out.
+    static string? LeftOut(TaskItem task, int count, string what) =>
+        count > 0 ? $"{count} earlier {what}{(count == 1 ? "" : "s")}; task show {task.Id.ToString()[..8]} --all prints everything" : null;
+
+    // WHAT `TASK STATUS-LINE` AND `TASK DONE` ANSWER (Deskbar-reports #189): the task named, and the fields the command can
+    // have changed. A session runs status-line many times a run and already knows its task, whose description alone can be
+    // several KB. `task show` has the rest.
+    static object Progress(TaskItem task) => new
+    {
+        id = task.Id,
+        title = task.Title,
+        status = StatusName(task.Status),
+        statusLine = task.StatusLine,
+        updatedAt = task.UpdatedAt,
+    };
+
     // WHY A TASK WAITS TO START (task 0a64f87a). A start or resume with no free slot waits in ClaudeSessions' queue, in
     // memory, and the task keeps its status (a started backlog task stays in the backlog until its session joins). The
     // only trace on the task is the status line Deskbar writes, "Waits to start: " or "Waits to resume: " and the reason
@@ -882,18 +918,21 @@ public sealed partial class RemoteControl
     // `task show` alone carries the status log (Deskbar task 7cbffc3d): `task join` and the session forms print the task
     // on every call, and a long-lived task's history would cost tokens there for nothing.
     // So it is added here, after the rest, rather than printed as null everywhere else.
-    object Listed(TaskItem task)
+    // Cut to its latest changes unless `all` (see "A RECURRING TASK'S HISTORY" above).
+    object Listed(TaskItem task, bool all = false)
     {
-        var shown = System.Text.Json.JsonSerializer.SerializeToNode(Describe(task, withText: _ => true), Json)!.AsObject();
-        shown["statusLog"] = System.Text.Json.JsonSerializer.SerializeToNode(StatusLogOf(task), Json);
+        var shown = System.Text.Json.JsonSerializer.SerializeToNode(Describe(task, withText: _ => true, all), Json)!.AsObject();
+        var log = all ? task.StatusLog : task.StatusLog.TakeLast(StatusLogShown).ToArray();
+        shown["statusLogLeftOut"] = LeftOut(task, task.StatusLog.Count - log.Count, "status change");
+        shown["statusLog"] = System.Text.Json.JsonSerializer.SerializeToNode(StatusLogOf(log), Json);
         return shown;
     }
 
     // Every status change with who did it and why (Deskbar task 7cbffc3d, StatusChange): by is you, claude, manager,
     // command or deskbar, null when nobody was named (every change logged before this existed); session is the Claude
     // session's id; why is markdown, its image paths made absolute like a comment's.
-    object[] StatusLogOf(TaskItem task) =>
-        task.StatusLog.Select(c => (object)new
+    object[] StatusLogOf(IEnumerable<StatusChange> log) =>
+        log.Select(c => (object)new
         {
             at = c.At,
             from = StatusName(c.From),
@@ -905,7 +944,7 @@ public sealed partial class RemoteControl
 
     object Joined(TaskItem task) => Describe(task, withText: c => c.Settled.HasNoValue);
 
-    object Describe(TaskItem task, Func<TaskComment, bool> withText) => new
+    object Describe(TaskItem task, Func<TaskComment, bool> withText, bool all = false) => new
     {
         id = task.Id,
         title = task.Title,
@@ -924,7 +963,9 @@ public sealed partial class RemoteControl
         // hosted and endedByYou (Deskbar task a72cc5e5): "live: false" alone did not let the manager tell a session a comment
         // still reaches (one of this PC, resumed with it; one on the other PC whose server still keeps it) from one nothing
         // reaches (ended by the user, CommentWake.EndedByUserNote; on the other PC and no longer kept there, HostedEndedNote).
-        sessions = task.Sessions.Select(s => new { id = s.Id, folder = s.Folder, live = s.IsLive, hosted = s.Hosted, endedByYou = s.EndedByUser }).ToArray(),
+        // Only the latest ended ones unless `all` (see "A RECURRING TASK'S HISTORY" above).
+        sessionsLeftOut = all ? null : LeftOut(task, task.Sessions.Count - SessionsShown(task).Count, "ended session"),
+        sessions = (all ? task.Sessions : SessionsShown(task)).Select(s => new { id = s.Id, folder = s.Folder, live = s.IsLive, hosted = s.Hosted, endedByYou = s.EndedByUser }).ToArray(),
         comments = task.Comments.Count,
         updatedAt = task.UpdatedAt,
         important = task.Important,
