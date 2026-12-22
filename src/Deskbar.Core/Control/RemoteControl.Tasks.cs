@@ -1095,7 +1095,7 @@ public sealed partial class RemoteControl
     // `seal`, read at the moment the session takes the task.
     static System.Text.Json.Nodes.JsonObject Sealed(System.Text.Json.Nodes.JsonObject json, TaskItem task)
     {
-        json["seal"] = SessionBriefing.SealLine(task.Id);
+        json["seal"] = SessionBriefing.SealLine(task);
         return json;
     }
 
@@ -1318,8 +1318,13 @@ public sealed partial class RemoteControl
         .Match(g => TaskChange(service, id, t => goalService.LinkTask(t.Id, g)), ControlReply.Fail);
 
     // The reply is the task as it was, since it is gone afterwards.
+    // Only by the task's own id: an old id leads Find to the task that took the deleted one's place (TaskItem.FormerIds),
+    // and a delete sent twice would then take that one too, for good.
     ControlReply TaskDelete(TaskService service, string id) =>
         service.Board.Find(id)
+            .Bind(task => task.Id.ToString().StartsWith(id.Trim(), StringComparison.OrdinalIgnoreCase)
+                ? Result.Success(task)
+                : Result.Failure<TaskItem>($"Task {id.Trim()} is already deleted; its session's task is now {task.Id.ToString()[..8]}. Name that id to delete it."))
             .Bind(task => service.Delete(task.Id).Map(() => task))
             .Match(task => Success(Describe(task)), ControlReply.Fail);
 

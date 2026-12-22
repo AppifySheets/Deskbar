@@ -1138,9 +1138,7 @@ public sealed class RemoteHosting : IDisposable
     // ended one is resumed by a comment. None for any other session.
     Maybe<HostedSession> Known(Guid taskId, string sessionId)
     {
-        lock (gate)
-            return book.Of(taskId).Where(s => s.State != HostedState.Refused
-                && (s.SessionId == sessionId || s.ShortId is { Length: > 0 } sid && sessionId.StartsWith(sid, StringComparison.OrdinalIgnoreCase)));
+        lock (gate) return book.Of(taskId, sessionId);
     }
 
     /// <summary>Whether a listed session is one this PC hosts (the keeper's adoption exclusion).</summary>

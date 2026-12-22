@@ -1038,6 +1038,16 @@ public sealed class HostedStarts : IDisposable
     // it, so one server's records never end another's sessions.
     void Rows(Guid server, HostedRows rows)
     {
+        // A session whose task was deleted and made anew here is still filed under the old id there (TaskItem.FormerIds):
+        // its row is read as the new task's, or its end and its resumes would name no task. Not when the server has a row
+        // for the new task already (it was started again there): that one is the newer.
+        rows = rows with
+        {
+            Rows = rows.Rows.Select(row => tasks.Board.NowCalled(row.TaskId, row.SessionId) is var called
+                    && called != row.TaskId && !rows.Rows.Any(r => r.TaskId == called)
+                ? row with { TaskId = called }
+                : row).ToValueList(),
+        };
         // The last call's moment rebuilt in this PC's time from its age (HostedWarmth.LastAgoMs): keep-warm judges it against
         // this PC's clock, and a server a few minutes off would otherwise make every round late or early.
         rows = rows with

@@ -123,6 +123,13 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
 
     public Maybe<HostedSession> Of(Guid taskId) => Sessions.FirstOrDefault(s => s.TaskId == taskId).AsMaybe();
 
+    // The record of a session a client asks about, not a refused one. By its task, and when that finds nothing by the
+    // session's full id alone: the client's task may have been deleted and made anew for the session under another id
+    // (TaskItem.FormerIds, Deskbar-reports #181), while the record keeps the id the start named.
+    public Maybe<HostedSession> Of(Guid taskId, string sessionId) =>
+        Of(taskId).Where(s => s.State != HostedState.Refused && Names(s, sessionId))
+            .Or(() => Sessions.FirstOrDefault(s => s.State != HostedState.Refused && s.SessionId == sessionId).AsMaybe());
+
     // Whether a StartHosted for this task should start anything: only when there is no record, or the record is over.
     public bool WantsStart(Guid taskId) =>
         Of(taskId).Match(s => s.State is HostedState.Ended or HostedState.Refused, () => true);

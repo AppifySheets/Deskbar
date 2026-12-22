@@ -1074,6 +1074,23 @@ public partial class RemoteControlTaskTests
         Assert.Empty(tasks.Board.Tasks);
     }
 
+    // An id of a deleted task shows the task that took its place for its session, but never deletes it (TaskItem.FormerIds).
+    [Fact]
+    public void A_deleted_tasks_id_shows_its_successor_and_deletes_nothing()
+    {
+        var manager = Started();
+        var gone = tasks.Create("Code mismatch", Maybe<Guid>.None, tasks.NewSession("s9", "C:\\repos")).Value.Id.ToString();
+        Assert.Equal(ControlReply.Ok, Run(manager, "task", "delete", gone).ExitCode);
+        var heir = tasks.Create("Code mismatch", Maybe<Guid>.None, tasks.NewSession("s9", "C:\\repos")).Value.Id;
+
+        Assert.Equal(heir, Json(Run(manager, "task", "show", gone)).GetProperty("id").GetGuid());
+        var again = Run(manager, "task", "delete", gone);
+
+        Assert.Equal(ControlReply.Failed, again.ExitCode);
+        Assert.Contains(heir.ToString()[..8], again.Output);
+        Assert.Equal(heir, Only.Id);
+    }
+
     [Fact]
     public void Unknown_id_fails()
     {

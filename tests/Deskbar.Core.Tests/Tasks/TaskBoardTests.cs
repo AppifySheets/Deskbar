@@ -1011,6 +1011,21 @@ public class TaskBoardTests
         Assert.Single(created.Tasks);
     }
 
+    // The placeholder's id was in the session's prompts already, so it leads to the task the session went to
+    // (Deskbar-reports #181). That task keeps its own seal: its briefing or join reply names it.
+    [Fact]
+    public void The_id_of_an_adopted_task_that_went_leads_to_the_task_its_session_joined()
+    {
+        var adopted = TaskBoard.Empty.AdoptSession(Agent("s1", "Stray"), ws, clock, id1).Value.Board;
+
+        var joined = Note(adopted, id2, ws).Join(id2, Session("s1"), clock).Value;
+        Assert.Equal(id2, joined.Find(id1.ToString()).Value.Id);
+        Assert.Equal(id2, Get(joined, id2).SealedAs);
+
+        var created = adopted.Create("Its own task", ws, Session("s1"), clock, id3).Value.Board;
+        Assert.Equal(id3, created.Find(id1.ToString()).Value.Id);
+    }
+
     [Fact]
     public void An_adopted_task_with_a_comment_is_kept_when_its_session_leaves()
     {

@@ -569,4 +569,18 @@ public class HostedTests
         Assert.Equal(start, LinkJson.Read(LinkJson.Write(start)).Value);
         Assert.Equal(rows, LinkJson.Read(LinkJson.Write(rows)).Value);
     }
+
+    // The client's task was deleted and made anew for the session under another id (Deskbar-reports #181): the record is
+    // found by the session's full id. A refused record never is, nor another session's.
+    [Fact]
+    public void A_record_is_found_by_its_session_when_the_client_names_its_task_by_another_id()
+    {
+        HostedSession Record(string state) => new(Guid.NewGuid(), state, "abcd1234", "abcd1234-full", @"C:\repos", "Fix", null, DateTimeOffset.UnixEpoch);
+        var kept = Record(HostedState.Running);
+        var book = HostedBook.Empty.With(Record(HostedState.Refused)).With(kept);
+
+        Assert.Equal(kept, book.Of(kept.TaskId, "abcd1234-full").Value);
+        Assert.Equal(kept, book.Of(Guid.NewGuid(), "abcd1234-full").Value);
+        Assert.True(book.Of(Guid.NewGuid(), "other").HasNoValue);
+    }
 }

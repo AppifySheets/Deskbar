@@ -312,7 +312,7 @@ public sealed partial class ClaudeSessions
         var call = new KeepWarmDesk.Call(plan.Candidate.TaskId, session.Id, session.Folder, Resumed: false, scheduler.Now);
         keepWarm!.Begin(call);
         keepWarmInboxHad = false;
-        box.Deliver(session.Id, SessionBriefing.KeepWarm(plan.Candidate.TaskId)).Match(
+        box.Deliver(session.Id, plan.Candidate.Message).Match(
             () => Issued(plan, call, "through its waiter"),
             error =>
             {
@@ -337,7 +337,7 @@ public sealed partial class ClaudeSessions
         // As before every resume: a waiter orphaned by the session's ended process must not claim its inbox (task daeaa26c).
         retireWaiter(session.Id);
         Issued(plan, call, stopFirst ? "by a stop and a resume, it had no live waiter or no process" : "by a resume");
-        var message = SessionBriefing.KeepWarm(plan.Candidate.TaskId);
+        var message = plan.Candidate.Message;
         OffThread(async () =>
             {
                 // A stop that fails is no resume either: the session still runs, and a resume would start a copy beside it.

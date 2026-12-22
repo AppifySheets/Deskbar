@@ -337,6 +337,73 @@ public sealed class TaskServiceTests
         Assert.Single(s.Board.Tasks);
     }
 
+    // Deskbar-reports #181, #183, #184: a task deleted while its session runs comes back as a new task for that session
+    // (the keeper adopts it). The old id leads to the new task, which keeps the seal the session was briefed with, through
+    // a second delete too.
+    [Fact]
+    public void A_task_made_for_a_session_whose_task_was_deleted_takes_its_place()
+    {
+        var s = NewService();
+        var agent = new ClaudeAgent("s9", Maybe<string>.None, @"C:\repos\TaskSpaces", true, false, "Fix the strip");
+        var first = s.AddNote("code mismatch", ws).Value;
+        Assert.True(s.Join(first.Id, s.NewSession("s9", @"C:\repos\TaskSpaces")).IsSuccess);
+
+        Assert.True(s.Delete(first.Id).IsSuccess);
+        Assert.True(s.Board.Find(first.Id.ToString()).IsFailure);
+        var second = s.Adopt(agent, ws).Value;
+
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.Equal(second.Id, s.Board.Find(first.Id.ToString()).Value.Id);
+        Assert.Equal(first.Id, second.SealedAs);
+        Assert.Equal(second, store.Stored.Tasks.Single());
+
+        Assert.True(s.Delete(second.Id).IsSuccess);
+        var third = s.Create("Code mismatch, again", ws, s.NewSession("s9", @"C:\repos\TaskSpaces")).Value;
+
+        Assert.Equal([second.Id, first.Id], third.FormerIds);
+        Assert.Equal(first.Id, s.Board.Tasks.Single().SealedAs);
+    }
+
+    // The session went on to another task after the delete, so a task it makes later is not the deleted one's heir; and a
+    // session that had already moved off the task before the delete is not remembered at all.
+    [Fact]
+    public void A_deleted_tasks_place_is_not_taken_by_other_work()
+    {
+        var s = NewService();
+        var gone = s.Create("Deleted", ws, s.NewSession("s9", @"C:\repos\TaskSpaces")).Value;
+        var other = s.AddNote("Other work", ws).Value;
+        Assert.True(s.Delete(gone.Id).IsSuccess);
+        Assert.True(s.Join(other.Id, s.NewSession("s9", @"C:\repos\TaskSpaces")).IsSuccess);
+
+        var made = s.Create("Third thing", ws, s.NewSession("s9", @"C:\repos\TaskSpaces")).Value;
+
+        Assert.Empty(made.FormerIds);
+        Assert.True(made.SealId.HasNoValue);
+
+        Assert.True(s.Delete(other.Id).IsSuccess);
+        Assert.True(s.Delete(made.Id).IsSuccess);
+        Assert.Equal([made.Id], s.Create("Fourth", ws, s.NewSession("s9", @"C:\repos\TaskSpaces")).Value.FormerIds);
+    }
+
+    // A session that worked on another task before the deleted one is known to the board all along; its next task is still
+    // the deleted one's heir. A paired server's row under the old id is read as the heir's, for that session only.
+    [Fact]
+    public void An_earlier_task_does_not_keep_the_deleted_ones_place_from_being_taken()
+    {
+        var s = NewService();
+        var session = s.NewSession("s9", @"C:\repos\TaskSpaces");
+        var earlier = s.Create("Earlier", ws, session).Value;
+        var gone = s.Create("Deleted", ws, session).Value;
+        Assert.True(s.Delete(gone.Id).IsSuccess);
+
+        var heir = s.Create("Deleted, again", ws, session).Value;
+
+        Assert.Equal([gone.Id], heir.FormerIds);
+        Assert.Equal(heir.Id, s.Board.NowCalled(gone.Id, "s9"));
+        Assert.Equal(gone.Id, s.Board.NowCalled(gone.Id, "s1"));
+        Assert.Equal(earlier.Id, s.Board.NowCalled(earlier.Id, "s9"));
+    }
+
     // Stalled tasks (spec 2026-11-23-stalled-claude-tasks-design.md): the service keeps the quiet clock between polls,
     // saves only when a task changed hands, and says so in the trace.
     [Fact]

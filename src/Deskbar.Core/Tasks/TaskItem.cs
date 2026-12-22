@@ -1124,6 +1124,26 @@ public sealed record TaskItem(
     /// </summary>
     public bool MoveOffered { get; init; }
 
+    /// <summary>
+    /// The ids of tasks that are gone and whose session works on this one now, the latest first (Deskbar-reports #181,
+    /// #183, #184). Two things put one here: the user deleted a task while its session ran, and Deskbar (or the session)
+    /// made this task for that session; or the placeholder Deskbar had made for a session went when it joined this task
+    /// (TaskBoard.WithoutSessionElsewhere). TaskBoard.Find reads them, so an id a session, a link or a pull request still
+    /// carries leads here instead of to "No task with id". An init property, stored as an optional `formerIds` array;
+    /// absent in a file means none.
+    /// </summary>
+    public IReadOnlyList<Guid> FormerIds { get; init; } = [];
+
+    /// <summary>
+    /// The deleted task whose keep-warm seal this one carries, or none for its own (KeepWarmSeal). Set only on a task that
+    /// took a deleted one's place: its session was briefed with that task's seal, and a round with any other seal is one
+    /// it was told to ignore. An init property, stored as an optional `sealId`; absent in a file means its own.
+    /// </summary>
+    public Maybe<Guid> SealId { get; init; }
+
+    /// <summary>The id the keep-warm seal is made from: the task's own, or the one it took over (<see cref="SealId"/>).</summary>
+    public Guid SealedAs => SealId.GetValueOrDefault(Id);
+
     /// <summary>A closed task that duplicates another: the views call it "Duplicate", not "Closed".</summary>
     public bool IsDuplicate => Status == TaskStatus.Closed && DuplicateOf.HasValue;
 

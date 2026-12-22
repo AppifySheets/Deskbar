@@ -142,7 +142,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     public Result<(TaskBoard Board, TaskItem Task)> Create(string title, Maybe<Guid> workspace, TaskSession session, DateTimeOffset now, Guid newId) =>
         CleanTitle(title).Map(clean =>
             WithoutSessionElsewhere(session.Id, newId, now)
-                .WithAppended(NewTask(newId, clean, workspace, TaskStatus.InProgress, [session], now) with { Rank = TopRank(Quadrant.IV, newId), Assignee = Assignee.Claude }));
+                .WithAppended(NewTask(newId, clean, workspace, TaskStatus.InProgress, [session], now) with
+                {
+                    Rank = TopRank(Quadrant.IV, newId), Assignee = Assignee.Claude, FormerIds = IdsLeftBy(session.Id, newId),
+                }));
 
     // --- what a session does -----------------------------------------------------------------------
 
@@ -3337,16 +3340,35 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             .Bind(task => Group(task.Quadrant).Select((t, i) => (t.Id, Position: i + 1)).TryFirst(x => x.Id == id))
             .Map(x => x.Position);
 
-    /// <summary>Looks a task up by full id or by a unique prefix of at least four characters.</summary>
+    /// <summary>
+    /// Looks a task up by full id or by a unique prefix of at least four characters. An id no task has now leads to the
+    /// task that took its place (<see cref="TaskItem.FormerIds"/>); a task's own id always wins over a former one.
+    /// </summary>
     public Result<TaskItem> Find(string idOrPrefix) =>
         (idOrPrefix ?? "").Trim() is var text && text.Length >= MinPrefix
-            ? Tasks.Where(t => t.Id.ToString().StartsWith(text, StringComparison.OrdinalIgnoreCase)).ToArray() switch
-            {
-                [var only] => only,
-                [] => Result.Failure<TaskItem>(NoTask(text)),
-                _ => Result.Failure<TaskItem>($"'{text}' matches several tasks")
-            }
+            ? Matching(t => Names(t.Id, text)) is { Count: > 0 } own ? Only(own, text)
+                : Only(Matching(t => t.FormerIds.Any(id => Names(id, text))), text)
             : Result.Failure<TaskItem>(NoTask(text));
+
+    /// <summary>
+    /// The id a session's task goes by now, for an id a paired server still files the session under (HostedStarts.Rows):
+    /// that id while a task has it, else the task that took its place with this session on it, else the id as given.
+    /// </summary>
+    public Guid NowCalled(Guid id, string? sessionId) =>
+        Tasks.Any(t => t.Id == id) ? id
+        : Tasks.TryFirst(t => t.FormerIds.Contains(id) && t.Sessions.Any(s => s.Id == sessionId)).Match(t => t.Id, () => id);
+
+    IReadOnlyList<TaskItem> Matching(Func<TaskItem, bool> named) => Tasks.Where(named).ToArray();
+
+    static bool Names(Guid id, string prefix) => id.ToString().StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+
+    static Result<TaskItem> Only(IReadOnlyList<TaskItem> found, string text) =>
+        found switch
+        {
+            [var only] => only,
+            [] => Result.Failure<TaskItem>(NoTask(text)),
+            _ => Result.Failure<TaskItem>($"'{text}' matches several tasks")
+        };
 
     // --- helpers -----------------------------------------------------------------------------------
 
@@ -3529,7 +3551,12 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         new(Tasks
             // Final review, finding 1: an adopted task that has subtasks stays. A subtask is something added to it, and
             // dropping the parent would leave its subtasks naming nothing and lose the context they are briefed from.
-            .Where(t => !(t.Id != except && t.IsOpen && LiveOn(t, sessionId) && OnlyAdoptedFor(t, sessionId) && !Tasks.Any(c => c.ParentId == t.Id)))
+            .Where(t => !GoesWith(t, sessionId, except))
+            // The placeholder's id leads to the task its session joined (TaskItem.FormerIds). Create adds them itself: its
+            // task is not on the board yet here.
+            .Select(t => t.Id == except && IdsLeftBy(sessionId, except) is { Count: > 0 } left
+                ? t with { FormerIds = left.Concat(t.FormerIds).Where(id => id != t.Id).Distinct().ToArray() }
+                : t)
             .Select(t => t.Id != except && t.IsOpen && LiveOn(t, sessionId)
                 ? t with
                 {
@@ -3591,6 +3618,28 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         Tasks.TryFirst(t => t.Id == taskId)
             .Bind(task => task.Sessions.Where(s => !s.Replaced).OrderByDescending(s => s.Joined).TryFirst())
             .Bind(latest => latest.Moved ? MovedTo(taskId, latest.Id) : Maybe<TaskItem>.None);
+
+    // Whether the session's move to `except` deletes this task: the placeholder Deskbar made for it (WithoutSessionElsewhere).
+    bool GoesWith(TaskItem task, string sessionId, Guid except) =>
+        task.Id != except && task.IsOpen && LiveOn(task, sessionId) && OnlyAdoptedFor(task, sessionId) && !Tasks.Any(c => c.ParentId == task.Id);
+
+    // The ids that would name nothing once the session is on `except`: those placeholders' own and the ones they replaced.
+    IReadOnlyList<Guid> IdsLeftBy(string sessionId, Guid except) =>
+        Tasks.Where(t => GoesWith(t, sessionId, except)).SelectMany(t => t.FormerIds.Prepend(t.Id)).Distinct().ToArray();
+
+    /// <summary>
+    /// The task as the one that took a deleted task's place for its session (TaskService.Delete): the deleted id, and the
+    /// ids that task had before, lead to it, and it carries the seal the session was briefed with.
+    /// </summary>
+    public (TaskBoard Board, TaskItem Task) InPlaceOf(TaskItem task, TaskItem deleted)
+    {
+        var heir = task with
+        {
+            FormerIds = task.FormerIds.Concat(deleted.FormerIds.Prepend(deleted.Id)).Distinct().ToArray(),
+            SealId = deleted.SealedAs,
+        };
+        return (Replaced(heir), heir);
+    }
 
     // The task holds nothing but this session: adopted for it, no other session, no comment.
     static bool OnlyAdoptedFor(TaskItem task, string sessionId) =>
