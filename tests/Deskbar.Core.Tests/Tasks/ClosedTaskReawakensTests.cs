@@ -67,7 +67,7 @@ public sealed class ClosedTaskReawakensTests
         var task = Task(service, id);
         Assert.Equal(TaskStatus.InProgress, task.Status);
         Assert.True(task.Assignee.IsClaude);
-        Assert.Equal("colleague-login answered on backend-tasks#16; Claude picks it up next.", task.StatusLine);
+        Assert.Equal("colleague-login answered on backend-tasks issue #16; Claude picks it up next.", task.StatusLine);
         Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown == TaskIssues.ReawakenedNote(Issue16));
         Assert.Contains(task.Comments, c => c.Markdown.Contains("It fails again since this morning."));
         var nudge = Assert.Single(nudges);
@@ -89,7 +89,7 @@ public sealed class ClosedTaskReawakensTests
         var (note, noteId, _) = Closed(session: false);
         note.IssueLooked(noteId, Issue16, Open(Comment(11, Colleague, "Still broken.")), Me);
         Assert.Equal(TaskStatus.Backlog, Task(note, noteId).Status);
-        Assert.Equal("New on backend-tasks#16 after you closed this", Task(note, noteId).StatusLine);
+        Assert.Equal("New on backend-tasks issue #16 after you closed this", Task(note, noteId).StatusLine);
 
         // The user ended its only session with End: nothing would pick the task up, so it does not say Claude will.
         var (ended, endedId, _) = Closed(arrange: (b, id) => b.EndedByUser(id, "s1", ClosedAt).Value);
