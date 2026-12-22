@@ -3145,10 +3145,12 @@ public partial class App : Application
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
         // Every resume these sessions run (the keeper's, a comment's wake, a move back to this PC) that Claude Code refuses
         // as untrusted writes the folder's yes again and retries once (TrustRetryingCli, task 528da72f); starts pass through.
+        // Around it, a start's or resume's message too long for a command line goes through a file (LongMessageCli, Deskbar-reports #178).
         claudeSessions = new ClaudeSessions(tasks!, manager,
-            new TrustRetryingCli(new Deskbar.Windows.Claude.ClaudeCli(),
-                folder => Deskbar.Hosting.ClaudeTrustFile.Accept(Deskbar.Hosting.ClaudeTrustFile.DefaultPath, folder),
-                ClickTrace.On ? ClickTrace.Write : null),
+            new LongMessageCli(new TrustRetryingCli(new Deskbar.Windows.Claude.ClaudeCli(),
+                    folder => Deskbar.Hosting.ClaudeTrustFile.Accept(Deskbar.Hosting.ClaudeTrustFile.DefaultPath, folder),
+                    ClickTrace.On ? ClickTrace.Write : null),
+                AppPaths.NewStateDir, ClickTrace.On ? ClickTrace.Write : null),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             folder => (EditorFolder.Best(folder, manager.KnownWindows
                     .Where(EditorFolder.IsEditor)
@@ -3250,7 +3252,10 @@ public partial class App : Application
         // The server role lives in Deskbar.Hosting, shared with the Linux host (design 2026-12-12-linux-session-host): it reads
         // this app's settings through WorkspaceHostSettings and compares folders by Windows' rules (HostPaths.Windows).
         remoteHosting = new Deskbar.Hosting.RemoteHosting(hostSettings,
-            Deskbar.Core.Control.HostPaths.Windows(Deskbar.Windows.Control.LongPath.Of), remoteLink!, new Deskbar.Windows.Claude.ClaudeCli(),
+            Deskbar.Core.Control.HostPaths.Windows(Deskbar.Windows.Control.LongPath.Of), remoteLink!,
+            // Its starts do not go through claudeSessions' CLI, so they get the file for a long message here: the resume of a
+            // session moved to this PC carries the words it had not read (LongMessageCli, Deskbar-reports #178).
+            new LongMessageCli(new Deskbar.Windows.Claude.ClaudeCli(), AppPaths.NewStateDir, ClickTrace.On ? ClickTrace.Write : null),
             new Deskbar.Windows.Claude.GitCli(), Path.Combine(AppPaths.NewStateDir, "remote"), claudeSessions.LiveRead,
             claudeSessions.BusyHold, ClickTrace.Write,
             // Its rows say whether its permission card is in effect, so the client knows a hosted dialog's card will come.
