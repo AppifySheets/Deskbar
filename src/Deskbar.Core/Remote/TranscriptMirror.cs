@@ -1,6 +1,7 @@
 using System.IO;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Domain;
+using Deskbar.Core.Tasks;
 
 namespace Deskbar.Core.Remote;
 
@@ -11,7 +12,8 @@ namespace Deskbar.Core.Remote;
 // of its steps, its Terminal tab had nothing to draw and its cost was nothing. Claude Code's .jsonl transcripts only grow, so
 // the client asks for what it does not have yet (TranscriptWant, the length of each file it holds) and the server answers
 // with the bytes past those lengths (TranscriptParts). Subagents' transcripts come along: Claude Code writes them beside the
-// session's own, under <session id>\subagents, and the page's progress panel and the cost read them there.
+// session's own, under <session id>\subagents (a Workflow run's agents one folder per run deeper, SubagentFiles), and the
+// page's progress panel and the cost read them there.
 //
 // The client keeps the files in the server's own layout, under one folder per server (HostedTranscripts in the app:
 // %LOCALAPPDATA%\Deskbar\remote\<server id>\projects\<project>\<session>.jsonl), so every reader that is handed the main
@@ -28,7 +30,6 @@ public static class TranscriptMirror
     // (LinkWire.MaxFrame) with the JSON around it. A long transcript catches up in several asks, one after another.
     public const int Budget = 384 * 1024;
 
-    const string Subagents = "subagents";
     const string Extension = ".jsonl";
 
     // Characters no path part may have, on any OS: Path.GetInvalidFileNameChars is only "/" and NUL on Linux, and the server
@@ -37,14 +38,18 @@ public static class TranscriptMirror
 
     /// <summary>
     /// Whether a file name from the server is one the client may write for this session: "&lt;project&gt;/&lt;session&gt;.jsonl",
-    /// or "&lt;project&gt;/&lt;session&gt;/subagents/&lt;name&gt;.jsonl", every part a plain name (no "..", no separator, no drive).
+    /// "&lt;project&gt;/&lt;session&gt;/subagents/&lt;name&gt;.jsonl", or a Workflow agent's
+    /// "&lt;project&gt;/&lt;session&gt;/subagents/workflows/&lt;run id&gt;/&lt;name&gt;.jsonl", every part a plain name (no "..", no
+    /// separator, no drive).
     /// </summary>
     public static bool IsSafe(string file, string sessionId) =>
         Plain(sessionId) && file.Split('/') switch
         {
             [var project, var main] => Plain(project) && main == sessionId + Extension,
-            [var project, var session, Subagents, var name] =>
+            [var project, var session, SubagentFiles.Folder, var name] =>
                 Plain(project) && session == sessionId && Plain(name) && name.EndsWith(Extension, StringComparison.Ordinal),
+            [var project, var session, SubagentFiles.Folder, SubagentFiles.Workflows, var run, var name] =>
+                Plain(project) && session == sessionId && Plain(run) && Plain(name) && name.EndsWith(Extension, StringComparison.Ordinal),
             _ => false,
         };
 
@@ -74,20 +79,25 @@ public static class TranscriptMirror
 
     /// <summary>
     /// The session's files, as names under the projects folder (the folder above the main transcript's project folder): the
-    /// main transcript first, then its subagents' in name order. Only files that exist.
+    /// main transcript first, then its subagents' in name order, and its Workflow agents' when <paramref name="workflows"/>
+    /// says the client takes them (TranscriptWant.Workflows). Only files that exist.
     /// </summary>
-    public static IReadOnlyList<(string File, string Path)> FilesOf(string mainPath, string sessionId)
+    public static IReadOnlyList<(string File, string Path)> FilesOf(string mainPath, string sessionId, bool workflows)
     {
-        var projectFolder = Path.GetDirectoryName(mainPath) ?? "";
-        var project = Path.GetFileName(projectFolder);
+        var project = Path.GetFileName(Path.GetDirectoryName(mainPath) ?? "");
         var main = File.Exists(mainPath) ? [($"{project}/{sessionId}{Extension}", mainPath)] : Array.Empty<(string, string)>();
-        var subagentFolder = Path.Combine(projectFolder, sessionId, Subagents);
-        var subagents = Directory.Exists(subagentFolder)
-            ? Directory.EnumerateFiles(subagentFolder, "*" + Extension)
-                .Select(path => ($"{project}/{sessionId}/{Subagents}/{Path.GetFileName(path)}", path))
-                .OrderBy(f => f.Item1, StringComparer.Ordinal)
-            : Enumerable.Empty<(string, string)>();
+        var subagents = Helpers(mainPath)
+            .Where(f => workflows || !f.File.Contains($"/{SubagentFiles.Folder}/{SubagentFiles.Workflows}/", StringComparison.Ordinal))
+            .OrderBy(f => f.File, StringComparer.Ordinal);
         return main.Concat(subagents).Where(f => IsSafe(f.Item1, sessionId)).ToList();
+    }
+
+    // The helper agents' files of the session with this main transcript, each with its name under the projects folder ("/"
+    // between the parts). The main transcript need not exist.
+    static IEnumerable<(string File, string Path)> Helpers(string mainPath)
+    {
+        var root = Path.GetDirectoryName(Path.GetDirectoryName(mainPath)) ?? "";
+        return SubagentFiles.Of(mainPath).Select(path => (Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/'), path));
     }
 
     /// <summary>
@@ -101,7 +111,7 @@ public static class TranscriptMirror
         var parts = new List<TranscriptPart>();
         var left = (long)budget;
         var more = false;
-        foreach (var (file, path) in FilesOf(mainPath, want.SessionId))
+        foreach (var (file, path) in FilesOf(mainPath, want.SessionId, want.Workflows))
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
             var length = stream.Length;
@@ -135,12 +145,9 @@ public static class TranscriptMirror
             {
                 var name = Path.GetFileName(project);
                 var main = Path.Combine(project, sessionId + Extension);
-                var subagents = Path.Combine(project, sessionId, Subagents);
                 return (File.Exists(main) ? [new TranscriptHave($"{name}/{sessionId}{Extension}", new FileInfo(main).Length)] : Array.Empty<TranscriptHave>())
-                    .Concat(Directory.Exists(subagents)
-                        ? Directory.EnumerateFiles(subagents, "*" + Extension)
-                            .Select(path => new TranscriptHave($"{name}/{sessionId}/{Subagents}/{Path.GetFileName(path)}", new FileInfo(path).Length))
-                        : []);
+                    .Concat(Helpers(main).Where(f => IsSafe(f.File, sessionId))
+                        .Select(f => new TranscriptHave(f.File, new FileInfo(f.Path).Length)));
             })
             .ToList();
     }

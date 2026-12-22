@@ -32,7 +32,7 @@ public sealed class TranscriptMirrorTests : IDisposable
     // One ask and its answer applied, as the client does it; the answer is returned for its More.
     TranscriptParts Sync(int budget = TranscriptMirror.Budget)
     {
-        var want = new TranscriptWant(Guid.NewGuid(), task, Session, [.. TranscriptMirror.HaveIn(Mirror, Session)]);
+        var want = new TranscriptWant(Guid.NewGuid(), task, Session, [.. TranscriptMirror.HaveIn(Mirror, Session)]) { Workflows = true };
         var answer = TranscriptMirror.Read(want, Main, budget);
         Assert.Null(answer.Error);
         answer.Parts.ToList().ForEach(part => Assert.True(TranscriptMirror.Apply(Mirror, Session, part).IsSuccess));
@@ -63,6 +63,36 @@ public sealed class TranscriptMirrorTests : IDisposable
         var third = Sync();
         Assert.Empty(third.Parts);
         Assert.False(third.More);
+    }
+
+    // Deskbar task fa05e53b: a Workflow's agents write one folder per run deeper than a subagent does.
+    [Fact]
+    public void A_workflow_runs_agents_arrive_and_then_only_what_was_appended()
+    {
+        Append(Main, "{\"a\":1}\n");
+        Append(Subagent(Path.Combine("workflows", "wf_1", "agent-w.jsonl")), "{\"w\":1}\n");
+
+        Sync();
+        Assert.Equal("{\"w\":1}\n", Mirrored(Project, Session, "subagents", "workflows", "wf_1", "agent-w.jsonl"));
+
+        Append(Subagent(Path.Combine("workflows", "wf_1", "agent-w.jsonl")), "{\"w\":2}\n");
+        Assert.Equal(8, Assert.Single(Sync().Parts).Offset);
+        Assert.Equal("{\"w\":1}\n{\"w\":2}\n", Mirrored(Project, Session, "subagents", "workflows", "wf_1", "agent-w.jsonl"));
+        Assert.Empty(Sync().Parts);
+    }
+
+    // An older client refuses a Workflow agent's name, and one refused name holds off the session's whole mirror, so it is
+    // sent only to a client that says it takes them.
+    [Fact]
+    public void An_older_client_is_not_sent_workflow_agents()
+    {
+        Append(Main, "{\"a\":1}\n");
+        Append(Subagent("agent-x.jsonl"), "{\"s\":1}\n");
+        Append(Subagent(Path.Combine("workflows", "wf_1", "agent-w.jsonl")), "{\"w\":1}\n");
+        var older = (TranscriptWant)LinkJson.Read(LinkJson.Write(new TranscriptWant(Guid.NewGuid(), task, Session, [])).Replace(",\"workflows\":false", "")).Value;
+
+        Assert.Equal([$"{Project}/{Session}.jsonl", $"{Project}/{Session}/subagents/agent-x.jsonl"],
+            TranscriptMirror.Read(older, Main).Parts.Select(p => p.File));
     }
 
     [Fact]
@@ -117,6 +147,11 @@ public sealed class TranscriptMirrorTests : IDisposable
     [Theory]
     [InlineData(Project + "/" + Session + ".jsonl", true)]
     [InlineData(Project + "/" + Session + "/subagents/agent-1.jsonl", true)]
+    [InlineData(Project + "/" + Session + "/subagents/workflows/wf_1/agent-1.jsonl", true)]
+    [InlineData(Project + "/" + Session + "/subagents/workflows/../agent-1.jsonl", false)]
+    [InlineData(Project + "/" + Session + "/subagents/workflows/wf_1/agent-1.txt", false)]
+    [InlineData(Project + "/" + Session + "/subagents/other/wf_1/agent-1.jsonl", false)]
+    [InlineData(Project + "/" + Session + "/subagents/workflows/wf_1/deeper/agent-1.jsonl", false)]
     [InlineData("../" + Session + ".jsonl", false)]
     [InlineData(Project + "/../" + Session + ".jsonl", false)]
     [InlineData("C:/" + Session + ".jsonl", false)]

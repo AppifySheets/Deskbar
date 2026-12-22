@@ -259,8 +259,8 @@ public sealed partial class UsageInvestigationActions : IDisposable
     }
 
     // Every session that wrote since `since`: its main transcript (<projects>\<project>\<session>.jsonl) with its
-    // subagents' (<project>\<session>\subagents\agent-*.jsonl) appended, since a subagent's calls are the session's spend
-    // too (ClaudeUsage's header); their lines are sidechain lines, which ClaudeTurns never takes for the session's turns.
+    // helper agents' (its subagents and its Workflow runs' agents, SubagentFiles) appended, since their calls are the session's
+    // spend too (ClaudeUsage's header); their lines are sidechain lines, which ClaudeTurns never takes for the session's turns.
     // A folder that cannot be listed, or a file that cannot be read, is left out.
     IReadOnlyList<(string SessionId, string Project, string Path, IReadOnlyList<string> Lines)> Transcripts(DateTimeOffset since)
     {
@@ -270,29 +270,21 @@ public sealed partial class UsageInvestigationActions : IDisposable
             .TapError(e => trace?.Invoke($"usage investigator: {projectsDir} not listed: {e}"))
             .GetValueOrDefault([]);
         return files
-            .Select(path => (Path: path, Owner: OwnerOf(path)))
+            .Select(path => (Path: path, Owner: SubagentFiles.OwnerOf(projectsDir, path)))
             .Where(f => f.Owner.HasValue)
             .GroupBy(f => f.Owner.Value.SessionId, StringComparer.OrdinalIgnoreCase)
             .Select(g =>
             {
-                // The main transcript first (it names the session's path in the tables), its subagents after it.
-                var ordered = g.OrderBy(f => f.Owner.Value.Subagent).ToList();
-                return (g.Key, ordered[0].Owner.Value.Project, ordered[0].Path,
-                    (IReadOnlyList<string>)ordered.SelectMany(f => keeper.LinesOf(f.Path)).ToList());
+                // The main transcript first (it names the session's path in the tables), its helpers after it. A session
+                // that only waited on its helpers since `since` has no main transcript in the listing: it is added then,
+                // because its turns say which wake the helpers' calls belong to.
+                var ordered = g.OrderBy(f => f.Owner.Value.Subagent).Select(f => (f.Path, f.Owner.Value.Project, f.Owner.Value.Subagent)).ToList();
+                var project = ordered[0].Project;
+                var main = Path.Combine(projectsDir, project, g.Key + ".jsonl");
+                var paths = (ordered[0].Subagent && File.Exists(main) ? [main] : Array.Empty<string>()).Concat(ordered.Select(f => f.Path)).ToList();
+                return (g.Key, project, paths[0], (IReadOnlyList<string>)paths.SelectMany(keeper.LinesOf).ToList());
             })
             .ToList();
-    }
-
-    // Which session a transcript belongs to, by where it lies under the projects folder; none for anything else.
-    Maybe<(string SessionId, string Project, bool Subagent)> OwnerOf(string path)
-    {
-        var parts = Path.GetRelativePath(projectsDir, path).Split(Path.DirectorySeparatorChar);
-        return parts switch
-        {
-            [var project, var file] => Maybe.From((Path.GetFileNameWithoutExtension(file), project, false)),
-            [var project, var session, "subagents", _] => Maybe.From((session, project, true)),
-            _ => Maybe<(string, string, bool)>.None,
-        };
     }
 
     // The session (step 3 of the header), once the digest is on the task. Its id goes on the record when the start finds
