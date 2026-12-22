@@ -331,9 +331,10 @@ public static class ClaudeChat
                         lane.EndRound();
                         lane.AddItem(new ChatMarker(IdOf(root, lane), ChatMarkerKind.Compacted, ClaudeTranscript.TimestampOf(root)));
                         break;
-                    // The end of a turn, with how many background subagents Claude Code still waits on (see Lane.TurnEnded).
+                    // The end of a turn, with how many background subagents and Workflow runs Claude Code still waits on (see
+                    // Lane.TurnEnded).
                     case "system" when Str(root, "subtype") == "turn_duration":
-                        lane.TurnEnded(Int(root, "pendingBackgroundAgentCount") ?? 0, ClaudeTranscript.TimestampOf(root));
+                        lane.TurnEnded(Int(root, "pendingBackgroundAgentCount") ?? 0, Int(root, "pendingWorkflowCount") ?? 0, ClaudeTranscript.TimestampOf(root));
                         break;
                     // A background job's report as it ARRIVES (task de58043b): Claude Code queues it here at once and writes
                     // it as a prompt only when Claude takes it, which may be a turn later. Only "enqueue" carries the text.
@@ -1026,6 +1027,10 @@ public static class ClaudeChat
         //     that never ran, so a count of 0 ends every subagent kept as running. And a new process (Session start lines,
         //     ChatBuilder.AddSessionStart) ends every job, since the old process took them with it; after a resume Claude
         //     Code also reports each as stopped.
+        // A WORKFLOW RUN (Deskbar task b67fb992, measured 2026-12-22 on a run of two agents, CLI 2.1.355) is one job, however
+        // many agents it starts: the main transcript names none of them. Its launch carries status "async_launched", taskId,
+        // runId, workflowName and summary; its report names the taskId like any other job's; and Claude Code counts it in
+        // pendingWorkflowCount, never in pendingBackgroundAgentCount, which that turn's end did not carry at all.
         // The step that launched a job says "in the background" while it runs and how it ended after.
         const int MaxBackground = 50;
         readonly Dictionary<string, Job> background = new(StringComparer.Ordinal);
@@ -1039,6 +1044,11 @@ public static class ClaudeChat
             {
                 "Agent" or "Task" when Text(result, "status") == "async_launched" && Text(result, "agentId") is { Length: > 0 } agent =>
                     new Job(agent, BackgroundKind.Agent, Text(result, "description") ?? step.Label, toolUseId, at) { Model = ModelName(Text(result, "resolvedModel")) },
+                "Workflow" when Text(result, "status") == "async_launched" && Text(result, "taskId") is { Length: > 0 } workflow =>
+                    new Job(workflow, BackgroundKind.Workflow, Text(result, "summary") ?? Text(result, "workflowName") ?? step.Label, toolUseId, at)
+                    {
+                        Run = Text(result, "runId") ?? "",
+                    },
                 "Bash" or "PowerShell" when Text(result, "backgroundTaskId") is { Length: > 0 } command =>
                     new Job(command, BackgroundKind.Command, step.Label, toolUseId, at),
                 "Monitor" when Text(result, "taskId") is { Length: > 0 } monitor =>
@@ -1134,12 +1144,18 @@ public static class ClaudeChat
             }, failed: status == "failed", at);
         }
 
-        /// <summary>Claude Code says how many subagents it still waits on at a turn's end; none means none runs.</summary>
-        public void TurnEnded(int pending, Maybe<DateTimeOffset> at)
+        /// <summary>Claude Code says how many subagents and how many Workflow runs it still waits on at a turn's end; none of a
+        /// kind means none of that kind runs.</summary>
+        public void TurnEnded(int pendingAgents, int pendingWorkflows, Maybe<DateTimeOffset> at)
         {
-            if (pending > 0) return;
-            // A copy of an old turn's end (see Seen) is older than a subagent launched since, which it does not end.
-            foreach (var job in background.Values.Where(j => j.Kind == BackgroundKind.Agent && !(at.HasValue && j.Since.HasValue && at.Value < j.Since.Value)).ToList())
+            bool NoneLeft(BackgroundKind kind) => kind switch
+            {
+                BackgroundKind.Agent => pendingAgents <= 0,
+                BackgroundKind.Workflow => pendingWorkflows <= 0,
+                _ => false,
+            };
+            // A copy of an old turn's end (see Seen) is older than a job launched since, which it does not end.
+            foreach (var job in background.Values.Where(j => NoneLeft(j.Kind) && !(at.HasValue && j.Since.HasValue && at.Value < j.Since.Value)).ToList())
                 Retire(job, Assumed, "finished", failed: false, at);
         }
 
@@ -1203,6 +1219,7 @@ public static class ClaudeChat
         {
             public string Model { get; init; } = "";
             public Maybe<DateTimeOffset> Until { get; init; }
+            public string Run { get; init; } = "";
             // Set once it has ended (Retire): how, the step's words for it, whether it failed, and when.
             public string EndedAs { get; init; } = "";
             public string Outcome { get; init; } = "";
@@ -1216,7 +1233,7 @@ public static class ClaudeChat
         {
             StepCount = stepCount,
             Background = background.Values.OrderBy(j => j.Since.GetValueOrDefault())
-                .Select(j => new BackgroundJob(j.Id, j.Kind, j.Label, j.Since) { Model = j.Model, Until = j.Until })
+                .Select(j => new BackgroundJob(j.Id, j.Kind, j.Label, j.Since) { Model = j.Model, Until = j.Until, Run = j.Run })
                 .ToList(),
         };
 
@@ -1403,20 +1420,22 @@ public sealed record ChatProgress(bool Working, Maybe<DateTimeOffset> Since, lon
     public override int GetHashCode() => HashCode.Combine(Working, Since, OutputTokens, Plan.Count, Background.Count);
 }
 
-/// <summary>What kind of work runs in the background: a subagent, a shell command, or a Monitor.</summary>
-public enum BackgroundKind { Agent, Command, Monitor }
+/// <summary>What kind of work runs in the background: a subagent, a shell command, a Monitor, or a Workflow run.</summary>
+public enum BackgroundKind { Agent, Command, Monitor, Workflow }
 
 /// <summary>
 /// One piece of work Claude started in the background and that has not reported back (task de58043b). <see cref="Id"/> is
 /// Claude Code's own (a subagent's agentId, a command's or Monitor's task id). <see cref="Label"/> is the subagent's
 /// description or the command's first words. For a subagent, <see cref="Model"/> is its model's family ("Sonnet"), and
 /// <see cref="Steps"/> and <see cref="Doing"/> come from its own transcript (ClaudeChatReader): how many steps it has taken
-/// and the one under way, null between steps. <see cref="Until"/> is when a Monitor times out, if it does.
+/// and the one under way, null between steps. <see cref="Until"/> is when a Monitor times out, if it does. <see cref="Run"/>
+/// is a Workflow's run id, the name of the folder its agents write in (SubagentFiles), "" for any other job.
 /// </summary>
 public sealed record BackgroundJob(string Id, BackgroundKind Kind, string Label, Maybe<DateTimeOffset> Since)
 {
     public string Model { get; init; } = "";
     public Maybe<DateTimeOffset> Until { get; init; }
+    public string Run { get; init; } = "";
     public int Steps { get; init; }
     public ChatStep? Doing { get; init; }
 }

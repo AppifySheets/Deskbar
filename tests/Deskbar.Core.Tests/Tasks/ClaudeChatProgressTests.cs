@@ -408,6 +408,38 @@ public class ClaudeChatProgressTests
         Result(toolId, $$$"""{"stdout":"","stderr":"","interrupted":false,"backgroundTaskId":{{{J(taskId)}}}}""", "Command running in background"),
     ];
 
+    // As Claude Code 2.1.355 wrote it on 2026-12-22, its long paths left out.
+    static string[] WorkflowLaunch(string toolId, string taskId) =>
+    [
+        Tool(toolId, "Workflow", Input(new { script = "export const meta = {}" })),
+        Result(toolId, $$$"""{"status":"async_launched","taskId":{{{J(taskId)}}},"taskType":"local_workflow","workflowName":"probe","runId":"wf_1d131b08-787","summary":"Two tiny agents"}""", "Workflow launched in background."),
+    ];
+
+    const string TurnEndWithWorkflow =
+        """{"type":"system","subtype":"turn_duration","durationMs":98329,"timestamp":"2026-01-02T03:05:00Z","pendingWorkflowCount":1}""";
+
+    // Deskbar task b67fb992: a Workflow run is one job, counted by Claude Code apart from the subagents.
+    [Fact]
+    public void A_workflow_run_is_kept_past_its_turn_until_its_report_comes()
+    {
+        string[] launched = [Human("Go"), .. WorkflowLaunch("t1", "w1"), TurnEndWithWorkflow];
+
+        var running = Assert.Single(ProgressOf(launched).Background);
+        Assert.Equal((BackgroundKind.Workflow, "w1", "Two tiny agents", "wf_1d131b08-787"), (running.Kind, running.Id, running.Label, running.Run));
+        Assert.Equal("in the background", StepOf(launched, "t1").Result);
+        Assert.Empty(ProgressOf([.. launched, Notification("w1", "completed")]).Background);
+    }
+
+    // Each count ends its own kind only.
+    [Fact]
+    public void A_turn_end_ends_the_kind_it_counts_none_of()
+    {
+        string[] lines = [Human("Go"), .. AgentLaunch("t1", "agent1"), .. WorkflowLaunch("t2", "w1")];
+
+        Assert.Equal("w1", Assert.Single(ProgressOf([.. lines, TurnEndWithWorkflow]).Background).Id);
+        Assert.Equal("agent1", Assert.Single(ProgressOf([.. lines, TurnDuration(1)]).Background).Id);
+    }
+
     static ChatStep StepOf(IEnumerable<string> lines, string id) =>
         ClaudeChat.Parse(lines).OfType<ChatSteps>().SelectMany(r => r.Steps).Single(s => s.Id == id);
 

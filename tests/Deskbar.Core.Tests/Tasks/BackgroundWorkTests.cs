@@ -13,12 +13,23 @@ public sealed class BackgroundWorkTests
     static BackgroundJob Job(string id, BackgroundKind kind, DateTimeOffset? since = null) =>
         new(id, kind, "label", since is { } at ? Maybe.From(at) : Maybe<DateTimeOffset>.None);
 
-    static Func<string, Maybe<DateTimeOffset>> Wrote(DateTimeOffset? at) =>
+    static Func<BackgroundJob, Maybe<DateTimeOffset>> Wrote(DateTimeOffset? at) =>
         _ => at is { } written ? Maybe.From(written) : Maybe<DateTimeOffset>.None;
 
     [Fact]
     public void An_agent_launched_and_not_reported_is_out() =>
         Assert.True(BackgroundWork.Of([Job("agent1", BackgroundKind.Agent, t0)], Wrote(t0.AddMinutes(12)), t0.AddMinutes(13)).AgentsOut);
+
+    // Deskbar task b67fb992: a Workflow run's agents call the model until it reports, its silences included.
+    [Fact]
+    public void A_workflow_run_not_reported_is_out_until_it_goes_stale()
+    {
+        var jobs = new[] { Job("w1", BackgroundKind.Workflow, t0) with { Run = "wf_1" } };
+
+        Assert.True(BackgroundWork.Of(jobs, Wrote(t0.AddMinutes(1)), t0.AddMinutes(5)).AgentsOut);
+        Assert.False(BackgroundWork.Of(jobs, Wrote(t0), t0 + BackgroundWork.StaleAfter).AgentsOut);
+        Assert.Null(BackgroundWork.Of(jobs, Wrote(t0), t0).WaitWords);
+    }
 
     // Just launched or started again, no file of its own yet: its launch is its sign of life.
     [Fact]

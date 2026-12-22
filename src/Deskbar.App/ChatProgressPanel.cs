@@ -272,8 +272,8 @@ internal sealed class ChatProgressPanel : StackPanel
         return (row, name, meta, doing);
     }
 
-    // A row's words: the name, then "Sonnet · 6 m 12 s · 23 steps" (a subagent), "command · 2 m 30 s" or "monitor · 2 m"; and, for
-    // a subagent, what it does now ("running Ran dotnet test · 1 m 4 s", "thinking" between steps, "starting" before its first).
+    // A row's words: the name, then "Sonnet · 6 m 12 s · 23 steps" (a subagent), "command · 2 m 30 s", "workflow · 4 m" or
+    // "monitor · 2 m"; and, for a subagent, what it does now ("running Ran dotnet test · 1 m 4 s", "thinking" between steps, "starting" before its first).
     static void Fill((StackPanel Row, TextBlock Name, TextBlock Meta, TextBlock Doing) view, BackgroundJob job, DateTimeOffset at)
     {
         var ran = job.Since.HasValue ? ChatStepResults.Duration(Positive(at - job.Since.Value)) : "";
@@ -281,6 +281,7 @@ internal sealed class ChatProgressPanel : StackPanel
         {
             BackgroundKind.Agent => new[] { job.Model.Length > 0 ? job.Model : "subagent", ran, job.Steps == 1 ? "1 step" : job.Steps > 1 ? $"{job.Steps} steps" : "" },
             BackgroundKind.Command => ["command", ran],
+            BackgroundKind.Workflow => ["workflow", ran],
             _ => ["monitor", ran],
         };
         var metaText = string.Join(" · ", meta.Where(m => m.Length > 0));
