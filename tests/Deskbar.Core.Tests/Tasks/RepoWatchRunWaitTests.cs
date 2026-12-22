@@ -33,7 +33,7 @@ public sealed class RepoWatchRunWaitTests
     {
         var wait = RepoWatch.RunWaitOf(Following(Merge), TaskId).Value;
 
-        Assert.Equal("Waits for CI on the merge of personalized-health #709", wait.Words);
+        Assert.Equal("Waits for CI on the merge of personalized-health PR #709", wait.Words);
         Assert.False(wait.Run.HasValue);
     }
 
@@ -44,7 +44,7 @@ public sealed class RepoWatchRunWaitTests
 
         var wait = RepoWatch.RunWaitOf(state, TaskId).Value;
 
-        Assert.Equal("Waits for Build on the merge of personalized-health #709", wait.Words);
+        Assert.Equal("Waits for Build on the merge of personalized-health PR #709", wait.Words);
         Assert.Equal("https://x/Build", wait.Run.Value.Url);
     }
 
@@ -53,7 +53,7 @@ public sealed class RepoWatchRunWaitTests
     {
         var state = Looked(Following(Merge), Merge, Running("Build"), Running("Release"), Running("Docs"));
 
-        Assert.Equal("Waits for Build, Release and Docs on the merge of personalized-health #709", RepoWatch.RunWaitOf(state, TaskId).Value.Words);
+        Assert.Equal("Waits for Build, Release and Docs on the merge of personalized-health PR #709", RepoWatch.RunWaitOf(state, TaskId).Value.Words);
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public sealed class RepoWatchRunWaitTests
     {
         var second = new FollowedMerge(TaskId, Other, "def5678", Since);
 
-        Assert.Equal("Waits for CI on the merge of personalized-health #709 and personalized-health #710",
+        Assert.Equal("Waits for CI on the merge of personalized-health PR #709 and personalized-health PR #710",
             RepoWatch.RunWaitOf(Following(Merge, second), TaskId).Value.Words);
     }
 
@@ -84,7 +84,7 @@ public sealed class RepoWatchRunWaitTests
         var otherTask = new FollowedMerge(Guid.NewGuid(), Pr, "abc1234", Since);
         var state = Looked(Following(Merge, otherTask), otherTask, Running("Build"));
 
-        Assert.Equal("Waits for CI on the merge of personalized-health #709", RepoWatch.RunWaitOf(state, TaskId).Value.Words);
-        Assert.Equal("Waits for Build on the merge of personalized-health #709", RepoWatch.RunWaitOf(state, otherTask.TaskId).Value.Words);
+        Assert.Equal("Waits for CI on the merge of personalized-health PR #709", RepoWatch.RunWaitOf(state, TaskId).Value.Words);
+        Assert.Equal("Waits for Build on the merge of personalized-health PR #709", RepoWatch.RunWaitOf(state, otherTask.TaskId).Value.Words);
     }
 }

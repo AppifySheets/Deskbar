@@ -145,7 +145,7 @@ public sealed class PinnedOnTopTests : IDisposable
     {
         var mine = Note("Weekly plan");
         Change(b => b.PinOnTop(mine, true, clock));
-        var asked = Claudes("GH-4 Add the car's number", "s1");
+        var asked = Claudes("tools issue #4 Add the car's number", "s1");
         Change(b => b.AddIssue(asked, new IssueLink("octo-org", "briefs", 4), IssueSide.Picked, clock));
         Change(b => b.Ask(asked, "Which field?", clock));
         Assert.True(Task(asked).PinnedOnTop);

@@ -491,7 +491,7 @@ public sealed class TaskIssueWriter : IDisposable
                 .Tap(() => Wrote(k.Task.Id, sync => sync with { Finished = k.Finished }))
                 .Tap(() => trace?.Invoke($"task issues: {(k.Finished ? "closed" : "reopened")} {k.Link.Key}"))
                 .TapError(error => RefusedWrite(k.Task.Id, Key(k.Hash, k.Finished), k.Link, error,
-                    $"Could not {(k.Finished ? "close" : "reopen")} the GitHub issue [{k.Link.Label}]({k.Link.Url}): {FirstLine(error)}"))));
+                    $"Could not {(k.Finished ? "close" : "reopen")} [{k.Link.Label}]({k.Link.Url}) on GitHub: {FirstLine(error)}"))));
 
     // 2 and 4. The title and body as they render now; the record then carries their hash, the title and this moment.
     IObservable<Unit> Edit(Kept k) =>
@@ -500,7 +500,7 @@ public sealed class TaskIssueWriter : IDisposable
                 .Tap(() => Wrote(k.Task.Id, sync => sync with { Hash = k.Hash, Title = k.Title, At = scheduler.Now }))
                 .Tap(() => trace?.Invoke($"task issues: edited {k.Link.Key}"))
                 .TapError(error => RefusedWrite(k.Task.Id, Key(k.Hash, k.Finished), k.Link, error,
-                    $"Could not update the GitHub issue [{k.Link.Label}]({k.Link.Url}): {FirstLine(error)}"))));
+                    $"Could not update [{k.Link.Label}]({k.Link.Url}) on GitHub: {FirstLine(error)}"))));
 
     // 3. The companion first when the repository is public, then a look for an issue an earlier create may have opened
     // (only when the task gives a reason to look), then the issue: adopted when found, created when not.

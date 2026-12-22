@@ -320,7 +320,7 @@ public sealed class TaskIssuesTests
         var links = TaskIssues.In("see https://github.com/octo-org/briefs/issues/3 and https://github.com/octo-org/briefs/pull/4, again https://github.com/Octo-Org/Briefs/issues/3");
         Assert.Equal([Issue3], links);
         Assert.Equal("https://github.com/octo-org/briefs/issues/3", Issue3.Url);
-        Assert.Equal("briefs#3", Issue3.Label);
+        Assert.Equal("briefs issue #3", Issue3.Label);
     }
 
     [Fact]
@@ -499,7 +499,7 @@ public sealed class TaskIssuesTests
     public void The_note_names_the_issue_and_the_writer_without_the_marker()
     {
         var note = TaskIssues.Note(Issue3, Comment(7, "jane", TaskIssues.ExecutorMarker + "\r\nDone, see the PR."));
-        Assert.Equal("On [briefs#3](https://github.com/octo-org/briefs/issues/3#issuecomment-7), jane wrote:\n\nDone, see the PR.", note);
+        Assert.Equal("On [briefs issue #3](https://github.com/octo-org/briefs/issues/3#issuecomment-7), jane wrote:\n\nDone, see the PR.", note);
     }
 
     // Task issue (spec docs/superpowers/specs/2026-12-10-task-issue-design.md): Briefing is the task's own issue and
@@ -659,7 +659,7 @@ public sealed class TaskIssuesTests
         Assert.False(step.Tells);
         Assert.Equal(2, step.Issue.LastComment);
         Assert.False(TaskIssues.FromOtherSide(claim, IssueSide.Asked, "jane"));
-        Assert.Equal("Taken on GitHub: Taken by bob's Deskbar on PC1. ([briefs#3](https://github.com/octo-org/briefs/issues/3#issuecomment-2))",
+        Assert.Equal("Taken on GitHub: Taken by bob's Deskbar on PC1. ([briefs issue #3](https://github.com/octo-org/briefs/issues/3#issuecomment-2))",
             TaskIssues.ClaimNote(Issue3, claim));
     }
 
@@ -813,7 +813,7 @@ public sealed class TaskIssuesTests
         Assert.True(step.Tells);
         Assert.True(step.Merged);
         Assert.Contains("was merged", TaskIssues.ClosedNote(Pr7, step.ClosedReason.Value, step.Merged));
-        Assert.Contains("The pull request [r#7](https://github.com/o/r/pull/7) was merged", TaskIssues.Nudge(Pr7, step));
+        Assert.Contains("[r PR #7](https://github.com/o/r/pull/7) was merged", TaskIssues.Nudge(Pr7, step));
         // Closed without a merge it says closed.
         var closed = TaskIssues.Step(asked, new IssueFacts(true, "", []), "p");
         Assert.Contains("was closed", TaskIssues.ClosedNote(Pr7, closed.ClosedReason.Value, closed.Merged));
@@ -850,7 +850,7 @@ public sealed class TaskIssuesTests
         var asked = TaskIssues.Step(new TaskIssue(Pr7, IssueSide.Asked, 4, false), new IssueFacts(false, "", [comment]), "p");
 
         var toAuthor = TaskIssues.Nudge(Pr7, author);
-        Assert.Contains("New on the pull request [r#7]", toAuthor);
+        Assert.Contains("New on [r PR #7]", toAuthor);
         Assert.Contains("`gh pr comment`, ending with the line `<!-- deskbar:author -->`", toAuthor);
         Assert.Contains("task ask first", toAuthor);
         Assert.Contains("`<!-- deskbar:asker -->`", TaskIssues.Nudge(Pr7, asked));

@@ -332,7 +332,7 @@ public partial class FloatingBarTaskListTests
         t.Tasks.Ask(task.Id, "Merge [Deskbar #490](https://github.com/AppifySheets/Deskbar/pull/490): CI is green");
 
         var line = t.Lines.Single(l => ((TaskLine)l.Tag).Id == task.Id);
-        Assert.Contains("Merge Deskbar #490: CI is green", TextOf(line));
+        Assert.Contains("Merge Deskbar PR #490: CI is green", TextOf(line));
         Assert.DoesNotContain("https://", TextOf(line));
     });
 

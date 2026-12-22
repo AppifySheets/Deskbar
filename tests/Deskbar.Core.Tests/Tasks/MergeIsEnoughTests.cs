@@ -73,7 +73,7 @@ public sealed class MergeIsEnoughTests
             mergeIsEnough: Covered);
 
         Assert.Equal(DeliveryStage.Merged, delivery.Stage);
-        Assert.Equal("Merged in iam.ge #537, not reported deployed yet.", delivery.Note);
+        Assert.Equal("Merged in iam.ge PR #537, not reported deployed yet.", delivery.Note);
     }
 
     [Fact]

@@ -69,6 +69,8 @@ public sealed class TaskPullRequestsTests : IDisposable
     [InlineData("pr#523", 523, null)]
     [InlineData("pr523", 523, null)]
     [InlineData("pull 523", 523, null)]
+    [InlineData("Deskbar PR #523", 523, "Deskbar")]
+    [InlineData("Deskbar PR 523", 523, "Deskbar")]
     [InlineData("Deskbar #523", 523, "Deskbar")]
     [InlineData("Deskbar 523", 523, "Deskbar")]
     [InlineData("1234", 1234, null)]
@@ -313,7 +315,7 @@ public sealed class TaskPullRequestsTests : IDisposable
         var output = json.RootElement.GetProperty("hookSpecificOutput");
         Assert.Equal("PostToolUse", output.GetProperty("hookEventName").GetString());
         var context = output.GetProperty("additionalContext").GetString()!;
-        Assert.Contains("Deskbar now watches Deskbar #523", context);
+        Assert.Contains("Deskbar now watches Deskbar PR #523", context);
         Assert.Contains("Do not start a watch loop or Monitor of your own", context);
     }
 
@@ -333,10 +335,10 @@ public sealed class TaskPullRequestsTests : IDisposable
         var first = Hook("toolu_1");
         var copies = Enumerable.Range(0, 5).Select(_ => Hook("toolu_1")).ToArray();
 
-        Assert.Contains("Deskbar now watches Deskbar #523", first.Output);
+        Assert.Contains("Deskbar now watches Deskbar PR #523", first.Output);
         Assert.All(copies, copy => Assert.Equal((ControlReply.Ok, ""), (copy.ExitCode, copy.Output)));
         Assert.Equal([Pr(523)], tasks.Board.Tasks.Single().PullRequests);
-        Assert.Contains("Deskbar now watches Deskbar #523", Hook("toolu_2").Output);
+        Assert.Contains("Deskbar now watches Deskbar PR #523", Hook("toolu_2").Output);
     }
 
     // A pull request opened after the task was marked done goes on it all the same, but the watch leaves a Done task

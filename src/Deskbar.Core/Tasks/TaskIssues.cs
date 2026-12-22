@@ -776,9 +776,9 @@ public static class TaskIssues
     public static string Nudge(IssueLink link, IssueStep step) => Nudge(link, step, Kind(link));
 
     static string Nudge(IssueLink link, IssueStep step, string kind) =>
-        string.Join("\n\n", (step.Reopened ? [$"The {kind} [{link.Label}]({link.Url}) was reopened."] : Array.Empty<string>())
-            .Concat(step.NewComments.Select(c => $"New on the {kind} [{link.Label}]({c.Url}), from the other side ({c.Login}{(c.Path.Length > 0 ? $", on {LineWords(c)}" : c.Review.Length == 0 ? "" : $", {ReviewWords(c)}")}):\n\n{Text(c)}"))
-            .Concat(step.ClosedReason.HasValue ? [$"The {kind} [{link.Label}]({link.Url}) {ClosedWords(step.ClosedReason.Value, step.Merged)}."] : [])
+        string.Join("\n\n", (step.Reopened ? [ReopenedNote(link)] : Array.Empty<string>())
+            .Concat(step.NewComments.Select(c => $"New on [{link.Label}]({c.Url}), from the other side ({c.Login}{(c.Path.Length > 0 ? $", on {LineWords(c)}" : c.Review.Length == 0 ? "" : $", {ReviewWords(c)}")}):\n\n{Text(c)}"))
+            .Concat(step.ClosedReason.HasValue ? [$"[{link.Label}]({link.Url}) {ClosedWords(step.ClosedReason.Value, step.Merged)}."] : [])
             .Concat(step.Withdrew ? [WithdrawnNote(link, step) + " It is not your user's to review for now. " + WithdrawnHint] : [])
             .Concat(step.Returned ? [ReturnedNote(link) + " " + ReturnedHint] : [])
             // Deskbar-reports #143: the silent moves. "your user" since the nudge is read by the session, not the person.
@@ -1147,7 +1147,8 @@ public sealed record IssueLink(string Owner, string Repo, int Number, IssueKind 
 
     public string Url => $"https://github.com/{Owner}/{Repo}/{(Kind == IssueKind.PullRequest ? "pull" : "issues")}/{Number}";
 
-    public string Label => $"{Repo}#{Number}";
+    /// <summary>How Deskbar names it: "db-scripts issue #12", "stock PR #812" (GitHubNames).</summary>
+    public string Label => GitHubNames.Name(Repo, Kind, Number);
 }
 
 /// <summary>

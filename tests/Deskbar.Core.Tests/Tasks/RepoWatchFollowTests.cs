@@ -132,7 +132,7 @@ public sealed class RepoWatchFollowTests
         Assert.Equal(new RedRun(TaskId, "AppifySheets/Deskbar", "Build", "https://x/Build", Since.AddMinutes(3)), red);
         var nudge = Assert.Single(step.Nudges);
         Assert.Equal(TaskId, nudge.TaskId);
-        Assert.Contains("Build failed on the merge commit of Deskbar #7: https://x/Build", nudge.Text);
+        Assert.Contains("Build failed on the merge commit of Deskbar PR #7: https://x/Build", nudge.Text);
     }
 
     [Fact]
@@ -203,7 +203,7 @@ public sealed class RepoWatchFollowTests
 
         Assert.Empty(step.Nudges);
         var wait = RepoWatch.RunWaitOf(step.State, TaskId).Value;
-        Assert.Equal("Waits for Release on the merge of Deskbar #7", wait.Words);
+        Assert.Equal("Waits for Release on the merge of Deskbar PR #7", wait.Words);
         Assert.Equal(newer.Url, wait.Run.Value.Url);
     }
 

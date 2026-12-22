@@ -2455,6 +2455,9 @@ public partial class App : Application
         // first look, so comments already on them never flood a session (TaskBoard.SeedOwnPullThreads). Here at start,
         // and again on every IssueWatchPoll tick, which seeds a Done task reopened; nothing to seed writes nothing.
         tasks.SeedOwnPullThreads();
+        // Tasks made from a GitHub thread before task d7fe85a5 were titled "GH-12 ...", which names neither the repository nor
+        // whether 12 is an issue or a pull request. They get the full name once; after that this finds nothing to do.
+        tasks.NameThreadTitles();
         // THE MERGES DESKBAR FOLLOWS OUTLIVE A RESTART (task 425d78cb, Core.Tasks.FollowsFile). A merge in Deskbar's own
         // repository ends in a release that this app updates itself into, usually before the poll that would have woken
         // the merge's session; so the followed merges are taken back here, before the repository watch starts, and saved

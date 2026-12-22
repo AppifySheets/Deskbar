@@ -124,7 +124,7 @@ public sealed class RepoWatchRedMainTests
         Assert.Contains("no task owned its fix yet, so you do", owner);
         var wait = Assert.Single(red.Nudges, n => n.TaskId == ids[1]).Text;
         Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns its fix", wait);
-        Assert.Contains("The checks on Deskbar #2 failed earlier", wait);
+        Assert.Contains("The checks on Deskbar PR #2 failed earlier", wait);
         Assert.Empty(Poll(red.State, board, Open(Pr1, HeadChecks.Failure, RedMain), Open(Pr2, HeadChecks.Failure, RedMain)).Nudges);
 
         var green = Poll(red.State, board, Open(Pr1, HeadChecks.Failure, GreenMain), Open(Pr2, HeadChecks.Failure, GreenMain));
@@ -285,7 +285,7 @@ public sealed class RepoWatchRedMainTests
         var green = Poll(waits.State, board, Open(Pr1, HeadChecks.Failure, GreenMain));
 
         var text = Assert.Single(green.Nudges, n => n.TaskId == ids[1]).Text;
-        Assert.Contains("Deskbar #3 is merged, so the green main carries it", text);
+        Assert.Contains("Deskbar PR #3 is merged, so the green main carries it", text);
         Assert.DoesNotContain("update-branch", text);
         Assert.Contains("Update your task's status line", text);
     }
@@ -539,7 +539,7 @@ public sealed class RepoWatchRedMainTests
         // The waiter whose pull request is still open has nothing on main, so only the merged one is asked.
         var nudge = Assert.Single(asked.Nudges);
         Assert.Equal(ids[1], nudge.TaskId);
-        Assert.Contains("check whether Deskbar #2 broke one of them", nudge.Text);
+        Assert.Contains("check whether Deskbar PR #2 broke one of them", nudge.Text);
         Assert.Contains($"{Pr1.Url}/checks", nudge.Text);
         Assert.Contains("task red-main share --session", nudge.Text);
         Assert.False(nudge.MainIsRed);
@@ -717,7 +717,7 @@ public sealed class RepoWatchRedMainTests
         Assert.Equal(ids[0], step.State.RedMains[Repository].Owner.Value);
         Assert.Contains("One run can carry several merges", Assert.Single(step.Nudges, n => n.TaskId == ids[0]).Text);
         var carried = Assert.Single(step.Nudges, n => n.TaskId == ids[1]).Text;
-        Assert.Contains("Deskbar #2 merged just before main went red, so the run that went red may carry it", carried);
+        Assert.Contains("Deskbar PR #2 merged just before main went red, so the run that went red may carry it", carried);
         Assert.DoesNotContain("merged onto that red", carried);
         Assert.Contains("task red-main take --session", carried);
     }
@@ -817,7 +817,7 @@ public sealed class RepoWatchRedMainTests
         Assert.Equal(ids[0], red.Owner.Value);
         Assert.Equal([new StoodDown(ids[1], Pr2)], red.Told);
         var owner = Assert.Single(step.Nudges, n => n.TaskId == ids[0]).Text;
-        Assert.Contains("the run on your merge of Deskbar #1 (38f81c2) failed the same check, so you own its fix", owner);
+        Assert.Contains("the run on your merge of Deskbar PR #1 (38f81c2) failed the same check, so you own its fix", owner);
         Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns its fix", Assert.Single(step.Nudges, n => n.TaskId == ids[1]).Text);
     }
 
@@ -869,7 +869,7 @@ public sealed class RepoWatchRedMainTests
         Assert.Empty(stillAsking.Nudges);
 
         var answered = Poll(stillAsking.State, board, merge, Open(Pr2, HeadChecks.Failure, RedMain));
-        Assert.Contains("the run on your merge of Deskbar #1 (38f81c2) failed the same check, so you own its fix", Assert.Single(answered.Nudges).Text);
+        Assert.Contains("the run on your merge of Deskbar PR #1 (38f81c2) failed the same check, so you own its fix", Assert.Single(answered.Nudges).Text);
         Assert.True(answered.State.RedMains[Repository].Held.HasNoValue);
 
         Assert.Empty(Poll(answered.State, board, merge, Open(Pr2, HeadChecks.Failure, RedMain)).Nudges);
@@ -929,7 +929,7 @@ public sealed class RepoWatchRedMainTests
             Merged(Pr1, Now.AddHours(-17), "38f81c2aaa", ("build", CheckState.Failed)));
 
         Assert.Equal(ids[0], step.State.RedMains[Repository].Owner.Value);
-        Assert.Contains("Deskbar #1 (38f81c2)", Assert.Single(step.Nudges).Text);
+        Assert.Contains("Deskbar PR #1 (38f81c2)", Assert.Single(step.Nudges).Text);
     }
 
     // A failed merge followed by a merge that passed the same check is not today's red (main was green after it), and
@@ -982,7 +982,7 @@ public sealed class RepoWatchRedMainTests
 
         Assert.Equal(ids[0], woken.State.RedMains[Repository].Owner.Value);
         Assert.True(woken.State.RedMains[Repository].Awaits.HasNoValue);
-        Assert.Contains("the run on your merge of Deskbar #1 (38f81c2) failed the same check", Assert.Single(woken.Nudges, n => n.TaskId == ids[0]).Text);
+        Assert.Contains("the run on your merge of Deskbar PR #1 (38f81c2) failed the same check", Assert.Single(woken.Nudges, n => n.TaskId == ids[0]).Text);
     }
 
     // Main red on two checks, the culprit's merge passed one and failed the other (review finding): passing one red check
@@ -1151,7 +1151,7 @@ public sealed class RepoWatchRedMainTests
         var step = RepoWatch.Poll(state, board, Repository, facts, new DateTimeOffset(2026, 12, 18, 8, 47, 0, TimeSpan.Zero));
 
         var text = Assert.Single(step.Nudges, n => n.TaskId == ids[0]).Text;
-        Assert.Contains("Main is still red after your fix: Deskbar #1 merged into main", text);
+        Assert.Contains("Main is still red after your fix: Deskbar PR #1 merged into main", text);
         Assert.Contains("https://x/tests", text);
         // The commit whose run failed, not the docs-only head that ran nothing (review: the texts and the stale red's
         // same-head test read it).
@@ -1272,7 +1272,7 @@ public sealed class RepoWatchRedMainTests
         var step = Poll(OwnedRed(ids[0]), board, fix);
 
         var text = Assert.Single(step.Nudges, n => n.TaskId == ids[0]).Text;
-        Assert.Contains("Main is still red after your fix: Deskbar #1 merged into main, and the run on bad0000, which carries it, failed", text);
+        Assert.Contains("Main is still red after your fix: Deskbar PR #1 merged into main, and the run on bad0000, which carries it, failed", text);
         Assert.Contains("You still own main's fix", text);
         Assert.Contains("status line", text);
         var red = step.State.RedMains[Repository];
@@ -1335,12 +1335,12 @@ public sealed class RepoWatchRedMainTests
 
         var text = Assert.Single(red.Nudges, n => n.TaskId == ids[1]).Text;
         Assert.Contains($"task {ids[0].ToString()[..8]} \"Task for 1\" owns its fix", text);
-        Assert.Contains("Deskbar #2 merged onto that red main, and the run that is red now carries it, so its release waits until main is green again", text);
+        Assert.Contains("Deskbar PR #2 merged onto that red main, and the run that is red now carries it, so its release waits until main is green again", text);
         Assert.Contains(new StoodDown(ids[1], Pr2) { Merged = true }, red.State.RedMains[Repository].Told);
         Assert.Empty(Poll(red.State, board, merge).Nudges);
 
         var green = Poll(red.State, board, merge with { Main = GreenMain });
-        Assert.Contains("Deskbar #2 is merged, so the green main carries it", Assert.Single(green.Nudges, n => n.TaskId == ids[1]).Text);
+        Assert.Contains("Deskbar PR #2 is merged, so the green main carries it", Assert.Single(green.Nudges, n => n.TaskId == ids[1]).Text);
     }
 
     // Task 60b2b3bd: personalized-health's main was red, owned by one task, when a burst of merges landed; the run that
@@ -1363,7 +1363,7 @@ public sealed class RepoWatchRedMainTests
         var red = Poll(waiting.State, board, redAgain);
 
         var text = Assert.Single(red.Nudges, n => n.TaskId == ids[1]).Text;
-        Assert.Contains("Deskbar #2 merged onto that red main, and the run that is red now carries it", text);
+        Assert.Contains("Deskbar PR #2 merged onto that red main, and the run that is red now carries it", text);
         Assert.Contains("what fails may have changed since main first went red at bad0000", text);
         Assert.Contains("task red-main take --session", text);
         Assert.Contains("task red-main share --session", text);
@@ -1389,7 +1389,7 @@ public sealed class RepoWatchRedMainTests
         Assert.Equal(told, step.Nudges.Any(n => n.TaskId == ids[1]));
         if (!told) return;
         var text = Assert.Single(step.Nudges, n => n.TaskId == ids[1]).Text;
-        Assert.Contains("Deskbar #2 merged onto that red main, so its release waits until main is green again", text);
+        Assert.Contains("Deskbar PR #2 merged onto that red main, so its release waits until main is green again", text);
         Assert.DoesNotContain("Your merge landed after main went red", text);
     }
 
@@ -1441,7 +1441,7 @@ public sealed class RepoWatchRedMainTests
         Assert.Empty(Poll(red.State, board, merge).Nudges);
 
         var green = Poll(red.State, board, merge with { Main = GreenMain });
-        Assert.Contains("Deskbar #2 is merged, so the green main carries it", Assert.Single(green.Nudges, n => n.TaskId == ids[1]).Text);
+        Assert.Contains("Deskbar PR #2 is merged, so the green main carries it", Assert.Single(green.Nudges, n => n.TaskId == ids[1]).Text);
     }
 
     // Review finding: an heir whose own merge waited on the red main is not told that merge was its fix.

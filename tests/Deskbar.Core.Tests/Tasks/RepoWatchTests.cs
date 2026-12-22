@@ -101,7 +101,7 @@ public sealed class RepoWatchTests
 
         var nudge = Assert.Single(first.Nudges);
         Assert.True(nudge.Rebase);
-        Assert.Contains("GitHub cannot rebase and merge Deskbar #1 by itself: GitHub cannot rebase its commits onto main", nudge.Text);
+        Assert.Contains("GitHub cannot rebase and merge Deskbar PR #1 by itself: GitHub cannot rebase its commits onto main", nudge.Text);
         Assert.Empty(Poll(first.State, board, blocked).Nudges);
     }
 
@@ -446,7 +446,7 @@ public sealed class RepoWatchTests
         var nudge = Assert.Single(passed.Nudges);
         Assert.Equal(ids[0], nudge.TaskId);
         Assert.False(nudge.Rebase);
-        Assert.Contains("The checks on Deskbar #1 passed (head abc1234)", nudge.Text);
+        Assert.Contains("The checks on Deskbar PR #1 passed (head abc1234)", nudge.Text);
         Assert.Empty(Poll(passed.State, board, Checked(Pr1, "abc1234567", HeadChecks.Success)).Nudges);
     }
 
@@ -459,7 +459,7 @@ public sealed class RepoWatchTests
 
         var text = Assert.Single(Poll(running.State, board, Checked(Pr1, "abc1234567", HeadChecks.Failure)).Nudges).Text;
 
-        Assert.Contains("A check failed on Deskbar #1 (head abc1234): https://github.com/AppifySheets/Deskbar/pull/1/checks", text);
+        Assert.Contains("A check failed on Deskbar PR #1 (head abc1234): https://github.com/AppifySheets/Deskbar/pull/1/checks", text);
         Assert.Contains("gh pr checks 1 --repo AppifySheets/Deskbar", text);
         Assert.Contains("start no watch of your own", text);
     }
@@ -554,7 +554,7 @@ public sealed class RepoWatchTests
 
         var nudge = Assert.Single(passed.Nudges);
         Assert.Equal(ids[0], nudge.TaskId);
-        Assert.Contains("The checks on Deskbar #1 passed (head 4edaf99)", nudge.Text);
+        Assert.Contains("The checks on Deskbar PR #1 passed (head 4edaf99)", nudge.Text);
         Assert.Empty(Poll(passed.State, board, Checked(Pr1, "4edaf991", HeadChecks.Success)).Nudges);
     }
 
@@ -578,7 +578,7 @@ public sealed class RepoWatchTests
 
         var merged = Poll(Restarted(open.State, board, Now), board, Merged(Pr1));
 
-        Assert.Contains("Deskbar #1 merged", Assert.Single(merged.Nudges).Text);
+        Assert.Contains("Deskbar PR #1 merged", Assert.Single(merged.Nudges).Text);
         var followed = Assert.Single(merged.State.Following);
         Assert.Equal((ids[0], "merge1"), (followed.TaskId, followed.MergeCommit));
     }

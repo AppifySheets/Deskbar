@@ -198,7 +198,7 @@ public class RemoteControlTaskLinksTests
 
         Assert.Contains("Before you write code, check that your task does not overlap", underWay);
         Assert.Contains($"{Short(building)} \"Pill wording\"", underWay);
-        Assert.Contains("[app #1700](https://github.com/owner/app/pull/1700)", underWay);
+        Assert.Contains("[app PR #1700](https://github.com/owner/app/pull/1700)", underWay);
         // A linked task is in `linked` already; a task nobody is on, one in another workspace and the task itself are not work under way beside it.
         Assert.DoesNotContain(Short(related), underWay);
         Assert.DoesNotContain(Short(untouched), underWay);

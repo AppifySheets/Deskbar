@@ -360,7 +360,7 @@ public sealed class DeployRecipesTests : IDisposable
     {
         var second = new PullRequestLink("AppifySheets", "iam.ge", 620);
         var outcome = DeployRecipes.Judge([Portal, second], [Looked(Page, (Portal, Holds), (second, Holds))]);
-        Assert.Equal($"Deskbar read {Body} at {Page}, which holds iam.ge #618 and iam.ge #620", Assert.IsType<RecipeOutcome.Match>(outcome).Evidence);
+        Assert.Equal($"Deskbar read {Body} at {Page}, which holds iam.ge PR #618 and iam.ge PR #620", Assert.IsType<RecipeOutcome.Match>(outcome).Evidence);
 
         // One closed without a merge is left out.
         Assert.IsType<RecipeOutcome.Match>(DeployRecipes.Judge([Portal, second], [Looked(Page, (Portal, Holds), (second, ClosedUnmerged))]));
@@ -380,7 +380,7 @@ public sealed class DeployRecipesTests : IDisposable
     {
         Assert.Equal("https://app.iam.ge/version answered 503",
             Assert.IsType<RecipeOutcome.Failure>(DeployRecipes.Judge([Portal], [Result.Failure<PageLook>("https://app.iam.ge/version answered 503")])).Reason);
-        Assert.Contains("GitHub could not compare iam.ge #618 with f1dab20",
+        Assert.Contains("GitHub could not compare iam.ge PR #618 with f1dab20",
             Assert.IsType<RecipeOutcome.Failure>(DeployRecipes.Judge([Portal], [Looked(Page, (Portal, Result.Failure<PullRequestArrival>("404")))])).Reason);
     }
 
@@ -743,7 +743,7 @@ public sealed class DeployRecipesTests : IDisposable
         // the deploy.
         Assert.NotEqual(TaskStatus.Done, task.Status);
         Assert.True(task.Question.HasNoValue);
-        Assert.Equal($"Deskbar read {Body} at {Page}, which holds iam.ge #618", task.Deployed.Single().Note);
+        Assert.Equal($"Deskbar read {Body} at {Page}, which holds iam.ge PR #618", task.Deployed.Single().Note);
         Assert.Equal($"Live in {Body}", task.StatusLine);
         Assert.IsType<DeployRecipeState.Matched>(task.DeployRecipe.Value.State);
         Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown.EndsWith("Marked deployed. Its session is woken to finish the task.", StringComparison.Ordinal));
@@ -1026,7 +1026,7 @@ public sealed class DeployRecipesTests : IDisposable
         var task = watch.Task;
         Assert.Equal([Portal.Key], task.Deployed.Select(d => d.Key));
         Assert.True(task.AwaitsDeploy);
-        Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown.EndsWith("Marked deployed. Not done yet: no deploy is reported for stacks #12.", StringComparison.Ordinal));
+        Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown.EndsWith("Marked deployed. Not done yet: no deploy is reported for stacks PR #12.", StringComparison.Ordinal));
         Assert.IsType<DeployRecipeState.Matched>(task.DeployRecipe.Value.State);
         // Nobody was woken: not this task, not the stacks task.
         Assert.Empty(watch.Wakes);
@@ -1070,7 +1070,7 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.IsType<DeployRecipeState.Matched>(task.DeployRecipe.Value.State);
         Assert.Equal([Portal.Key], task.Deployed.Select(d => d.Key));
         Assert.True(task.AwaitsDeploy);
-        Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown.EndsWith("Marked deployed. Not done yet: no deploy is reported for stacks #12.", StringComparison.Ordinal));
+        Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown.EndsWith("Marked deployed. Not done yet: no deploy is reported for stacks PR #12.", StringComparison.Ordinal));
         // No finish nudge: the session is not told the task is done while DeployWaits still counts the stacks pull request.
         Assert.Empty(watch.Wakes);
         Assert.True(DeployWaits.WaitsOnDeploy(task, new Dictionary<string, PullRequestArrival>(), _ => false));

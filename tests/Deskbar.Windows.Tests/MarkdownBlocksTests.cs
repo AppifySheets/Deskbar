@@ -62,6 +62,17 @@ public class MarkdownBlocksTests
         Assert.Equal("this is important now", TextOf(document).Trim());
     });
 
+    // Deskbar task d7fe85a5: a link to a GitHub thread says whether it is an issue or a pull request, whatever the session
+    // wrote; not twice when the words before it say so, and a link without the number keeps its words.
+    [Theory]
+    [InlineData("Approve [db-scripts #12](https://github.com/o/db-scripts/issues/12) before [stock #812](https://github.com/o/stock/pull/812).",
+        "Approve db-scripts issue #12 before stock PR #812.")]
+    [InlineData("Merge PR [stock #812](https://github.com/o/stock/pull/812)", "Merge PR stock #812")]
+    [InlineData("**Merge [stock #812](https://github.com/o/stock/pull/812)**", "Merge stock PR #812")]
+    [InlineData("See [the grid fix](https://github.com/o/stock/pull/812)", "See the grid fix")]
+    public void A_link_to_a_GitHub_thread_says_which_kind_it_is(string markdown, string shown) => StaThread.Run(() =>
+        Assert.Equal(shown, TextOf(MarkdownBlocks.Render(markdown)).Trim()));
+
     [Fact]
     public void Single_stars_are_italic() => StaThread.Run(() =>
     {

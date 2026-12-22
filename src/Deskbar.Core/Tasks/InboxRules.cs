@@ -291,10 +291,10 @@ public static class InboxRules
 
     /// <summary>
     /// The first line on the thread of a task the inbox made (spec "The flow" step 8, plan Global Constraints):
-    /// "{assigner} assigned [{repo} #{n}]({url}) to your Claude.".
+    /// "{assigner} assigned [{repo} PR #{n}]({url}) to your Claude.", or "issue" for an issue.
     /// </summary>
     public static string TakenLine(IssueLink link, string assigner) =>
-        $"{assigner} assigned [{link.Repo} #{link.Number}]({link.Url}) to your Claude.";
+        $"{assigner} assigned [{link.Label}]({link.Url}) to your Claude.";
 
     /// <summary>
     /// What the taken line adds when no clone of <paramref name="repo"/> was found and the session starts in the folder that
@@ -333,33 +333,38 @@ public static class InboxRules
     public static Maybe<string> TrackerKeyOf(string title) =>
         TrackerKey.Match(title) is { Success: true } match ? Maybe.From(match.Groups["key"].Value) : Maybe<string>.None;
 
-    /// <summary>The mark a task made from a GitHub thread opens its title with, before the thread's number: "GH-".</summary>
-    public const string GitHubMark = "GH-";
+    // The mark titles opened with before Deskbar task d7fe85a5: "GH-12". Read only to rename those (Renamed).
+    const string OldMark = "GH-";
 
     /// <summary>
-    /// THE TITLE OF A TASK MADE FROM A GITHUB THREAD (Deskbar task a642523f: "with gh-initiated tasks, always say so at the
-    /// front: GH-something"). On the board a task the inbox or the Start a Deskbar task button made from an issue or a pull
-    /// request read exactly like one the person typed, so the person could not tell at a glance which tasks came in from
-    /// GitHub (a colleague's request) and which were their own. The title now opens with "GH-" and the thread's number,
-    /// in the same shape as a tracker key ("GH-4 Add the car's registration number"), always, also when the thread's own
-    /// title already carries a tracker key ("GH-770 WEB-727 Order formation"): the mark says where the task came from, the
-    /// key says which ticket it is, and they are different things.
-    /// Only the number goes in, not the repository: the task's thread chip names "BackendAPITasks#4" beside the title, and
-    /// a repository name at the front would push the words that say what the task is off a narrow line.
-    /// A thread with no title gets its label ("briefs#3") after the mark, since a blank title is refused. A title that
-    /// already opens with this thread's own mark (a thread renamed by hand to carry it) is left as it is, so it never
-    /// reads "GH-4 GH-4 ...".
-    /// The title is set once, when the task is made: the person may rename the task afterwards, and a task made before this
-    /// shipped keeps the title it has.
+    /// THE TITLE OF A TASK MADE FROM A GITHUB THREAD opens with the thread's name, so the board tells the tasks that came in
+    /// from GitHub (a colleague's request) from the ones the person typed (Deskbar task a642523f). The name was "GH-12" at
+    /// first, and the person asked "gh-12 is what?" (d7fe85a5) and "why not stock- or something?" (ac05fbc9): it said neither
+    /// the repository nor whether 12 is an issue or a pull request. It is now the name used everywhere else (GitHubNames):
+    /// "stock PR #812 WEB-695: ...", also when the thread's own title carries a tracker key, which says which ticket it is.
+    /// A long repository name takes more of a narrow line; the person chose knowing what it is over the room.
+    /// A thread with no title is named by its name alone, since a blank title is refused. A title that already opens with
+    /// this thread's name or its old mark never carries it twice.
     /// </summary>
-    public static string TaskTitle(InboxThread thread)
+    public static string TaskTitle(InboxThread thread) => Titled(thread.Link, thread.Title);
+
+    /// <summary>A title that opens with this thread's old "GH-12" mark, with the thread's name in its place; None for any other.</summary>
+    public static Maybe<string> Renamed(IssueLink link, string title) =>
+        After($"{OldMark}{link.Number}", title.Trim()).Map(_ => Titled(link, title));
+
+    static string Titled(IssueLink link, string title)
     {
-        var mark = $"{GitHubMark}{thread.Link.Number}";
-        var title = string.IsNullOrWhiteSpace(thread.Title) ? thread.Link.Label : thread.Title.Trim();
-        return title.StartsWith(mark + " ", StringComparison.OrdinalIgnoreCase) || string.Equals(title, mark, StringComparison.OrdinalIgnoreCase)
-            ? title
-            : $"{mark} {title}";
+        var words = title.Trim();
+        var rest = After($"{OldMark}{link.Number}", words).Or(() => After(link.Label, words)).GetValueOrDefault(words);
+        // "stock#773" was the whole title of a thread without one, behind the old mark.
+        return rest.Length == 0 || rest.Equals($"{link.Repo}#{link.Number}", StringComparison.OrdinalIgnoreCase) ? link.Label : $"{link.Label} {rest}";
     }
+
+    // What follows `name` when the title opens with it as a whole word (possibly nothing); None when it does not.
+    static Maybe<string> After(string name, string title) =>
+        title.StartsWith(name, StringComparison.OrdinalIgnoreCase) && (title.Length == name.Length || title[name.Length] == ' ')
+            ? Maybe.From(title[name.Length..].Trim())
+            : Maybe<string>.None;
 
     /// <summary>
     /// A person as a task names them: "Full Name (login)" when their GitHub profile has a name, else the login alone. A
@@ -375,7 +380,7 @@ public static class InboxRules
     /// description, and a pr number alongside the issue number"). It used to be the bare url, then for the inbox's take
     /// "Assigned to your Claude by login.", so the board showed neither the pull request's number beside the tracker key
     /// the title carries nor who the people were. Now one line holds both:
-    /// "WEB-728 · [stock#773](url): pull request by Full Name (login), assigned to your Claude by Full Name (login)."
+    /// "WEB-728 · [stock PR #773](url) by Full Name (login), assigned to your Claude by Full Name (login)."
     /// The key is left out when the title names none, the author when GitHub gave none, the assigner when there is none
     /// (a click) and, when the assigner is the author, the second name is not repeated ("assigned to your Claude by them").
     /// The url stays in the line, inside the link, so everything that looked for it in the description still finds it.
@@ -384,8 +389,7 @@ public static class InboxRules
     {
         var named = nameOf ?? (_ => Maybe<string>.None);
         var key = TrackerKeyOf(thread.Title).Match(k => $"{k} · ", () => "");
-        var kind = thread.Link.Kind == IssueKind.PullRequest ? "pull request" : "issue";
-        var author = thread.Author.Length > 0 ? $": {kind} by {Person(thread.Author, named(thread.Author))}" : "";
+        var author = thread.Author.Length > 0 ? $" by {Person(thread.Author, named(thread.Author))}" : "";
         var assigned = assigner.Where(a => a.Length > 0).Match(
             a => string.Equals(a, thread.Author, StringComparison.OrdinalIgnoreCase) && author.Length > 0
                 ? ", assigned to your Claude by them"
@@ -402,7 +406,7 @@ public static class InboxRules
     /// necessarily the assigner.
     /// </summary>
     public static string WakeLine(InboxThread thread) =>
-        $"[{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}) was assigned to your Claude again. Read the thread for what is asked and answer there.";
+        $"[{thread.Link.Label}]({thread.Link.Url}) was assigned to your Claude again. Read the thread for what is asked and answer there.";
 
     static Maybe<(string Assignee, string Actor, string Type)> ReadAssignment(string line)
     {

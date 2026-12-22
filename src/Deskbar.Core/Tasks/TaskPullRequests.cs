@@ -41,10 +41,11 @@ public static class TaskPullRequests
     static readonly Regex EditCommand = new(TaskPullRequests.CommandStart + @"gh\s+pr\s+edit\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // What the search box reads as a pull request (see Query), nothing else on the line: "pr" or "pull" (glued to the
-    // number or not), or a repository word starting with a letter followed by a space or a '#', then an optional '#' and
+    // number or not), or a repository word starting with a letter followed by a space or a '#' (or by "pr", as
+    // Deskbar itself names one, "Deskbar PR #523"), then an optional '#' and
     // the number. A word must end before the number, so "1234" is the number 1234 and never the word "123" and 4.
     static readonly Regex Spoken = new(
-        @"^\s*(?:(?<pr>pr|pull)(?![A-Za-z])\s*|(?<word>[A-Za-z][A-Za-z0-9_.-]*)\s*(?=#)|(?<word>[A-Za-z][A-Za-z0-9_.-]*)\s+)?#?(?<number>\d{1,7})\s*$",
+        @"^\s*(?:(?<word>[A-Za-z][A-Za-z0-9_.-]*)\s+(?:pr|pull)\s*(?=[#\d])|(?<pr>pr|pull)(?![A-Za-z])\s*|(?<word>[A-Za-z][A-Za-z0-9_.-]*)\s*(?=#)|(?<word>[A-Za-z][A-Za-z0-9_.-]*)\s+)?#?(?<number>\d{1,7})\s*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     /// <summary>
@@ -79,8 +80,8 @@ public static class TaskPullRequests
 
     /// <summary>
     /// What a search text names as a pull request: a URL is that exact pull request (owner, repo and number); "523",
-    /// "#523", "PR 523" and "pull 523" are number 523 in any repository; "Deskbar #523" is 523 in a repository called
-    /// Deskbar. None for anything else.
+    /// "#523", "PR 523" and "pull 523" are number 523 in any repository; "Deskbar #523" and "Deskbar PR #523" are 523 in a
+    /// repository called Deskbar. None for anything else.
     /// </summary>
     public static Maybe<PullRequestQuery> Query(string text)
     {

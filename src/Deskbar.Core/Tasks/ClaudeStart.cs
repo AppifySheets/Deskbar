@@ -149,9 +149,9 @@ public static class ClaudeStart
     // description and a title within the session limit is taken as that; a dictated request typed whole as the title,
     // the case LongTitle is for, has no description.
     // A TASK MADE FROM A GITHUB THREAD IS NOT ASKED EITHER (Deskbar task a642523f): its title is the thread's own title
-    // behind the "GH-<number>" mark (InboxRules.TaskTitle), a colleague's name for the work and not the user's dictated
+    // behind the thread's name (InboxRules.TaskTitle), a colleague's name for the work and not the user's dictated
     // request, so "Deskbar keeps the user's words" would be wrong, and a session renaming it to a few words would drop the
-    // mark that tells the board the task came in from GitHub.
+    // name that tells the board the task came in from GitHub.
     static bool ShortAtTheSource(TaskItem task) =>
         task.Issues.Any(i => i.Side == IssueSide.Picked)
         || (!string.IsNullOrWhiteSpace(task.Description) && task.Title.Length <= TaskText.SessionTitleLimit);

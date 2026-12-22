@@ -1857,6 +1857,8 @@ public static class SessionBriefing
         // session makes; a title the user typed is never renamed, however long (ClaudeStart.TitleAsk says why), unless
         // the user turned on AppState.ClaudeShortensTitles, and then the first message itself asks for the rename.
         "Keep the task lean: say what needs the user, and nothing else. A task you make gets a title of a few words, the brief below it after a blank line; a title the user typed stays as typed unless your first message asks for a shorter one. The status line is one phrase, under about 60 characters. Comments are rare: only what needs the user or a result they must know; no progress logs, measurements, spike notes or findings dumps.",
+        // Links get the kind where they are shown (GitHubNames.LinkText, task d7fe85a5); words with no link cannot, so sessions say it.
+        "Name a GitHub thread by repository and kind, in text and links: stock PR #812, db-scripts issue #12, never GH-12 or #12 alone.",
         "Never close or delete a task; leave the user's own notes alone unless they ask.",
     ];
 

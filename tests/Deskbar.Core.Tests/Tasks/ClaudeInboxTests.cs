@@ -216,7 +216,7 @@ public sealed class ClaudeInboxTests
         using var inbox = new Inbox(hub: h => h.Assigned = Threads(Thread(Issue3, Made)));
         inbox.First();
         var task = Assert.Single(inbox.Tasks.Board.Tasks);
-        Assert.Equal("GH-3 Which shop does the brief mean?", task.Title);
+        Assert.Equal("briefs issue #3 Which shop does the brief mean?", task.Title);
         Assert.Equal(IssueSide.Picked, Assert.Single(task.Issues).Side);
         Assert.Equal(Maybe.From(Workspace), task.WorkspaceId);
         Assert.Equal(Assignee.Claude, task.Assignee);
@@ -224,7 +224,7 @@ public sealed class ClaudeInboxTests
         Assert.Contains(Hub.Assigner, task.Description);
         Assert.Contains("Is it the shop in the brief or the old one?", task.Description);
         // The first line names the actor of the assigned event, not the issue's author (Colleague).
-        Assert.Contains(task.Comments, c => c.Markdown.Contains($"{Hub.Assigner} assigned [briefs #3]({Issue3.Url}) to your Claude."));
+        Assert.Contains(task.Comments, c => c.Markdown.Contains($"{Hub.Assigner} assigned [briefs issue #3]({Issue3.Url}) to your Claude."));
         Assert.DoesNotContain(task.Comments, c => c.Markdown.Contains($"{Colleague} assigned"));
         Assert.Equal(Maybe.From(ThisPc), InboxRules.ClaimOf(Assert.Single(inbox.GitHub.On(Issue3)).Body));
         var start = Assert.Single(inbox.Starts);
@@ -489,7 +489,7 @@ public sealed class ClaudeInboxTests
         Assert.Equal(holder.Id, nudge.TaskId);
         Assert.True(nudge.StartsNew);
         Assert.True(nudge.ReachesDone);
-        Assert.Contains($"[shop #5]({Pull5.Url})", nudge.Text);
+        Assert.Contains($"[shop PR #5]({Pull5.Url})", nudge.Text);
         Assert.Contains("was assigned to your Claude again", nudge.Text);
         inbox.Next();
         Assert.Single(inbox.Nudges);
@@ -701,7 +701,7 @@ public sealed class ClaudeInboxTests
         var task = Assert.Single(inbox.Tasks.Board.Tasks);
         Assert.Contains("Why does the cart round down?", task.Description);
         Assert.DoesNotContain(TaskIssues.AskerMarker, task.Description);
-        Assert.Contains(task.Comments, c => c.Markdown.StartsWith($"{Colleague} assigned [shop #5]", StringComparison.Ordinal));
+        Assert.Contains(task.Comments, c => c.Markdown.StartsWith($"{Colleague} assigned [shop PR #5]", StringComparison.Ordinal));
     }
 
     // START'S CLAIM (task issue spec docs/superpowers/specs/2026-12-10-task-issue-design.md, "The button" step 4): a task the

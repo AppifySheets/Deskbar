@@ -110,7 +110,7 @@ public static class TaskStatusLog
 
     // A tooltip is plain text, so a markdown link in the reason keeps its words alone.
     static string PlainWhy(StatusChange change) =>
-        System.Text.RegularExpressions.Regex.Replace(change.Why.GetValueOrDefault(""), @"\[([^\]]*)\]\([^)]*\)", "$1");
+        GitHubNames.PlainLinks(change.Why.GetValueOrDefault(""));
 
     static string Short(string session) => session.Length > 8 ? session[..8] : session;
 }

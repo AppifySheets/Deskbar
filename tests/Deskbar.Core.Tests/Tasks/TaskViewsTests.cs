@@ -413,7 +413,7 @@ public class TaskViewsTests
     // Task 08cdb052: the bar shows a question's link as its words, keeps a bare address and every line, and leaves a
     // question without markdown exactly as it was written.
     [Theory]
-    [InlineData("Merge [Deskbar #490](https://github.com/AppifySheets/Deskbar/pull/490): CI is green", "Merge Deskbar #490: CI is green")]
+    [InlineData("Merge [Deskbar #490](https://github.com/AppifySheets/Deskbar/pull/490): CI is green", "Merge Deskbar PR #490: CI is green")]
     [InlineData("Open https://claude.ai/code/artifact/abc to check", "Open https://claude.ai/code/artifact/abc to check")]
     [InlineData("Merge **[PR 1](https://x.test/1)** and\n[PR 2](https://x.test/2)", "Merge PR 1 and\nPR 2")]
     [InlineData("Try `deskbar.cmd help`, then say", "Try deskbar.cmd help, then say")]

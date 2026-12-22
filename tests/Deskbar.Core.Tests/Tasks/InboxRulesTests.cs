@@ -320,7 +320,7 @@ public sealed class InboxRulesTests
     {
         var heading = InboxRules.Heading(Pull("WEB-728 Prepared downloads: own the file"), Names, Maybe.From("rroe"));
 
-        Assert.Equal("WEB-728 · [stock#773](https://github.com/o/stock/pull/773): pull request by Jane Doe (jdoe), "
+        Assert.Equal("WEB-728 · [stock PR #773](https://github.com/o/stock/pull/773) by Jane Doe (jdoe), "
             + "assigned to your Claude by Rick Roe (rroe).", heading);
     }
 
@@ -329,14 +329,14 @@ public sealed class InboxRulesTests
     {
         var heading = InboxRules.Heading(Pull("WEB-728 Prepared downloads"), Names, Maybe.From("JDoe"));
 
-        Assert.EndsWith("pull request by Jane Doe (jdoe), assigned to your Claude by them.", heading);
+        Assert.EndsWith(") by Jane Doe (jdoe), assigned to your Claude by them.", heading);
     }
 
     [Fact]
     public void Heading_without_a_key_names_or_assigner_falls_back_to_logins()
     {
-        Assert.Equal("[r#3](https://github.com/o/r/issues/3): issue by asker.", InboxRules.Heading(Thread(T), null, Maybe<string>.None));
-        Assert.Equal("[r#3](https://github.com/o/r/issues/3): issue by asker, assigned to your Claude by rroe.",
+        Assert.Equal("[r issue #3](https://github.com/o/r/issues/3) by asker.", InboxRules.Heading(Thread(T), null, Maybe<string>.None));
+        Assert.Equal("[r issue #3](https://github.com/o/r/issues/3) by asker, assigned to your Claude by rroe.",
             InboxRules.Heading(Thread(T), null, Maybe.From("rroe")));
     }
 
@@ -345,7 +345,7 @@ public sealed class InboxRulesTests
     {
         var thread = Thread(T) with { Author = "" };
 
-        Assert.Equal("[r#3](https://github.com/o/r/issues/3): assigned to your Claude by Rick Roe (rroe).",
+        Assert.Equal("[r issue #3](https://github.com/o/r/issues/3): assigned to your Claude by Rick Roe (rroe).",
             InboxRules.Heading(thread, Names, Maybe.From("rroe")));
     }
 
@@ -360,16 +360,17 @@ public sealed class InboxRulesTests
     public void Tracker_key_opens_the_title_or_sits_in_brackets(string title, string? key) =>
         Assert.Equal(key, InboxRules.TrackerKeyOf(title).GetValueOrDefault());
 
-    // Deskbar task a642523f: a task made from a GitHub thread says so at the front of its title, "GH-" and the number.
+    // Deskbar task a642523f: a task made from a GitHub thread opens its title with the thread's name; d7fe85a5: the name says
+    // the repository and whether it is an issue or a pull request, in place of the old "GH-773".
     [Theory]
-    [InlineData("Prepared downloads", "GH-773 Prepared downloads")]
-    [InlineData("WEB-728 Prepared downloads", "GH-773 WEB-728 Prepared downloads")]
-    [InlineData("  Padded title ", "GH-773 Padded title")]
-    [InlineData("GH-773 Already marked", "GH-773 Already marked")]
-    [InlineData("gh-773 marked in lower case", "gh-773 marked in lower case")]
-    [InlineData("GH-7730 Another thread's number", "GH-773 GH-7730 Another thread's number")]
-    [InlineData("", "GH-773 stock#773")]
-    public void Task_title_opens_with_the_GitHub_mark_and_the_number(string title, string expected) =>
+    [InlineData("Prepared downloads", "stock PR #773 Prepared downloads")]
+    [InlineData("WEB-728 Prepared downloads", "stock PR #773 WEB-728 Prepared downloads")]
+    [InlineData("  Padded title ", "stock PR #773 Padded title")]
+    [InlineData("GH-773 Already marked", "stock PR #773 Already marked")]
+    [InlineData("stock PR #773 Named already", "stock PR #773 Named already")]
+    [InlineData("GH-7730 Another thread's number", "stock PR #773 GH-7730 Another thread's number")]
+    [InlineData("", "stock PR #773")]
+    public void Task_title_opens_with_the_threads_name(string title, string expected) =>
         Assert.Equal(expected, InboxRules.TaskTitle(Pull(title)));
 
     [Fact]
@@ -381,9 +382,9 @@ public sealed class InboxRulesTests
     {
         var thread = Pull("WEB-728 Prepared downloads");
 
-        Assert.Equal("WEB-728 · [stock#773](https://github.com/o/stock/pull/773): pull request by Jane Doe (jdoe), "
+        Assert.Equal("WEB-728 · [stock PR #773](https://github.com/o/stock/pull/773) by Jane Doe (jdoe), "
             + "assigned to your Claude by Rick Roe (rroe).\n\nBody", InboxRules.TakenDescription(thread, "rroe", Names));
-        Assert.Equal("WEB-728 · [stock#773](https://github.com/o/stock/pull/773): pull request by Jane Doe (jdoe).\n\nBody",
+        Assert.Equal("WEB-728 · [stock PR #773](https://github.com/o/stock/pull/773) by Jane Doe (jdoe).\n\nBody",
             InboxRules.ClickedDescription(thread, Names));
     }
 

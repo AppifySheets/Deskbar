@@ -66,7 +66,7 @@ public sealed class RunningChangesTests
 
         Assert.Equal(DeliveryStage.Merged, delivery.Stage);
         Assert.True(delivery.Shipping);
-        Assert.Equal("Merged in Deskbar #573, not in this Deskbar (2.6.23) yet; it ships with the next release.", delivery.Note);
+        Assert.Equal("Merged in Deskbar PR #573, not in this Deskbar (2.6.23) yet; it ships with the next release.", delivery.Note);
     }
 
     [Fact]
@@ -96,7 +96,7 @@ public sealed class RunningChangesTests
 
         Assert.Equal(DeliveryStage.Open, delivery.Stage);
         Assert.True(delivery.Shipping);
-        Assert.Contains("Deskbar #574 is not merged yet.", delivery.Note);
+        Assert.Contains("Deskbar PR #574 is not merged yet.", delivery.Note);
     }
 
     [Fact]
@@ -313,7 +313,7 @@ public sealed class RunningChangesTests
 
         Assert.Equal(DeliveryStage.Merged, delivery.Stage);
         Assert.True(delivery.Shipping);
-        Assert.Equal("Merged in iam.ge #537, not reported deployed yet.", delivery.Note);
+        Assert.Equal("Merged in iam.ge PR #537, not reported deployed yet.", delivery.Note);
     }
 
     [Fact]
@@ -322,7 +322,7 @@ public sealed class RunningChangesTests
         var delivery = RunningChanges.Of(Task(TaskStatus.Done, Elsewhere), Build, Facts((Elsewhere, Open)));
 
         Assert.Equal(DeliveryStage.Open, delivery.Stage);
-        Assert.Equal("iam.ge #537 is not merged yet.", delivery.Note);
+        Assert.Equal("iam.ge PR #537 is not merged yet.", delivery.Note);
     }
 
     [Fact]
@@ -356,7 +356,7 @@ public sealed class RunningChangesTests
 
         var waiting = RunningChanges.Of(task, Build, Facts((Pr573, MergedNotHere)));
         Assert.Equal(DeliveryStage.Merged, waiting.Stage);
-        Assert.Equal("Merged in Deskbar #573, not in this Deskbar (2.6.23) yet; it ships with the next release.", waiting.Note);
+        Assert.Equal("Merged in Deskbar PR #573, not in this Deskbar (2.6.23) yet; it ships with the next release.", waiting.Note);
 
         var running = RunningChanges.Of(task, Build, Facts((Pr573, Running)));
         Assert.Equal(DeliveryStage.Running, running.Stage);
@@ -382,7 +382,7 @@ public sealed class RunningChangesTests
 
         var waiting = RunningChanges.Of(first.Tasks.Single(), Build, facts);
         Assert.Equal(DeliveryStage.Merged, waiting.Stage);
-        Assert.Equal("Merged in iam.ge #540, not reported deployed yet.", waiting.Note);
+        Assert.Equal("Merged in iam.ge PR #540, not reported deployed yet.", waiting.Note);
 
         var both = first.MarkDeployed(id, "2026.11.26.4-aa11bb2 on the health page", Made.AddHours(3)).Value;
         Assert.Equal("Deployed: 2026.11.26.4-aa11bb2 on the health page", RunningChanges.Of(both.Tasks.Single(), Build, facts).Note);
@@ -501,7 +501,7 @@ public sealed class RunningChangesTests
         var delivery = RunningChanges.Of(task, Build, Facts((Elsewhere, MergedElsewhere), (frontend, Open)));
 
         Assert.Equal(DeliveryStage.Open, delivery.Stage);
-        Assert.Contains("iam.ge #540 is not merged yet.", delivery.Note);
+        Assert.Contains("iam.ge PR #540 is not merged yet.", delivery.Note);
         Assert.Equal(DeliveryStage.Running, RunningChanges.Of(task, Build, Facts((Elsewhere, MergedElsewhere), (frontend, MergedElsewhere))).Stage);
     }
 

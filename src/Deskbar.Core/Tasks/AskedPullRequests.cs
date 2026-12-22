@@ -421,7 +421,7 @@ public static class AskedPullRequests
 
 /// <summary>
 /// A GitHub pull request a question links to. <see cref="Key"/> is the lower-cased "owner/repo#n" that two spellings of
-/// one link share; <see cref="Label"/> is how the thread line names it, "Deskbar #504", as a session writes it.
+/// one link share; <see cref="Label"/> is how Deskbar names it, "Deskbar PR #504" (GitHubNames).
 /// </summary>
 public sealed record PullRequestLink(string Owner, string Repo, int Number)
 {
@@ -429,7 +429,7 @@ public sealed record PullRequestLink(string Owner, string Repo, int Number)
 
     public string Url => $"https://github.com/{Owner}/{Repo}/pull/{Number}";
 
-    public string Label => $"{Repo} #{Number}";
+    public string Label => GitHubNames.Name(Repo, IssueKind.PullRequest, Number);
 
     /// <summary>The lower-cased "owner/repo" its repository's facts are kept by (MergePermissions, task 4d890f8c).</summary>
     public string Repository => $"{Owner}/{Repo}".ToLowerInvariant();

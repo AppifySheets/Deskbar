@@ -75,7 +75,7 @@ public sealed class TaskIssueHookTests
 
         using var json = System.Text.Json.JsonDocument.Parse(reply.Output);
         var context = json.RootElement.GetProperty("hookSpecificOutput").GetProperty("additionalContext").GetString()!;
-        Assert.Contains("Deskbar watches briefs#3", context);
+        Assert.Contains("Deskbar watches briefs issue #3", context);
         Assert.DoesNotContain("now watches", context);
     }
 
@@ -151,7 +151,7 @@ public sealed class TaskIssueHookTests
         Assert.Equal(clock, thread.Since);
         using var json = System.Text.Json.JsonDocument.Parse(reply.Output);
         var context = json.RootElement.GetProperty("hookSpecificOutput").GetProperty("additionalContext").GetString()!;
-        Assert.Contains("Deskbar watches r#724 and wakes you with replies", context);
+        Assert.Contains("Deskbar watches r PR #724 and wakes you with replies", context);
         Assert.Contains("`<!-- deskbar:asker -->`", context);
     }
 

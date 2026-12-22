@@ -97,7 +97,7 @@ public sealed class TaskFromThreadTests
 
         var task = Assert.Single(click.Tasks.Board.Tasks);
         Assert.Equal(task.Id, made.Value);
-        Assert.Equal("GH-3 Fix the thing", task.Title);
+        Assert.Equal("briefs issue #3 Fix the thing", task.Title);
         Assert.Equal(Assignee.Me, task.Assignee);
         Assert.Equal(Workspace, task.WorkspaceId.Value);
         Assert.Equal(IssueSide.Picked, Assert.Single(task.Issues).Side);
@@ -129,7 +129,7 @@ public sealed class TaskFromThreadTests
         var made = await click.From.Open(Thread);
 
         Assert.True(made.IsFailure);
-        Assert.Contains("briefs#3", made.Error);
+        Assert.Contains("briefs issue #3", made.Error);
         Assert.Contains("HTTP 404", made.Error);
         Assert.DoesNotContain("second line", made.Error);
         Assert.Empty(click.Tasks.Board.Tasks);

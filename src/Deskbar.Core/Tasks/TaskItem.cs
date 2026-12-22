@@ -764,7 +764,7 @@ public sealed record TaskItem(
     /// are other people or their deskbars involved, i want those tasks different colored, and pinned at the top"). True
     /// when a GitHub thread sits on the task on a side that has someone else at its other end:
     /// - Picked: a colleague's thread the task works on, from the two takes (TaskService.Take: the inbox's take of a
-    ///   thread assigned to this login and the "Start a Deskbar task" click, the tasks titled "GH-<number>") or from
+    ///   thread assigned to this login and the "Start a Deskbar task" click, the tasks titled "stock PR #812 ...") or from
     ///   `task issue <url>` (RemoteControl's ThreadSide).
     /// - Filed: an issue the task's session filed for a colleague, which their Deskbar picks up and works on.
     /// - Asked: a colleague's pull request the task asked a question on.

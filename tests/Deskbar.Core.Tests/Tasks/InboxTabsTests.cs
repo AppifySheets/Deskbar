@@ -897,13 +897,13 @@ public class InboxTabsTests
     [Fact]
     public void The_pull_request_chip_is_the_bare_label_when_GitHub_has_not_been_heard()
     {
-        Assert.Equal("shop #41", InboxTabs.PullRequestChipLabel(OpenPr, Maybe<PullRequestState>.None));
+        Assert.Equal("shop PR #41", InboxTabs.PullRequestChipLabel(OpenPr, Maybe<PullRequestState>.None));
     }
 
     [Theory]
-    [InlineData(PullRequestState.Open, "shop #41 \u00b7 open")]
-    [InlineData(PullRequestState.Merged, "shop #41 \u00b7 merged")]
-    [InlineData(PullRequestState.Closed, "shop #41 \u00b7 closed")]
+    [InlineData(PullRequestState.Open, "shop PR #41 \u00b7 open")]
+    [InlineData(PullRequestState.Merged, "shop PR #41 \u00b7 merged")]
+    [InlineData(PullRequestState.Closed, "shop PR #41 \u00b7 closed")]
     public void The_pull_request_chip_says_the_state_in_words(PullRequestState state, string expected)
     {
         Assert.Equal(expected, InboxTabs.PullRequestChipLabel(OpenPr, Maybe.From(state)));

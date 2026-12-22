@@ -61,7 +61,7 @@ public sealed class WaitingOnOthersTests
         Assert.True(task.IsOutOfView);
         Assert.True(task.Status.IsSettled());
         // Deskbar's line names the thread it waits on and what ends the wait.
-        Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown.Contains("backend-tasks#16") && c.Markdown.Contains("wakes its session"));
+        Assert.Contains(task.Comments, c => c.ByDeskbar && c.Markdown.Contains("backend-tasks issue #16") && c.Markdown.Contains("wakes its session"));
     }
 
     [Fact]
@@ -111,7 +111,7 @@ public sealed class WaitingOnOthersTests
         var task = Task(service, id);
         Assert.Equal(TaskStatus.InProgress, task.Status);
         Assert.True(task.Assignee.IsClaude);
-        Assert.StartsWith($"{Colleague} answered on backend-tasks#16", task.StatusLine);
+        Assert.StartsWith($"{Colleague} answered on backend-tasks issue #16", task.StatusLine);
         Assert.False(task.IsOutOfView);
         var nudge = Assert.Single(nudges);
         Assert.True(nudge.StartsNew);
@@ -127,7 +127,7 @@ public sealed class WaitingOnOthersTests
 
     static (TaskService Service, Guid Id, List<WatchNudge> Nudges) WaitingOnTheirDraft(bool draft = true)
     {
-        var made = TaskBoard.Empty.Create("GH-12 Add the index scripts", Maybe<Guid>.None,
+        var made = TaskBoard.Empty.Create("scripts issue #12 Add the index scripts", Maybe<Guid>.None,
             new TaskSession("s1", @"C:\db-scripts", clock, Maybe<DateTimeOffset>.None), clock, Guid.NewGuid()).Value;
         var board = made.Board.AddIssue(made.Task.Id, TheirPull, IssueSide.Picked, clock).Value;
         var service = new TaskService(new MemoryStore { Stored = board }, () => clock);
