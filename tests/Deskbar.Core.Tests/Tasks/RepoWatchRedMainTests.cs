@@ -597,7 +597,7 @@ public sealed class RepoWatchRedMainTests
         var nudge = Assert.Single(asked.Nudges);
         Assert.Equal(ids[2], nudge.TaskId);
         Assert.True(nudge.MainIsRed);
-        Assert.Contains("has #99 merged there", asked.Text);
+        Assert.Contains("has PR #99 merged there", asked.Text);
 
         // Not on the waiting list before, the asked task hears when main is green, as it was told.
         var green = Poll(asked.State, board, Open(Pr1, HeadChecks.Pending, GreenMain));

@@ -281,6 +281,32 @@ public sealed class FixedByTests
         Assert.True(Of(s, fixedTask.Id).FixedBy.HasNoValue);
     }
 
+    // Deskbar task d7fe85a5: Deskbar renames "GH-12 ..." titles, and a session renames its own task. What Deskbar already
+    // said about a fixer is recognised by the fixer's id, so neither a removed link nor a reopened task is undone by it.
+    [Fact]
+    public void A_renamed_fixer_does_not_make_a_removed_link_again_or_close_a_reopened_task()
+    {
+        var s = NewService();
+        var fixer = s.AddNote("GH-12 Fixer", ws).Value;
+        var removed = s.AddNote("Link removed", ws).Value;
+        var reopened = s.AddNote("Reopened", ws).Value;
+        s.AddPullRequest(fixer.Id, Fix);
+        var merged = new Dictionary<string, PullRequestArrival> { [Fix.Key] = new(PullRequestState.Merged, false) { Fixes = [removed.Id] } };
+        s.Arrived(Build, merged);
+        s.UnmarkFixedBy(removed.Id);
+        s.MarkFixedBy(reopened.Id, fixer.Id);
+        s.MarkDeployed(fixer.Id, "seen running");
+        Assert.Equal(TaskStatus.Closed, Of(s, reopened.Id).Status);
+        Assert.True(s.Reopen(reopened.Id).IsSuccess);
+
+        Assert.True(s.Rename(fixer.Id, "stock issue #12 Fixer").IsSuccess);
+        s.Arrived(Build, new Dictionary<string, PullRequestArrival>());
+        s.Arrived(Build, merged);
+
+        Assert.True(Of(s, removed.Id).FixedBy.HasNoValue);
+        Assert.NotEqual(TaskStatus.Closed, Of(s, reopened.Id).Status);
+    }
+
     // Review finding 2: a deploy of an older pull request of the fixer does not close what a newer one fixes.
     [Fact]
     public void An_older_deploy_of_the_fixer_does_not_close_what_its_newer_pull_request_fixes()

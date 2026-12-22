@@ -61,7 +61,7 @@ public static partial class RepoWatch
             .ToArray();
         var asked = able.Where(x => pulls.Count > 0 || !red.HandedBack.Contains(x.TaskId)).ToArray();
         // The named pull requests nobody can be asked about, so the owner does not wait for an answer that never comes.
-        var unanswered = pulls.Distinct().Order().Where(n => able.All(x => x.Link.Number != n)).Select(n => $"#{n}").ToArray();
+        var unanswered = pulls.Distinct().Order().Where(n => able.All(x => x.Link.Number != n)).Select(n => $"PR #{n}").ToArray();
         var missing = unanswered.Length > 0
             ? $" No other task that can work now has {Joined(unanswered)} merged there (its task is closed, Done or snoozed, or the last poll had not seen it merged: then try again in a minute), so what that broke stays yours."
             : "";

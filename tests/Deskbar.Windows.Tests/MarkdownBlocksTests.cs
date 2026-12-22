@@ -69,6 +69,7 @@ public class MarkdownBlocksTests
         "Approve db-scripts issue #12 before stock PR #812.")]
     [InlineData("Merge PR [stock #812](https://github.com/o/stock/pull/812)", "Merge PR stock #812")]
     [InlineData("**Merge [stock #812](https://github.com/o/stock/pull/812)**", "Merge stock PR #812")]
+    [InlineData("The pull request **[stock #812](https://github.com/o/stock/pull/812)** is green", "The pull request stock #812 is green")]
     [InlineData("See [the grid fix](https://github.com/o/stock/pull/812)", "See the grid fix")]
     public void A_link_to_a_GitHub_thread_says_which_kind_it_is(string markdown, string shown) => StaThread.Run(() =>
         Assert.Equal(shown, TextOf(MarkdownBlocks.Render(markdown)).Trim()));
