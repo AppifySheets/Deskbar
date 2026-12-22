@@ -804,6 +804,20 @@ public sealed class JsonPersistenceStoreTests : IDisposable
         Assert.Equal(layout, loaded.TileLayouts.Single().Layout);
     }
 
+    // Sizes dragged by hand stay marked as such through a save and a load, and a file from before the mark loads with it
+    // off (the hand-written files in this class have no such key).
+    [Fact]
+    public void A_hand_sized_layout_keeps_its_mark()
+    {
+        var w = new Workspace(Guid.NewGuid(), "W", null)
+        {
+            TileLayouts = [new ScreenTileLayout("s", Deskbar.Core.Tiling.TileLayout.Automatic(2), HandSized: true)],
+        };
+        Assert.True(new JsonPersistenceStore(dir).Save(AppState.Empty with { Workspaces = [w] }).IsSuccess);
+
+        Assert.True(new JsonPersistenceStore(dir).Load().Value.Workspaces.Single().TileLayouts.Single().HandSized);
+    }
+
     // An old entry with an opening: the opening rides along as the layout's opening, so room kept for the next
     // window outlives the upgrade (ported from the TileSizes setting tests).
     [Fact]

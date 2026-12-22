@@ -136,6 +136,31 @@ public sealed record TileLayout(TileNode Root)
             })
             : throw OutOfRange(leaf);
 
+    // Takes leaf number `leaf` out and gives its whole share to the OPENING next to it, so no window's tile changes. For a
+    // second tile closing beside a space already kept: a layout has one opening, and Remove would hand part of the room
+    // to the windows. The two must be neighbouring children of one split; a split holding only them becomes the opening
+    // itself (Normal). None otherwise: a single leaf cannot cover two places that do not touch along a whole side.
+    public Maybe<TileLayout> RemoveIntoOpening(int leaf)
+    {
+        if (!InRange(leaf)) throw OutOfRange(leaf);
+        if (Opening is not { } open || Math.Abs(open - leaf) != 1 || !InRange(open)) return Maybe<TileLayout>.None;
+
+        // Not an empty path: two leaves next to each other mean the root is a split.
+        var parent = PathTo(leaf)[^1];
+        var neighbour = parent.Child + (open - leaf);
+        if (neighbour < 0 || neighbour >= parent.Branch.Children.Count || parent.Branch.Children[neighbour].Node is not TileLeaf)
+            return Maybe<TileLayout>.None;
+
+        var merged = parent.Branch with
+        {
+            Children = parent.Branch.Children
+                .Select((c, i) => i == neighbour ? c with { Share = c.Share + parent.Branch.Children[parent.Child].Share } : c)
+                .Where((_, i) => i != parent.Child)
+                .ToValueList()
+        };
+        return Normal(MapNode(Root, parent.First, LeafCount(parent.Branch), _ => merged), Math.Min(open, leaf));
+    }
+
     // Drops a NEW leaf on `side` of leaf `target` and returns the layout with the new leaf's index.
     //   - The target's parent splits along the side's axis: the new leaf becomes the target's sibling on that side
     //     and takes `share` of the TARGET's share (the target keeps the rest, the other siblings do not change).

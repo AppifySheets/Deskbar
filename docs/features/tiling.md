@@ -30,6 +30,14 @@ The button for where the window is now is lit. The pill goes once the pointer le
 
 The layout you make is kept, across restarts too.
 
+### When a window closes
+
+Normally the tiles beside a closed window grow into its room. Once you have resized tiles on a screen by dragging, they stay the size you gave them instead: the closed window's space stays open, and the next window opens into it. To fill the space yourself, drag a neighbouring tile's edge across it. **Even out tiles** or **Reset to grid** makes tiles grow into the room again.
+
+A window that opened after your resize and closes before anything else changes is the exception. The tiles it moved go back to the sizes they had. A screen holds one open space: a second window closing right beside it makes it bigger, and one closing elsewhere is filled by its neighbours.
+
+To keep the space every time, resized or not, right-click the tile button or the workspace's row and tick **Always keep the space when a window closes**.
+
 To tidy up, the row's menu and the tile button's right-click menu offer **Even out tiles** while a split is off centre. Every split goes back to equal and your shape stays. After that the item reads **Reset to grid**, which forgets the shape and goes back to the automatic grid.
 
 ### Where a new window lands

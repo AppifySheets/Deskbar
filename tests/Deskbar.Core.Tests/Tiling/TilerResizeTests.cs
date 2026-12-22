@@ -598,28 +598,156 @@ public sealed class TilerResizeTests : IDisposable
         Assert.Equal(new WindowRect(1345, 8, 1912, 1032), surface.Frames[W(2)]);
     }
 
-    // The same with a window that closes for good: the entry stays exactly as the drag left it while one window is
-    // left. The next window to open then gets a new third-wide column beside the remaining tile, like any arrival.
+    // --- a tile closing on a screen sized by hand ----------------------------------------------------------
+    //
+    // Petre: "when i resize windows in the tiled setup, and then i close one of the windows, keep the opening, don't
+    // increase the size of the smaller window automatically". The workspace's keep-the-space switch is off in all of
+    // these (ScreenTileLayout.HandSized).
+
+    // Two tiles, the left one dragged to about 0.7, the left one closed: the small tile stays small, and the next window
+    // opens into the room.
     [Fact]
-    public void Closing_down_to_one_window_keeps_the_sizes_while_one_is_left()
+    public void Closing_a_tile_after_a_hand_resize_keeps_its_space_for_the_next_window()
     {
         StartTwo();
         ResizedByHand(W(1), new WindowRect(8, 8, 1337, 1032));
         Echo();
         var split = Stored(AreaKey);
 
-        Closes(W(2));
+        Closes(W(1));
         Echo();
-        Assert.Equal(split, Stored(AreaKey));
+
+        Assert.Equal(new WindowRect(1345, 8, 1912, 1032), surface.Frames[W(2)]);
+        Assert.Equal(split with { Opening = 0 }, Stored(AreaKey));
 
         Opens(W(3), alpha);
         Echo();
 
-        // W(1) is one column, so the new window opens a third-wide column at the right edge and W(1) keeps two thirds
-        // (TileLanding). The old count rule put it back at the closed window's split; keeping that place is change 3's
-        // opt-in kept space.
-        Assert.Equal([W(1), W(3)], tiler.Board.On(1));
-        Assert.Equal(GridLayout.Arrange(Area, 2, Gap, Tree(Across(C(L, 1 - TileLanding.ColumnShare), C(L, TileLanding.ColumnShare)))), FramesOf([W(1), W(3)]));
+        Assert.Equal([W(3), W(2)], tiler.Board.On(1));
+        Assert.Equal(new WindowRect(8, 8, 1337, 1032), surface.Frames[W(3)]);
+        Assert.Equal(new WindowRect(1345, 8, 1912, 1032), surface.Frames[W(2)]);
+        Assert.Equal(split, Stored(AreaKey));
+
+        // Still the user's sizes once the space is filled: the next close keeps its space as well.
+        Closes(W(3));
+        Assert.Equal(new WindowRect(1345, 8, 1912, 1032), surface.Frames[W(2)]);
+    }
+
+    // Uneven is not enough: these sizes were stored by something other than a drag, so the neighbours grow as always.
+    [Fact]
+    public void Closing_a_tile_on_an_uneven_screen_nobody_resized_closes_up()
+    {
+        new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha));
+        Start(layouts: [new ScreenTileLayout(AreaKey, Tree(Across(C(L, .7), C(L, .3))))]);
+
+        Closes(W(1));
+
+        Assert.Equal(GridLayout.Arrange(Area, 1, Gap).Single(), surface.Frames[W(2)]);
+    }
+
+    // Even out takes the user's sizes away, and the kept space's rule with them.
+    [Fact]
+    public void After_evening_out_a_closing_tile_closes_up_again()
+    {
+        StartFour();
+        ResizedByHand(W(1), surface.Frames[W(1)] with { Bottom = 700 });
+        Echo();
+        Assert.True(StoredLayouts.Single().HandSized);
+        Assert.True(manager.EvenOutTiles(alpha.Id).IsSuccess);
+        Echo();
+        var right = surface.Frames[W(3)].Right;
+
+        Closes(W(4));
+
+        Assert.All(StoredLayouts, l => Assert.Null(l.Layout.Opening));
+        Assert.Equal(new WindowRect(964, 8, right, 1032), surface.Frames[W(3)]);
+    }
+
+    // The mark comes back with the sizes after a minimize. W1 over W2 beside W3 with the rows dragged: minimizing W1
+    // leaves two equal columns, which is stored as no entry at all, so the mark has to travel with the minimized tile.
+    [Fact]
+    public void A_minimize_and_restore_in_between_still_keeps_the_space_of_a_closing_tile()
+    {
+        Enumerable.Range(1, 3).ToList().ForEach(n => Exists(W(n), alpha));
+        var shape = Tree(Across(C(Down(C(L, .5), C(L, .5)), .5), C(L, .5)));
+        GridLayout.Arrange(Area, 3, Gap, shape).Select((cell, i) => (cell, i)).ToList()
+            .ForEach(c => surface.Frames[W(c.i + 1)] = c.cell);
+        Start(layouts: [new ScreenTileLayout(AreaKey, shape)]);
+        ResizedByHand(W(1), surface.Frames[W(1)] with { Bottom = 700 });
+        Echo();
+        var others = FramesOf([W(2), W(3)]);
+        Minimizes(W(1), true);
+        Echo();
+        Assert.Empty(StoredLayouts);
+        Minimizes(W(1), false);
+        Echo();
+        Assert.Equal(others, FramesOf([W(2), W(3)]));
+
+        Closes(W(1));
+
+        Assert.Equal(others, FramesOf([W(2), W(3)]));
+        Assert.Equal(0, Stored(AreaKey).Opening);
+    }
+
+    // Minimizing is not closing: the other tile takes the room, as Minimizing_one_of_two_tiles_keeps_the_split pins.
+    //
+    // A window that opened after the resize and closes with nothing changed since gives the user's sizes back
+    // (Tiler.Rejoin.cs), rather than leaving a hole in the tile it had halved.
+    [Fact]
+    public void A_window_that_came_and_went_gives_the_hand_made_sizes_back()
+    {
+        StartTwo();
+        ResizedByHand(W(1), new WindowRect(8, 8, 1337, 1032));
+        Echo();
+        var split = Stored(AreaKey);
+        Opens(W(3), alpha);
+        Echo();
+
+        Closes(W(3));
+
+        Assert.Equal(split, Stored(AreaKey));
+        Assert.Equal([new WindowRect(8, 8, 1337, 1032), new WindowRect(1345, 8, 1912, 1032)], FramesOf([W(1), W(2)]));
+    }
+
+    // A second tile closing right beside the kept space makes the space bigger: both tiles of the right-hand column
+    // close, the whole column stays open, and W1 never moves. The next window has the whole column.
+    [Fact]
+    public void A_second_close_beside_the_kept_space_joins_it()
+    {
+        Enumerable.Range(1, 3).ToList().ForEach(n => Exists(W(n), alpha));
+        Start();
+        ResizedByHand(W(1), surface.Frames[W(1)] with { Right = 600 });
+        Echo();
+        var narrow = surface.Frames[W(1)];
+        Assert.Equal(600, narrow.Right);
+
+        Closes(W(3));
+        Closes(W(2));
+
+        Assert.Equal(narrow, surface.Frames[W(1)]);
+        Assert.Equal(1, Stored(AreaKey).Opening);
+
+        Opens(W(4), alpha);
+
+        Assert.Equal(narrow, surface.Frames[W(1)]);
+        Assert.Equal(new WindowRect(608, 8, 1912, 1032), surface.Frames[W(4)]);
+    }
+
+    // The mark is stored: after a restart the same close keeps the space.
+    [Fact]
+    public void The_kept_space_rule_survives_a_restart()
+    {
+        new[] { 1, 2 }.ToList().ForEach(n => Exists(W(n), alpha));
+        var split = Tree(Across(C(L, .7), C(L, .3)));
+        GridLayout.Arrange(Area, 2, Gap, split).Select((cell, i) => (cell, i)).ToList()
+            .ForEach(c => surface.Frames[W(c.i + 1)] = c.cell);
+        Start(layouts: [new ScreenTileLayout(AreaKey, split, HandSized: true)]);
+        var small = surface.Frames[W(2)];
+
+        Closes(W(1));
+
+        Assert.Equal(small, surface.Frames[W(2)]);
+        Assert.Equal(0, Stored(AreaKey).Opening);
     }
 
     // Eight windows: columns of 2, 3 and 3. W(4) holds the middle row of the middle column, whose rows are

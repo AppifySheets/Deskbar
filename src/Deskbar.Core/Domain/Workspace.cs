@@ -10,7 +10,14 @@ public sealed record ScreenTileSizes(string Screen, TileSizes Sizes);
 
 // One screen's stored split tree layout. Screen is an opaque key: the Tiler builds it from the screen's monitor
 // bounds as "L,T,R,B", and this layer only stores and clears by it.
-public sealed record ScreenTileLayout(string Screen, TileLayout Layout);
+//
+// HandSized: the user dragged a separation (or pulled a tile's outer edge in) on this screen, so the sizes are theirs.
+// A tile that then closes leaves its space open instead of growing its neighbours, whatever the workspace's
+// TileKeepsSpace says (Tiler.Resize.cs). Petre: "when i resize windows in the tiled setup, and then i close one of the
+// windows, keep the opening, don't increase the size of the smaller window automatically". Uneven shares alone cannot
+// say this: a new window's third-wide landing column is uneven too, and nobody chose it. Stored, because the sizes
+// themselves outlive a restart. It goes with the sizes: "Even out tiles", "Reset to grid" and untiling clear it.
+public sealed record ScreenTileLayout(string Screen, TileLayout Layout, bool HandSized = false);
 
 // A named group of windows, backed 1:1 by a Windows virtual desktop.
 // DesktopId is the *live* desktop's GUID -- persisted so we can re-bind to the same
@@ -191,7 +198,8 @@ public sealed record Workspace(Guid Id, string Name, Guid? DesktopId, string? Co
     // the grid closing up around the gap. Only the Tiler acts on it, and only while the workspace is tiled.
     //
     // Init-only and false by default: a state.json written before this has no key and loads with it off, with
-    // no migration, which is how tiling behaved before the switch existed. Untiling deliberately leaves it
+    // no migration, which is how tiling behaved before the switch existed. With it off, a screen the user sized by
+    // hand still keeps the space (ScreenTileLayout.HandSized). Untiling deliberately leaves it
     // alone, so a user who tiles again finds their choice as they left it (unlike TileLayouts, it is a
     // preference, not a layout).
     public bool TileKeepsSpace { get; init; }

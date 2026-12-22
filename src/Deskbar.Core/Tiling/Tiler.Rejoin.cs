@@ -30,12 +30,17 @@ namespace Deskbar.Core.Tiling;
 // to the layout without the window once more.
 //
 // Not on a workspace that keeps a closed tile's space (Workspace.TileKeepsSpace): a tile that closes there leaves its
-// leaf as the screen's opening, which is the point of that switch, and LayoutOn checks the close rule first.
+// leaf as the screen's opening, which is the point of that switch, and LayoutOn checks the close rule first. A screen
+// sized by hand (ScreenTileLayout.HandSized) is the other way round: a window that came and went without anything
+// changed since gives the sizes from before it back, which ARE the sizes the user made, and every other close keeps the
+// space (NoteLeavers). A minimized tile that came back (`Returned`) is no such newcomer: it was one of the tiles the user
+// sized, so its close keeps its space.
 public sealed partial class Tiler
 {
     // A window's join of a screen: what the screen was before (`Before`, the windows in order; `Stored`, its stored
     // layout) and the layout it showed right after (`After`), which is how the leave tells that nothing changed since.
-    sealed record Joined(Guid Workspace, int Screen, IReadOnlyList<WindowHandle> Before, Maybe<TileLayout> Stored, TileLayout After);
+    // `Returned`: the window was a minimized (or maximized) tile coming back, not a new one.
+    sealed record Joined(Guid Workspace, int Screen, IReadOnlyList<WindowHandle> Before, Maybe<TileLayout> Stored, TileLayout After, bool Returned);
 
     // The last join of each window still worth undoing. Overwritten by the window's next join, dropped when it
     // disappears (its handle can be recycled) or its board is forgotten. A stale entry is harmless: Back checks it.
@@ -45,7 +50,7 @@ public sealed partial class Tiler
     // the screen as it was. Called around every way a window arrives (Arrive) or comes back (ReturnedToTheirPlaces).
     // The stored layouts are read before the join, for every screen, because which screen it lands on is only known
     // after (an arrival can go to the screen of the tile last used).
-    TileBoard Joining(Workspace workspace, TileBoard before, WindowHandle window, Func<TileBoard> join)
+    TileBoard Joining(Workspace workspace, TileBoard before, WindowHandle window, Func<TileBoard> join, bool returned = false)
     {
         var screens = surface.Screens().ToList();
         var storedBefore = screens.ToDictionary(s => s.Number, s => StoredOn(workspace.Id, KeyOf(s)));
@@ -55,7 +60,7 @@ public sealed partial class Tiler
             .Tap(screen => joined[window] = new Joined(workspace.Id, screen.Number,
                 before.On(screen.Number).Where(w => w != window).ToList(),
                 storedBefore[screen.Number],
-                ShownOn(workspace.Id, screen, after.On(screen.Number).Count)));
+                ShownOn(workspace.Id, screen, after.On(screen.Number).Count), returned));
         return after;
     }
 

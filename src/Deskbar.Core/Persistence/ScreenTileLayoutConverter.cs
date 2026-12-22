@@ -16,19 +16,20 @@ namespace Deskbar.Core.Persistence;
 // turned into an entry inside a try; an entry that fails comes back as null, and JsonPersistenceStore.MigrateTileSizes
 // drops null entries along with the ones that parse but are no layout. That screen goes back to the automatic grid.
 //
-// Written exactly as the record would be written without this converter ({"Screen": ..., "Layout": ...}), through a
-// private twin of the record, so the file's shape does not change and an older build reads it as before.
+// Written exactly as the record would be written without this converter ({"Screen": ..., "Layout": ..., "HandSized":
+// ...}), through a private twin of the record. A file without HandSized loads with it false, and an older build ignores
+// the key.
 public sealed class ScreenTileLayoutConverter : JsonConverter<ScreenTileLayout>
 {
     // The entry's shape on disk. A type of its own, so (de)serializing it does not come back to this converter.
-    sealed record Entry(string Screen, TileLayout Layout);
+    sealed record Entry(string Screen, TileLayout Layout, bool HandSized = false);
 
     public override ScreenTileLayout? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
     {
         using var entry = JsonDocument.ParseValue(ref reader);
         try
         {
-            return entry.RootElement.Deserialize<Entry>(options) is { } read ? new ScreenTileLayout(read.Screen, read.Layout) : null;
+            return entry.RootElement.Deserialize<Entry>(options) is { } read ? new ScreenTileLayout(read.Screen, read.Layout, read.HandSized) : null;
         }
         // What System.Text.Json raises for a value of the wrong shape: JsonException for a wrong token or an unknown
         // discriminator, NotSupportedException for an abstract TileNode with no discriminator at all.
@@ -39,5 +40,5 @@ public sealed class ScreenTileLayoutConverter : JsonConverter<ScreenTileLayout>
     }
 
     public override void Write(Utf8JsonWriter writer, ScreenTileLayout value, JsonSerializerOptions options) =>
-        JsonSerializer.Serialize(writer, new Entry(value.Screen, value.Layout), options);
+        JsonSerializer.Serialize(writer, new Entry(value.Screen, value.Layout, value.HandSized), options);
 }

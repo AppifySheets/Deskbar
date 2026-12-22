@@ -54,9 +54,11 @@ public sealed partial class Tiler
     // `Layout` is what was stored for the screen (None: nothing, the automatic layout), put back as it was when the
     // screen did not change. `Shown` is the layout the screen SHOWED for `Order` (stored or automatic), which a return
     // to a screen some of those windows are still away from is laid out from. `Spot` is the window's place in it, read
-    // when the screen did change; None when it had nothing beside it.
+    // when the screen did change; None when it had nothing beside it. `HandSized` is whether the sizes were the
+    // user's own (ScreenTileLayout.HandSized): the entry can go while the window is away (a plain fit is stored as no
+    // entry), and the mark has to come back with the sizes.
     sealed record Away(Guid Workspace, int Screen, IReadOnlyList<WindowHandle> Order, Maybe<TileLayout> Layout,
-        Maybe<TileLayout> Shown, Maybe<TileArrange.ReturnSpot> Spot);
+        Maybe<TileLayout> Shown, Maybe<TileArrange.ReturnSpot> Spot, bool HandSized);
 
     readonly Dictionary<WindowHandle, Away> away = [];
 
@@ -76,7 +78,8 @@ public sealed partial class Tiler
         away[window] = shown.Bind(s => EarlierScreen(workspace.Id, screen, order, s))
             .Map(earlier => earlier with { Spot = TileArrange.SpotOf(earlier.Order, earlier.Shown.Value, window) })
             .GetValueOrDefault(() => new Away(workspace.Id, screen, order, layout, shown,
-                shown.Bind(s => TileArrange.SpotOf(order, s, window))));
+                shown.Bind(s => TileArrange.SpotOf(order, s, window)),
+                here.Map(s => HandSizedOn(workspace.Id, KeyOf(s))).GetValueOrDefault(false)));
     }
 
     // The screen another tile still away from it remembers, when the screen now is exactly that screen without the
@@ -126,7 +129,7 @@ public sealed partial class Tiler
     // Each return is a join like an arrival's (Joining, Tiler.Rejoin.cs): the screen as it was while the window was
     // away is remembered, so minimizing it again, or closing it, puts that layout back.
     TileBoard ReturnedToTheirPlaces(Workspace workspace, TileBoard stayed, IReadOnlyList<WindowHandle> returning) =>
-        returning.Aggregate(stayed, (current, w) => Joining(workspace, current, w, () => ReturnTo(workspace, current, w)));
+        returning.Aggregate(stayed, (current, w) => Joining(workspace, current, w, () => ReturnTo(workspace, current, w), returned: true));
 
     // One window of ReturnedToTheirPlaces, back on `current`.
     TileBoard ReturnTo(Workspace workspace, TileBoard current, WindowHandle w)
@@ -205,7 +208,7 @@ public sealed partial class Tiler
             .Bind(shown => TileArrange.Kept(gone.Order, shown, back))
             .Map(kept =>
             {
-                StoreLayout(workspace, KeyOf(screen), kept)
+                StoreLayout(workspace, KeyOf(screen), kept, gone.HandSized)
                     .Tap(() => trace?.Invoke($"tile: {window.Value:X} came back to its place on screen {gone.Screen} among the {others.Count} of the tiles it left that are back, sizes {Show(kept)}"))
                     .TapError(error => trace?.Invoke($"tile: {window.Value:X} came back to screen {gone.Screen}, storing its place failed: {error}"));
                 return current.Join(gone.Screen, window).Reordered(gone.Screen, back);
@@ -214,6 +217,6 @@ public sealed partial class Tiler
 
     void RestoreLayout(Workspace workspace, Away gone) =>
         surface.Screens().TryFirst(s => s.Number == gone.Screen).Tap(screen =>
-            StoreLayout(workspace, KeyOf(screen), gone.Layout.GetValueOrDefault(TileLayout.Automatic(gone.Order.Count)))
+            StoreLayout(workspace, KeyOf(screen), gone.Layout.GetValueOrDefault(TileLayout.Automatic(gone.Order.Count)), gone.HandSized)
                 .TapError(error => trace?.Invoke($"tile: restoring the layout of screen {gone.Screen} failed: {error}")));
 }

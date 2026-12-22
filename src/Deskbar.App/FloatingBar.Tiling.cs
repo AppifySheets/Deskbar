@@ -214,14 +214,16 @@ public partial class FloatingBar
         return button;
     }
 
-    // The checkable "Keep the space when a window closes", shared by the row menu and the tile button's menu.
+    // The checkable "Always keep the space when a window closes", shared by the row menu and the tile button's menu.
+    // "Always", because a screen whose tiles were resized by hand keeps the space with the switch off too
+    // (ScreenTileLayout.HandSized).
     // IsChecked is read from the state when the item is built; the flip is read at CLICK time (so a rebuild between
     // the fill and the click cannot invert the wrong value), and Click is used, not Checked/Unchecked, which fire
     // while the menu is being built when IsChecked is assigned.
     MenuItem KeepSpaceItem(Guid workspaceId)
     {
         bool KeepsNow() => manager.State.Workspaces.FirstOrDefault(w => w.Id == workspaceId)?.TileKeepsSpace == true;
-        var keep = new MenuItem { Header = "Keep the space when a window closes", IsCheckable = true, IsChecked = KeepsNow() };
+        var keep = new MenuItem { Header = "Always keep the space when a window closes", IsCheckable = true, IsChecked = KeepsNow() };
         keep.Click += (_, _) => Report(manager.SetTileKeepsSpace(workspaceId, !KeepsNow()));
         return keep;
     }

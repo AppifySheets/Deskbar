@@ -179,7 +179,7 @@ public class FloatingBarTilingMenuTests
         Assert.DoesNotContain("Reset to grid", headers);
     });
 
-    const string KeepSpace = "Keep the space when a window closes";
+    const string KeepSpace = "Always keep the space when a window closes";
 
     // The keep-space switch (Workspace.TileKeepsSpace): after the other tiling items, so after the tidy item when
     // that is offered and directly after "Tile windows" when it is not.

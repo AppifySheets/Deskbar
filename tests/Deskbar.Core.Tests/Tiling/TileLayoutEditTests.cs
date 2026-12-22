@@ -1,3 +1,4 @@
+using CSharpFunctionalExtensions;
 using Deskbar.Core.Domain;
 using Deskbar.Core.Tiling;
 
@@ -39,6 +40,33 @@ public class TileLayoutEditTests
     [Fact]
     public void Lifting_the_right_column_leaves_the_stack() =>
         Is("D[L 0.5, L 0.5]", Tree(Across(C(Down(C(L, .5), C(L, .5)), .5), C(L, .5))).Remove(2));
+
+    // A leaver's room handed to the opening beside it (RemoveIntoOpening): the other shares stay, whichever side the
+    // opening is on, and a split holding only the two becomes the opening.
+    [Theory]
+    [InlineData(1, 2)]
+    [InlineData(2, 1)]
+    public void A_leaver_beside_the_opening_hands_it_all_its_room(int opening, int leaver)
+    {
+        var joined = Tree(Across(C(L, .5), C(L, .2), C(L, .3)), opening).RemoveIntoOpening(leaver).GetValueOrThrow();
+        Is("A[L 0.5, L 0.5]", joined);
+        Assert.Equal(1, joined.Opening);
+
+        var column = Tree(Across(C(L, .7), C(Down(C(L, .4), C(L, .6)), .3)), opening).RemoveIntoOpening(leaver).GetValueOrThrow();
+        Is("A[L 0.7, L 0.3]", column);
+        Assert.Equal(1, column.Opening);
+    }
+
+    // No common side the length of both: another split's leaf, a whole stack, or no opening at all.
+    [Fact]
+    public void A_leaver_not_beside_the_opening_hands_it_nothing()
+    {
+        var shape = Across(C(L, .7), C(Down(C(L, .4), C(L, .6)), .3));
+        Assert.True(Tree(shape, 1).RemoveIntoOpening(0).HasNoValue);
+        Assert.True(Tree(shape, 0).RemoveIntoOpening(1).HasNoValue);
+        Assert.True(Tree(shape, 0).RemoveIntoOpening(2).HasNoValue);
+        Assert.True(Tree(shape).RemoveIntoOpening(1).HasNoValue);
+    }
 
     [Fact]
     public void Petre_case_dropping_beside_the_top_tile()
