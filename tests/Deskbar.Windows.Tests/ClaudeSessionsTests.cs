@@ -18,7 +18,7 @@ namespace Deskbar.Windows.Tests;
 // so no test starts Claude, and the assertions are on the exact moments and arguments of every call. The fake
 // behaves the way the probes measured: a resumed session shows up in `claude agents --json` afterwards, and
 // `claude --bg` prints "backgrounded · <short id> · <name>".
-public class ClaudeSessionsTests
+public partial class ClaudeSessionsTests
 {
     // A fixed moment so the ledger's arithmetic (now minus ten minutes) has room: a TestScheduler starts at year 1.
     static readonly DateTimeOffset Origin = new(2026, 11, 23, 9, 0, 0, TimeSpan.Zero);

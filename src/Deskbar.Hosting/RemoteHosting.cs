@@ -42,8 +42,11 @@ namespace Deskbar.Hosting;
 // (none when the record never learned it), Folder the server's own folder it runs in, Text the message of a comment.
 // WaitsAtStart: the last poll judged the session waiting on a question at its start (HostedBook.WaitsAtStart, Deskbar task
 // deeb36dd), so a comment for it is kept in its inbox for its first turn rather than refused.
+// TaskId and Wake: the client's task and the comment's wake by its ledger name (HostedAct.Wake), for the ledger entry of a
+// compaction that runs before the comment's resume (Deskbar task 1a65ab5d, HostedSessionActs.CompactedFirst).
 public sealed record HostedActRequest(string Kind, string SessionId, Maybe<string> ShortId, string Folder, string Text, long? TurnAgeMs = null,
-    bool IntoTurnOnly = false, bool StopsTurn = false, bool WaitsAtStart = false);
+    bool IntoTurnOnly = false, bool StopsTurn = false, bool WaitsAtStart = false,
+    Guid? TaskId = null, string? Wake = null);
 
 // What carrying an act out came to: the road (HostedActRoad), and for a keep-warm round's end the reply's call (part B).
 // WithUnread: a stop and send that carried messages the session had not read yet (HostedActDone.WithUnread).
@@ -56,7 +59,8 @@ public sealed record HostedActRequest(string Kind, string SessionId, Maybe<strin
 // TurnBegun: for a message put into the session's inbox while an act of the same session that may resume it was under way
 // here, the moment the session's last resume launched once those acts have ended, or none when none did or a resume took
 // the message into its own prompt (Deskbar task 9edfdc92, the resume burst; HostedSessionActs.Beginning).
-// RemoteHosting.RecordWake waits for it before it stamps the message's wake. Null otherwise, and never sent to the client.
+// RemoteHosting.RecordWake waits for it before it stamps the message's wake. Also set for a message whose resume followed a
+// compaction (Deskbar task 1a65ab5d): the moment that resume went. Null otherwise, and never sent to the client.
 public sealed record HostedActOutcome(string Road, UsageCall? Reply = null, bool WithUnread = false, CarriedWork? Carried = null, string? StoppedTurn = null,
     string? Screen = null, string? Link = null, string? Unread = null, Task<Maybe<DateTimeOffset>>? TurnBegun = null);
 
@@ -663,7 +667,8 @@ public sealed class RemoteHosting : IDisposable
                 ? await Carry(new HostedActRequest(request.Kind, known.Value.SessionId ?? request.SessionId,
                     known.Value.ShortId.AsMaybe(), known.Value.Folder, request.Text, request.TurnAgeMs,
                     request.IntoTurnOnly, request.StopsTurn,
-                    WaitsAtStart: lastWaiting.Contains(known.Value.SessionId ?? request.SessionId))).ConfigureAwait(false)
+                    WaitsAtStart: lastWaiting.Contains(known.Value.SessionId ?? request.SessionId),
+                    TaskId: request.TaskId, Wake: request.Wake)).ConfigureAwait(false)
                 : Result.Failure<HostedActOutcome>($"this server does not know the act {request.Kind}");
         trace($"remote hosting: {request.Kind} {request.Id:N} for {request.SessionId} of task {request.TaskId}: {(done.IsSuccess ? done.Value.Road : done.Error)}");
         if (done.IsSuccess) RecordWake(request, known.Value.SessionId ?? request.SessionId, arrived, done.Value.TurnBegun);
@@ -712,6 +717,8 @@ public sealed class RemoteHosting : IDisposable
     // is later than the arrival, so it lands after the resumed turn began and before the hand-over's turn begins, and each
     // turn gets its own. The wait is on the pool and holds nothing, the answer has gone already; it lasts as long as those
     // acts do, and a Deskbar that exits meanwhile loses the entry.
+    // The same field carries the moment of a resume that followed a compaction (Deskbar task 1a65ab5d): the compaction is a
+    // turn with an entry of its own, stamped after the act arrived, so the message's entry must come after that one.
     // STILL OPEN: the client's own ledger stamps every act at its answer (HostedActSender.Answered), and two comments that
     // both go into an idle session's inbox moments apart, the first handed over before the second lands, are both stamped
     // before the first one's turn begins (no act here begins it: the waiter does, in its own process). Stamping an inbox
@@ -741,7 +748,7 @@ public sealed class RemoteHosting : IDisposable
             {
                 var began = await turnBegun.ConfigureAwait(false);
                 var at = began.HasValue && began.Value > arrived ? began.Value : arrived;
-                trace($"remote hosting: act {request.Id:N} went into the inbox while a resume of {sessionId} may have been under way; its wake is stamped {(at > arrived ? "as that resume began its turn" : "as it arrived")}");
+                trace($"remote hosting: act {request.Id:N} went into the inbox during a resume of {sessionId}, or was resumed after a compaction; its wake is stamped {(at > arrived ? "at that resume" : "as it arrived")}");
                 Record(at);
             }
             catch (Exception e) { trace($"remote hosting: the wake of act {request.Id:N} was not recorded: {e.Message}"); }
