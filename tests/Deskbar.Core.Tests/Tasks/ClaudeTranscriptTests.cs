@@ -191,6 +191,14 @@ public class ClaudeTranscriptTests
         Assert.True(ClaudeTranscript.TurnEndedAt([Reply, withAgents, TimedPrompt, Reply, Ended]).HasValue);
     }
 
+    // Deskbar task b67fb992: Claude Code counts a Workflow run apart from the subagents.
+    [Fact]
+    public void A_turn_end_with_a_workflow_still_running_is_no_end()
+    {
+        const string withWorkflow = """{"type":"system","subtype":"turn_duration","timestamp":"2026-12-22T06:45:55.398Z","pendingWorkflowCount":1}""";
+        Assert.True(ClaudeTranscript.TurnEndedAt([Reply, StopHooks, withWorkflow]).HasNoValue);
+    }
+
     [Fact]
     public void Sidechain_lines_broken_lines_and_an_undated_end_give_no_false_verdict()
     {

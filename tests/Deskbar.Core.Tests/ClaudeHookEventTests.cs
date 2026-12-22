@@ -171,6 +171,16 @@ public class ClaudeHookEventTests
     public void Background_tasks_or_session_crons_mean_background_work(string json) =>
         Assert.True(Parsed(json).BackgroundWork);
 
+    // Deskbar task b67fb992: a Workflow run's agents go on calling the model, as a subagent does; a shell or a monitor only
+    // waits. The workflow entry is as Claude Code 2.1.355 sent it.
+    [Theory]
+    [InlineData("""{"id":"wxp7hzf8h","type":"workflow","status":"running","description":"probe","name":"p"}""", true)]
+    [InlineData("""{"type":"subagent"}""", true)]
+    [InlineData("""{"type":"monitor"}""", false)]
+    [InlineData("""{"type":"shell"}""", false)]
+    public void Subagents_and_workflows_are_background_agents(string job, bool agent) =>
+        Assert.Equal(agent, Parsed("{\"session_id\":\"s\",\"hook_event_name\":\"Stop\",\"background_tasks\":[" + job + "]}").BackgroundAgent);
+
     // Deskbar-reports #39: a Stop names the prompt each scheduled wake-up will submit; entries without one are skipped.
     [Fact]
     public void Session_crons_prompts_are_read() =>

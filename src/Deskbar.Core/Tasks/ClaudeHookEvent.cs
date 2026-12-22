@@ -75,9 +75,10 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
 
     /// <summary>
     /// A Stop hook's background_tasks holds a subagent (an entry whose "type" names an agent, e.g. "subagent"; task
-    /// 777a8519). Unlike a shell or a monitor, which wait for free, a background subagent goes on calling the model after
-    /// its session's turn ended, so the cap on running sessions keeps counting that session (RemoteControl.TurnOver).
-    /// The exact type string was not measured: any type containing "agent" counts, anything else (or no type) does not.
+    /// 777a8519) or a Workflow run, whose agents are listed as the one entry "workflow" (measured 2026-12-22, CLI 2.1.355:
+    /// {"id":"wxp7hzf8h","type":"workflow","status":"running",...}; Deskbar task b67fb992). Unlike a shell or a monitor,
+    /// which wait for free, a background subagent goes on calling the model after its session's turn ended, so the cap on running sessions keeps counting that session (RemoteControl.TurnOver).
+    /// A subagent's exact type string was not measured: any type containing "agent" counts. Anything else (or no type) does not.
     /// </summary>
     public bool BackgroundAgent { get; init; }
 
@@ -235,7 +236,8 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
                 ToolUseId = Text(root, "tool_use_id"),
                 BackgroundAgent = root.TryGetProperty("background_tasks", out var jobs) && jobs.ValueKind == JsonValueKind.Array
                     && jobs.EnumerateArray().Any(job => job.ValueKind == JsonValueKind.Object
-                        && Text(job, "type").Map(type => type.Contains("agent", StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false)),
+                        && Text(job, "type").Map(type => type.Contains("agent", StringComparison.OrdinalIgnoreCase)
+                            || type.Equals("workflow", StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false)),
                 ToolCommand = root.TryGetProperty("tool_input", out var input) && input.ValueKind == JsonValueKind.Object
                     ? Text(input, "command")
                     : Maybe<string>.None,

@@ -16,6 +16,10 @@ namespace Deskbar.Core.Tasks;
 //     31 runs had a silence over 2 minutes inside the run, almost all a subagent waiting on its own command (a build, a
 //     test run). So the file's write time alone (ReserveStop.SubagentsWithin's test, 2 minutes) would flip the task to
 //     idle in the middle of a run; "launched and not reported" does not.
+//     A WORKFLOW RUN counts the same way (Deskbar task b67fb992): its agents call the model until it reports. Measured
+//     2026-12-22: with one agent inside a 200 s command nothing under the run's folder was written for 166 s, so here too
+//     the write time alone would have read idle in the middle of the run. Its sign of life is the newest write by any of
+//     its agents (SubagentFiles.LastWriteOf).
 //   * STALE AFTER 30 MINUTES: a subagent counts only while it showed life within StaleAfter, the later of its own file's
 //     last write and its launch. A subagent silent that long inside a live process is hung or blocked, and "working" over
 //     it would be the "stuck for an hour" complaint of task c33113c5 again. Ten of the 110 runs had a silence over 10
@@ -66,10 +70,11 @@ public static class BackgroundWork
 
     /// <summary>
     /// What the session's running jobs (ChatProgress.Background) mean for its state (see the header).
-    /// <paramref name="agentWrote"/> gives a subagent's own file's last write, none when it has no file yet.
+    /// <paramref name="wroteAt"/> gives the last write of a subagent's own file, or of any agent of a Workflow run; none
+    /// when there is no file yet (SubagentFiles.LastWriteOf).
     /// </summary>
-    public static SessionBackground Of(IReadOnlyList<BackgroundJob> jobs, Func<string, Maybe<DateTimeOffset>> agentWrote, DateTimeOffset now) =>
-        new(jobs.Any(job => job.Kind == BackgroundKind.Agent && AliveWithin(job, agentWrote, now))) 
+    public static SessionBackground Of(IReadOnlyList<BackgroundJob> jobs, Func<BackgroundJob, Maybe<DateTimeOffset>> wroteAt, DateTimeOffset now) =>
+        new(jobs.Any(job => job.Kind is BackgroundKind.Agent or BackgroundKind.Workflow && AliveWithin(job, wroteAt, now)))
         {
             WaitWords = WaitWordsOf(jobs, now),
             WaitJobs = jobs.Where(job => job.Kind == BackgroundKind.Command || Watches(job, now)).Select(job => job.Id).ToImmutableHashSet(StringComparer.Ordinal),
@@ -90,9 +95,9 @@ public static class BackgroundWork
 
     // The later of the subagent's last write and its launch (a subagent just launched or started again may not have
     // written yet) within StaleAfter. Neither known: not counted, the turn's word stands.
-    static bool AliveWithin(BackgroundJob job, Func<string, Maybe<DateTimeOffset>> agentWrote, DateTimeOffset now)
+    static bool AliveWithin(BackgroundJob job, Func<BackgroundJob, Maybe<DateTimeOffset>> wroteAt, DateTimeOffset now)
     {
-        var wrote = agentWrote(job.Id);
+        var wrote = wroteAt(job);
         var last = wrote.HasValue && job.Since.HasValue ? (wrote.Value > job.Since.Value ? wrote.Value : job.Since.Value)
             : wrote.HasValue ? wrote.Value
             : job.Since.HasValue ? job.Since.Value

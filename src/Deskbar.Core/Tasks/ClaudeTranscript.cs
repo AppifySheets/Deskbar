@@ -128,8 +128,9 @@ public static class ClaudeTranscript
     // session idles). A turn that runs writes user, assistant or api-request lines after it. So the turn is over when the
     // last turn_duration line comes after every such line, and this answers that line's timestamp; otherwise None.
     // Kept on the safe side, as the cap's own tie is (a session not known to be idle is counted as running):
-    //   * a turn_duration that names subagents still out (pendingBackgroundAgentCount above 0, see ClaudeChat's background
-    //     reader) is no end: those subagents still call the model, as a Stop the hooks heard then is not marked either;
+    //   * a turn_duration that names subagents or Workflow runs still out (pendingBackgroundAgentCount or
+    //     pendingWorkflowCount above 0, see ClaudeChat's background reader) is no end: those subagents
+    //     still call the model, as a Stop the hooks heard then is not marked either;
     //   * any user, assistant or api-request line after it, of whatever kind (a local command, a task notification taken
     //     as a prompt), reads as a turn under way, and so does a queued /compact (a model call with no user line);
     //   * sidechain lines (a subagent's, in older versions' files) are skipped, they are not the session's own turn;
@@ -185,10 +186,13 @@ public static class ClaudeTranscript
     static string? Str(JsonElement root, string name) =>
         root.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 
-    // pendingBackgroundAgentCount above 0: Claude Code's own count of subagents still out when the turn ended.
+    // Claude Code's own counts of what was still out when the turn ended: subagents, and Workflow runs, which it counts
+    // apart (Deskbar task b67fb992) and whose agents call the model just the same.
     static bool SubagentsOut(JsonElement root) =>
-        root.TryGetProperty("pendingBackgroundAgentCount", out var count) && count.ValueKind == JsonValueKind.Number
-        && count.TryGetInt32(out var n) && n > 0;
+        CountOf(root, "pendingBackgroundAgentCount") > 0 || CountOf(root, "pendingWorkflowCount") > 0;
+
+    static int CountOf(JsonElement root, string name) =>
+        root.TryGetProperty(name, out var count) && count.ValueKind == JsonValueKind.Number && count.TryGetInt32(out var n) ? n : 0;
 
     // Keep-warm rounds are left out (task c7626c04, KeepWarm.WithoutRounds): a round's "OK" is not the session's last turn,
     // so it neither hides a cut-off turn or an API error nor makes one.

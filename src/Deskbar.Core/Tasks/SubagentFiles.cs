@@ -72,6 +72,29 @@ public static class SubagentFiles
         path.EndsWith(RecordExtension, StringComparison.OrdinalIgnoreCase)
         && Path.GetFileName(Path.GetDirectoryName(path)) == ModelCalls;
 
+    /// <summary>When each helper's transcript was last written: whether a helper is at work now (Deskbar task b67fb992).</summary>
+    // Not the record of Claude Code's own calls: a compaction writes it, and an idle session just compacted has no helper out.
+    public static IEnumerable<DateTimeOffset> WritesOf(string transcript) => Of(transcript).Where(file => !IsRecord(file)).Select(WrittenAt);
+
+    /// <summary>
+    /// The last write of the helper a background job is: a subagent's own file, or the newest file of a Workflow run's folder.
+    /// None when it has written nothing yet, and for a job that writes no transcript (a command, a Monitor).
+    /// </summary>
+    // Picked out of the listing by name, never by joining the id into a path: both ids come from the transcript's text.
+    public static Maybe<DateTimeOffset> LastWriteOf(string transcript, BackgroundJob job) =>
+        Of(transcript)
+            .Where(file => job.Kind switch
+            {
+                BackgroundKind.Agent => Path.GetFileName(file) == "agent-" + job.Id + Extension,
+                BackgroundKind.Workflow => job.Run.Length > 0 && Path.GetFileName(Path.GetDirectoryName(file)) == job.Run,
+                _ => false,
+            })
+            .Select(WrittenAt)
+            .OrderByDescending(at => at)
+            .TryFirst();
+
+    static DateTimeOffset WrittenAt(string file) => new(File.GetLastWriteTimeUtc(file), TimeSpan.Zero);
+
     /// <summary>
     /// Whether the session wrote anything since <paramref name="after"/>, itself or through a helper. A session that waits
     /// on a Workflow writes nothing of its own meanwhile, so when the five-hour window resets during the run its main

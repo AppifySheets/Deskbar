@@ -52,6 +52,31 @@ public sealed class SubagentFilesTests : IDisposable
         Assert.True(SubagentFiles.OwnerOf(projects, Path.Combine(projects, "P", "s1", "other", "x.jsonl")).HasNoValue);
     }
 
+    // Deskbar task b67fb992: a job's sign of life is its own files', and a Workflow run's is the newest of its agents'.
+    [Fact]
+    public void A_jobs_last_write_is_its_own_files_newest()
+    {
+        Written();
+        var (sub, flow) = (T0.AddMinutes(1), T0.AddMinutes(5));
+        File.WriteAllText(Path.Combine(Path.GetDirectoryName(Workflow)!, "journal.jsonl"), "");
+        File.SetLastWriteTimeUtc(Path.Combine(Path.GetDirectoryName(Workflow)!, "journal.jsonl"), T0.UtcDateTime);
+        File.SetLastWriteTimeUtc(Subagent, sub.UtcDateTime);
+        File.SetLastWriteTimeUtc(Workflow, flow.UtcDateTime);
+        // A compaction's record is spend, not a helper at work: it is no write here.
+        var record = Path.Combine(projects, "P", "s1", SubagentFiles.Folder, SubagentFiles.ModelCalls, "calls" + SubagentFiles.RecordExtension);
+        Directory.CreateDirectory(Path.GetDirectoryName(record)!);
+        File.WriteAllText(record, "");
+        Assert.Contains(record, SubagentFiles.Of(Main));
+        BackgroundJob Job(string id, BackgroundKind kind, string run = "") => new(id, kind, "label", T0) { Run = run };
+
+        Assert.Equal([T0, sub, flow], SubagentFiles.WritesOf(Main).Order());
+        Assert.Equal(sub, SubagentFiles.LastWriteOf(Main, Job("a", BackgroundKind.Agent)).Value);
+        Assert.Equal(flow, SubagentFiles.LastWriteOf(Main, Job("w1", BackgroundKind.Workflow, "wf_1")).Value);
+        Assert.True(SubagentFiles.LastWriteOf(Main, Job("w2", BackgroundKind.Workflow, "wf_2")).HasNoValue);
+        Assert.True(SubagentFiles.LastWriteOf(Main, Job("w3", BackgroundKind.Workflow)).HasNoValue);
+        Assert.True(SubagentFiles.LastWriteOf(Main, Job("a", BackgroundKind.Command)).HasNoValue);
+    }
+
     // The five-hour window can reset while the session waits on a Workflow: its own file is older than the window then.
     [Fact]
     public void A_session_whose_helpers_alone_wrote_since_still_wrote()

@@ -92,8 +92,10 @@ public sealed partial class ClaudeSessions
                     && LatestWake(entries[item.Session.Id], item.Session.Id, entry => entry.Reason == WakeReason.ReserveResume && entry.At >= sentAt).HasValue,
                 // Subagents still writing after its turn ended go on spending (task 7b445bda, WORK THAT OUTLIVES THE TURN
                 // in Core's ReserveStop). Only looked up for a running background session whose turn is over: in a turn it
-                // is stopped anyway, and nothing else can be.
-                SubagentsWorking: item.Agent.Map(agent => agent.HasProcess && agent.Background && agent.TurnOver).GetValueOrDefault(false)
+                // is stopped anyway, and nothing else can be. And only while it is listed busy, as it is as long as a subagent
+                // or a Workflow of its runs: once the last one reported and the short turn that took the report is over, the
+                // session is idle while that helper's file is still fresh, and stopping it would save nothing (task b67fb992).
+                SubagentsWorking: item.Agent.Map(agent => agent.HasProcess && agent.Background && agent.Busy && agent.TurnOver).GetValueOrDefault(false)
                     && SubagentsWroteWithin(item.Session, ReserveStop.SubagentsWithin, now),
                 // Waits on the user or is done (task ebe5e4c6): no carry-on once the reserve is over, only the line taken back.
                 Rests: ReserveStop.Rests(item.Task),
@@ -125,8 +127,9 @@ public sealed partial class ClaudeSessions
         ReserveStop.SessionToStop(task.Sessions, listed);
 
     // Whether one of the session's subagents wrote to its transcript within `within` (task 7b445bda). Claude Code keeps a
-    // subagent's transcript beside the session's own, in <session id>\subagents\*.jsonl, and appends to it on each of the
-    // subagent's calls, so a recent write means a subagent is spending now. A Monitor or a background shell job writes
+    // subagent's transcript beside the session's own, in <session id>\subagents\*.jsonl, and a Workflow's agents' one folder
+    // per run below that (SubagentFiles, Deskbar task b67fb992), and appends to it on each of the subagent's calls, so a
+    // recent write means a subagent is spending now. A Monitor or a background shell job writes
     // nothing there, so a session only waiting on one is left alone. A file that cannot be read counts as quiet: a
     // missed stop is caught on a later poll, a wrong one would stop work for nothing.
     bool SubagentsWroteWithin(TaskSession session, TimeSpan within, DateTimeOffset now)
@@ -134,10 +137,7 @@ public sealed partial class ClaudeSessions
         if (TranscriptOf(session).GetValueOrDefault() is not { } transcript) return false;
         try
         {
-            var folder = Path.Combine(Path.GetDirectoryName(transcript) ?? "", session.Id, "subagents");
-            return Directory.Exists(folder)
-                && Directory.EnumerateFiles(folder, "*.jsonl")
-                    .Any(file => now - new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero) <= within);
+            return SubagentFiles.WritesOf(transcript).Any(wrote => now - wrote <= within);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
