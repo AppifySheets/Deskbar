@@ -69,6 +69,20 @@ public sealed class SubagentFilesTests : IDisposable
         Assert.False(SubagentFiles.WrittenSince(new FileInfo(Main), after));
     }
 
+    // A helper's prompt is no turn of the session's, whether or not its line says isSidechain: after one, the helper's own
+    // calls would read as typed by the user instead of the wake that started the work.
+    [Fact]
+    public void A_helpers_prompt_starts_no_turn_and_its_calls_stay()
+    {
+        var prompt = "{\"type\":\"user\",\"promptId\":\"p1\",\"timestamp\":\"" + T0.UtcDateTime.ToString("O") + "\",\"message\":{\"role\":\"user\",\"content\":\"go\"}}";
+        Assert.Single(ClaudeTurns.StartsOf([prompt]));
+
+        var kept = SubagentFiles.WithoutTurns([prompt, Line("flow")]).ToList();
+
+        Assert.Empty(ClaudeTurns.StartsOf(kept));
+        Assert.Equal(["mflow|rflow"], ClaudeUsage.CallsOf(kept).Select(c => c.Key));
+    }
+
     [Fact]
     public void A_session_with_no_helpers_lists_none() => Assert.Empty(SubagentFiles.Of(Main));
 }

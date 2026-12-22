@@ -63,6 +63,16 @@ public static class SubagentFiles
             && Of(transcript.FullName).Any(file => File.GetLastWriteTimeUtc(file) >= after));
 
     /// <summary>
+    /// A helper's transcript lines, to be read together with its session's: the lines that would start a turn are left out.
+    /// A helper's prompt is no turn of the session's, and one taken for a turn would give the calls after it to "typed"
+    /// instead of the wake that started the work (ClaudeTurns, WakeLedger.Attribute). A subagent's lines say isSidechain,
+    /// which ClaudeTurns skips already; this holds without that mark, as UsageReader.TurnStartsOf does for the alarm by
+    /// reading turns from the main transcript alone.
+    /// </summary>
+    public static IEnumerable<string> WithoutTurns(IEnumerable<string> lines) =>
+        lines.Where(line => ClaudeTurns.PromptsOf([line]).Count == 0);
+
+    /// <summary>
     /// Which session a transcript under the projects folder belongs to, by where it lies, and whether a helper wrote it;
     /// none for any other file.
     /// </summary>
