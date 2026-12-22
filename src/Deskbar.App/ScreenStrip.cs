@@ -220,7 +220,7 @@ public sealed class ScreenStrip : Window
 
         nameText = new TextBlock
         {
-            Foreground = Brushes.White,
+            Foreground = Theme.Bright,
             // The tab titles' size (FloatingBar.StripTab), semibold so the workspace's name still reads as the strip's
             // label. It went 12, 10 and 9.5 ("smaller font" twice, then "too small now"), and settled with the titles at 12.
             FontSize = 12,
@@ -645,7 +645,7 @@ public sealed class ScreenStrip : Window
 
     static Brush Frozen(Color color)
     {
-        var brush = new SolidColorBrush(color);
+        var brush = new SolidColorBrush(Theme.Paint(color));
         brush.Freeze();
         return brush;
     }

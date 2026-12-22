@@ -40,8 +40,10 @@ public partial class ManageWindow : Window
         ProActions? pro = null, IObservable<Maybe<string>>? claudeListProblem = null, ToolActions? tools = null,
         IRemoteLink? remote = null, Deskbar.Core.Tasks.TaskIssueWriter? taskIssues = null,
         Deskbar.Windows.Performance.ISystemStats? stats = null, Func<Deskbar.Core.Remote.ThisPcLoad>? placementLoad = null,
-        Func<Task<CSharpFunctionalExtensions.Result<string>>>? makeMainPc = null)
+        Func<Task<CSharpFunctionalExtensions.Result<string>>>? makeMainPc = null, Action? restart = null)
     {
+        // "Restart Deskbar to apply", beside the theme (OnThemeChosen); left null, the button stays away.
+        this.restart = restart;
         // The GitHub tab's "Make this PC the main one" (ManageWindow.MainPc.cs); left null, the button says it cannot.
         this.makeMainPc = makeMainPc;
         this.taskIssues = taskIssues;
@@ -93,6 +95,8 @@ public partial class ManageWindow : Window
         // ...and SetFocusRing.
         FocusRing.IsChecked = manager.State.FocusRing;
         ParkTaskWindowsBox.IsChecked = manager.State.ParkTaskWindows;
+        // ...and SetTheme.
+        (manager.State.ThemeInEffect == Core.Theming.DeskbarTheme.Paper ? ThemePaper : ThemeMidnight).IsChecked = true;
         // ...and SetSeeThrough.
         SeeThrough.IsChecked = manager.State.SeeThrough;
         // ...and SetPreviousWorkspaceItem, which, like SetQuietTaskbar, compares with what the box SHOWS, so a box
@@ -557,6 +561,16 @@ public partial class ManageWindow : Window
         manager.SetFocusRing(FocusRing.IsChecked == true).TapError(Complain);
 
     // The bar repaints the band behind its rows on the next rebuild (FloatingBar.ApplySurfaceSetting).
+    readonly Action? restart;
+
+    void OnThemeChosen(object s, RoutedEventArgs e)
+    {
+        manager.SetTheme(ThemePaper.IsChecked == true ? Core.Theming.DeskbarTheme.Paper : Core.Theming.DeskbarTheme.Midnight).TapError(Complain);
+        ThemeRestart.Visibility = restart is not null && manager.State.ThemeInEffect != Theme.Current ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    void OnThemeRestart(object s, RoutedEventArgs e) => restart?.Invoke();
+
     void OnSeeThroughToggled(object s, RoutedEventArgs e) =>
         manager.SetSeeThrough(SeeThrough.IsChecked == true).TapError(Complain);
 

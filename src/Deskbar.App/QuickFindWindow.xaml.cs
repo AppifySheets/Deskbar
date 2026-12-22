@@ -205,7 +205,7 @@ public partial class QuickFindWindow : Window
         panel.Children.Add(new Border
         {
             Width = 3, Height = 12, CornerRadius = new CornerRadius(2), Margin = new Thickness(0, 0, 6, 0),
-            Background = group.Colour is { } colour ? Frozen((Color)ColorConverter.ConvertFromString(colour)) : NoColour,
+            Background = group.Colour is { } colour ? Theme.Raw((Color)ColorConverter.ConvertFromString(colour)) : NoColour,
         });
         panel.Children.Add(new TextBlock { Text = group.Header, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Text });
         return panel;
@@ -287,7 +287,7 @@ public partial class QuickFindWindow : Window
 
     static Brush Frozen(Color colour)
     {
-        var brush = new SolidColorBrush(colour);
+        var brush = new SolidColorBrush(Theme.Paint(colour));
         brush.Freeze();
         return brush;
     }

@@ -144,7 +144,7 @@ public partial class FloatingBar
                 .Tap(PaintInboxFooterLook));
 
     // The stepper's round buttons: a quiet disc that lightens under the pointer, the footer buttons' colours.
-    static readonly ControlTemplate InboxCapStepTemplate = Sealed((ControlTemplate)XamlReader.Parse(
+    static readonly ControlTemplate InboxCapStepTemplate = Sealed((ControlTemplate)XamlReader.Parse(Theme.Xaml(
         """
         <ControlTemplate TargetType="Button" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -157,7 +157,7 @@ public partial class FloatingBar
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
-        """));
+        """)));
 
     Button CapStep(string name, string glyph, int by)
     {
@@ -264,7 +264,7 @@ public partial class FloatingBar
 
     // The footer's buttons: a rounded quiet fill that lightens under the pointer, their words centred (the mockup's
     // `.b-ft button`). Sealed, so the bar's threads in the tests may all use it.
-    static readonly ControlTemplate InboxFooterButtonTemplate = Sealed((ControlTemplate)XamlReader.Parse(
+    static readonly ControlTemplate InboxFooterButtonTemplate = Sealed((ControlTemplate)XamlReader.Parse(Theme.Xaml(
         """
         <ControlTemplate TargetType="Button" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -277,7 +277,7 @@ public partial class FloatingBar
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
-        """));
+        """)));
 
     static readonly Brush InboxFooterFill = Frozen(0xFF, 0x20, 0x24, 0x2C);
     static readonly Brush InboxFooterOnFill = Frozen(0xFF, 0x27, 0x2C, 0x36);

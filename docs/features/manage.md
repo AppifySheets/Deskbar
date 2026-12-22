@@ -23,9 +23,11 @@ Workspaces and rules are not managed here. The bar adds, renames, deletes and re
 
 ## Settings
 
-Each change applies at once.
+Each change applies at once, except the theme.
 
 General has the boxes **Start Deskbar with Windows** and **Check GitHub for new versions**; **Teach Claude Code about Deskbar** is the first box on the Claude Code page. The GitHub copy's autostart records the path of the exe you ran it from, so pick a permanent home for the exe before you tick it. The Microsoft Store copy starts through a startup task instead, and its update box checks the Store rather than GitHub.
+
+General also has the theme of the bar, the tasks panel and its chat: **Midnight**, the dark one, or **Paper**, a light one. Deskbar takes a new theme when it starts, so **Restart Deskbar to apply** appears under the choice. Under Paper the menus and Settings are light too; under Midnight they follow Windows' own light or dark mode.
 
 The bar page has **Dock the bar to the edge of its screen**, the see-through band behind the workspace rows and the bar's top (on unless you untick it; it shows your wallpaper blurred, docked or floating, and keeps 85% of the bar's colour where there is no single picture to show; the strips along the top of each screen show their screen's wallpaper blurred too, and turn flat with it off), what the bottom strip shows, and the sliders:
 
@@ -44,7 +46,7 @@ The Windows page has the outline around the window you are in, which also outlin
 
 ## From a script
 
-Some settings have a command: `see-through on|off`, `previous-workspace on|off`, `claude-skill off`, `claude-tasks on|off` and `claude-resume on|off`. Settings itself deliberately has no command.
+Some settings have a command: `see-through on|off`, `theme midnight|paper`, `previous-workspace on|off`, `claude-skill off`, `claude-tasks on|off` and `claude-resume on|off`. Settings itself deliberately has no command.
 
 ## Claude sessions on another PC
 

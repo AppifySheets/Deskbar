@@ -44,7 +44,9 @@ static class ChatThread
     // thread inside Using(InboxLook), blue-black on the Inbox's background (task 740a2231), so no other host changes.
     internal sealed record Look(Brush MineFill, Brush ClaudeFill, Brush ManagerFill, Brush MineName, Brush ClaudeName, Brush ManagerName, Brush Dim);
     static readonly Look Default = new(MineFill, ClaudeFill, ManagerFill, MineName, ClaudeName, ManagerName, Dim);
-    internal static readonly Look InboxLook = new(Frozen(0xFF, 0x2A, 0x52, 0xB0), Frozen(0xFF, 0x1F, 0x25, 0x31), Frozen(0xFF, 0x1F, 0x25, 0x31),
+    // Claude's bubble is raised off the page: lighter than it on the dark look, white on the light one.
+    static readonly Brush ClaudeBubble = Theme.Pick(Color.FromRgb(0x1F, 0x25, 0x31), Colors.White);
+    internal static readonly Look InboxLook = new(Frozen(0xFF, 0x2A, 0x52, 0xB0), ClaudeBubble, ClaudeBubble,
         Frozen(0xFF, 0xB6, 0xBE, 0xCC), Frozen(0xFF, 0xB6, 0xBE, 0xCC), Frozen(0xFF, 0xB6, 0xBE, 0xCC), Frozen(0xFF, 0x8A, 0x94, 0xA6));
     [ThreadStatic] static Look? using_;
     static Look L => using_ ?? Default;
@@ -619,7 +621,7 @@ static class ChatThread
 
     static Brush Frozen(byte a, byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        var brush = new SolidColorBrush(Theme.Paint(Color.FromArgb(a, r, g, b)));
         brush.Freeze();
         return brush;
     }

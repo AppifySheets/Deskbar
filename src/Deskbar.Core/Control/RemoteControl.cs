@@ -439,6 +439,7 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("spill-limit", []) => Success(DescribeSpillLimit()),
         ("spill-limit", [var limit]) => SpillLimit(limit),
         ("see-through", [var onOff]) => SeeThrough(onOff),
+        ("theme", [var name]) => ThemeTo(name),
         ("previous-workspace", [var onOff]) => PreviousWorkspace(onOff),
 
         // Report a problem… without the window's hands (RemoteControl.Report.cs): the text and the caller's folder.

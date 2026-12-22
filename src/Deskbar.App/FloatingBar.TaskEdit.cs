@@ -356,7 +356,7 @@ public partial class FloatingBar
             FontSize = Text(9.5),
             Foreground = TaskInk,
             Background = Frozen(0xFF, 0x15, 0x16, 0x1A),
-            CaretBrush = Brushes.White,
+            CaretBrush = Theme.Bright,
             BorderBrush = TaskPickedEdge,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(2, 0, 2, 0),

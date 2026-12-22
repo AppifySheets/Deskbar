@@ -394,7 +394,7 @@ internal static class WorkspaceChipMenu
             Content = text,
             ToolTip = Trimmed(text) ? name : null,
             Template = ChipTemplate,
-            Background = colour is SolidColorBrush { Color: var c } ? Frozen(0x66, c.R, c.G, c.B) : NoneFill,
+            Background = colour is SolidColorBrush { Color: var c } ? Theme.Raw(Color.FromArgb(0x66, c.R, c.G, c.B)) : NoneFill,
             BorderBrush = isCurrent ? CurrentEdge : Brushes.Transparent,
             BorderThickness = new Thickness(1),
             Padding = new Thickness(7, 1, 7, 2),
@@ -491,7 +491,7 @@ internal static class WorkspaceChipMenu
         try
         {
             var colour = (Color)ColorConverter.ConvertFromString(hex);
-            return Frozen(colour.A, colour.R, colour.G, colour.B);
+            return Theme.Raw(colour);
         }
         catch (FormatException)
         {
@@ -501,7 +501,7 @@ internal static class WorkspaceChipMenu
 
     static Brush Frozen(byte a, byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        var brush = new SolidColorBrush(Theme.Paint(Color.FromArgb(a, r, g, b)));
         brush.Freeze();
         return brush;
     }

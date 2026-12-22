@@ -560,7 +560,7 @@ internal static class InboxLook
     // With an alpha, for the translucent server wash.
     static Brush Frozen(byte a, byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        var brush = new SolidColorBrush(Theme.Paint(Color.FromArgb(a, r, g, b)));
         brush.Freeze();
         return brush;
     }

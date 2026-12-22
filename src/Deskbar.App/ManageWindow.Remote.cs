@@ -47,7 +47,7 @@ public partial class ManageWindow
 
     static Brush FrozenBrush(Color color)
     {
-        var brush = new SolidColorBrush(color);
+        var brush = new SolidColorBrush(Theme.Paint(color));
         brush.Freeze();
         return brush;
     }

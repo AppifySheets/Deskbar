@@ -1007,7 +1007,7 @@ public partial class FloatingBar
 
     // Bare chrome plus the one trigger the rows deliberately do without: a faint rounded hover, since these
     // are plain buttons with nothing else to say they can be pressed.
-    static readonly ControlTemplate ShellButtonTemplate = Sealed((ControlTemplate)XamlReader.Parse(
+    static readonly ControlTemplate ShellButtonTemplate = Sealed((ControlTemplate)XamlReader.Parse(Theme.Xaml(
         """
         <ControlTemplate TargetType="Button" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -1024,7 +1024,7 @@ public partial class FloatingBar
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
-        """));
+        """)));
 }
 
 // The keystrokes, and telling the shell's flyouts apart. Static and free of WPF so the mapping can be

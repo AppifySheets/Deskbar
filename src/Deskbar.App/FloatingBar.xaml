@@ -86,7 +86,7 @@
                  in BuildShellStrip (FloatingBar.Shell.cs). A hairline above it, because unlike the rows it is
                  not a workspace and should not read as one more. Declared first because a DockPanel docks its
                  children in order, and the strip has to claim the bottom before the rows take the rest. -->
-            <Border x:Name="ShellFooter" DockPanel.Dock="Bottom" BorderBrush="#14FFFFFF" BorderThickness="0,1,0,0"
+            <Border x:Name="ShellFooter" DockPanel.Dock="Bottom" BorderBrush="{app:Paint #14FFFFFF}" BorderThickness="0,1,0,0"
                     Margin="0,3,0,0" Padding="0,3,0,0">
                 <StackPanel>
                     <!-- The task list (docs/superpowers/specs/2026-11-22-tasks-board-design.md, "The bar"): a header
@@ -155,7 +155,7 @@
             <StackPanel x:Name="BarCommands" Orientation="Horizontal"
                         HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Button x:Name="BackButton" Content="↩" Width="18" FontSize="12"
-                        Foreground="White" Background="Transparent" BorderThickness="0"
+                        Foreground="{app:Paint #FFFFFFFF}" Background="Transparent" BorderThickness="0"
                         Padding="0" VerticalAlignment="Center" Click="OnBackClick"/>
                 <!-- Petre, with the two buttons blown up: "these two aren't really aligned to one
                      another, do align them." Measured rather than nudged by eye, at this button's own
@@ -172,7 +172,7 @@
                      out wrong renders as a hollow box rather than as anything recognisable.
                      BarMinimizeTests measures both glyphs and fails if they drift apart again. -->
                 <Button x:Name="MinimizeButton" Content="—" Width="18" FontSize="12"
-                        Foreground="White" Background="Transparent" BorderThickness="0"
+                        Foreground="{app:Paint #FFFFFFFF}" Background="Transparent" BorderThickness="0"
                         Padding="0" VerticalAlignment="Center" Click="OnMinimizeClick"
                         ToolTip="Minimize the bar to a taskbar button">
                     <Button.RenderTransform>

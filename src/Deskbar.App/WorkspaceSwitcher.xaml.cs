@@ -104,7 +104,7 @@ public partial class WorkspaceSwitcher : Window
             content.Children.Add(new TextBlock
             {
                 Text = group,
-                Foreground = Brushes.White,
+                Foreground = Theme.Bright,
                 Opacity = 0.5,
                 FontSize = 13,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -112,7 +112,7 @@ public partial class WorkspaceSwitcher : Window
             content.Children.Add(new TextBlock
             {
                 Text = " › ",
-                Foreground = Brushes.White,
+                Foreground = Theme.Bright,
                 Opacity = 0.35,
                 FontSize = 13,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -122,7 +122,7 @@ public partial class WorkspaceSwitcher : Window
         content.Children.Add(new TextBlock
         {
             Text = choice.Name,
-            Foreground = Brushes.White,
+            Foreground = Theme.Bright,
             FontSize = 13,
             VerticalAlignment = VerticalAlignment.Center,
         });
@@ -149,7 +149,7 @@ public partial class WorkspaceSwitcher : Window
         if (swatches.TryGetValue(hex, out var cached)) return cached;
         try
         {
-            var brush = Frozen((Color)ColorConverter.ConvertFromString(hex));
+            var brush = Theme.Raw((Color)ColorConverter.ConvertFromString(hex));
             swatches[hex] = brush;
             return brush;
         }
@@ -160,7 +160,7 @@ public partial class WorkspaceSwitcher : Window
 
     static Brush Frozen(Color color)
     {
-        var brush = new SolidColorBrush(color);
+        var brush = new SolidColorBrush(Theme.Paint(color));
         brush.Freeze();
         return brush;
     }

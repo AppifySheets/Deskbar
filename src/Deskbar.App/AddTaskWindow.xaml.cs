@@ -293,7 +293,7 @@ public partial class AddTaskWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        var dark = 1;
+        var dark = Theme.IsPaper ? 0 : 1; // light under Paper
         _ = NativeMethods.DwmSetWindowAttribute(new WindowInteropHelper(this).Handle, DwmUseImmersiveDarkMode, ref dark, sizeof(int));
     }
 
@@ -852,7 +852,7 @@ public partial class AddTaskWindow : Window
 
     static Brush Frozen(byte a, byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        var brush = new SolidColorBrush(Theme.Paint(Color.FromArgb(a, r, g, b)));
         brush.Freeze();
         return brush;
     }

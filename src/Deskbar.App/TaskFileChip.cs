@@ -303,7 +303,7 @@ static class TaskFileChip
 
     static Brush Frozen(Color colour)
     {
-        var brush = new SolidColorBrush(colour);
+        var brush = new SolidColorBrush(Theme.Paint(colour));
         brush.Freeze();
         return brush;
     }

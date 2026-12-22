@@ -184,7 +184,7 @@ public partial class FloatingBar
 
     // BareStretchButton's stretch plus the strip buttons' faint hover, since the line is one big button and
     // nothing else says it can be pressed.
-    static readonly ControlTemplate StatsButtonTemplate = Sealed((ControlTemplate)XamlReader.Parse(
+    static readonly ControlTemplate StatsButtonTemplate = Sealed((ControlTemplate)XamlReader.Parse(Theme.Xaml(
         """
         <ControlTemplate TargetType="Button" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -201,5 +201,5 @@ public partial class FloatingBar
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
-        """));
+        """)));
 }

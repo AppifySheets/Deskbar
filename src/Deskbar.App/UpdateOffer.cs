@@ -30,12 +30,12 @@ public sealed class UpdateOffer : Window
         ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false;
         Topmost = true;
-        Background = new SolidColorBrush(Color.FromRgb(0x1E, 0x1E, 0x1E));
+        Background = new SolidColorBrush(Theme.Paint(Color.FromRgb(0x1E, 0x1E, 0x1E)));
 
         var text = new TextBlock
         {
             Text = question,
-            Foreground = Brushes.White,
+            Foreground = Theme.Bright,
             FontWeight = FontWeights.SemiBold,
             TextWrapping = TextWrapping.Wrap,
         };

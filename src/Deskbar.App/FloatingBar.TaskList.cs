@@ -2218,7 +2218,7 @@ public partial class FloatingBar
     {
         if (accent is not SolidColorBrush { Color: var colour }) return TaskButtonFill;
         if (taskChipFills.TryGetValue(colour, out var known)) return known;
-        var fill = Frozen(0x66, colour.R, colour.G, colour.B);
+        var fill = Theme.Raw(Color.FromArgb(0x66, colour.R, colour.G, colour.B));
         taskChipFills[colour] = fill;
         return fill;
     }
@@ -3284,7 +3284,7 @@ public partial class FloatingBar
 
     // A line's template: the strip buttons' hover, with the content stretched across the line so the text has the
     // width to trim against (BareStretchButton's reason, with a hover added).
-    static readonly ControlTemplate TaskLineTemplate = Sealed((ControlTemplate)XamlReader.Parse(
+    static readonly ControlTemplate TaskLineTemplate = Sealed((ControlTemplate)XamlReader.Parse(Theme.Xaml(
         """
         <ControlTemplate TargetType="Button" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                          xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
@@ -3301,7 +3301,7 @@ public partial class FloatingBar
             </Trigger>
           </ControlTemplate.Triggers>
         </ControlTemplate>
-        """));
+        """)));
 
     // Holds the task list without letting it widen the bar. The bar sizes itself to its content (SizeToContent), so
     // a task title measured at its full length would make the whole bar that wide; this reports no width of its own,

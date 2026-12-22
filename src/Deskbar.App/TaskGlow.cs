@@ -28,7 +28,7 @@ internal static class TaskGlow
     internal static readonly TimeSpan Length = TimeSpan.FromSeconds(1.8);
 
     // The glow's start: the selection edge's blue (TaskPickedEdge, #4F8CFF) at about 42%, the mockup's value.
-    static readonly Color Start = Color.FromArgb(0x6B, 0x4F, 0x8C, 0xFF);
+    static readonly Color Start = Theme.Paint(Color.FromArgb(0x6B, 0x4F, 0x8C, 0xFF));
 
     /// <summary>
     /// The fill for a line that has just been added: a brush that starts in the glow and ends as

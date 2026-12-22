@@ -177,7 +177,7 @@ public partial class TasksWindow
             Template = (ControlTemplate)FindResource("BareTextBox"),
             Background = Brushes.Transparent,
             Foreground = Ink,
-            CaretBrush = Brushes.White,
+            CaretBrush = Theme.Bright,
             BorderThickness = new Thickness(0),
             FontSize = 12,
             TextWrapping = TextWrapping.Wrap,

@@ -186,7 +186,7 @@ internal static class LinkWorkspaceButton
 
     static Brush Frozen(Color color)
     {
-        var brush = new SolidColorBrush(color);
+        var brush = new SolidColorBrush(Theme.Paint(color));
         brush.Freeze();
         return brush;
     }

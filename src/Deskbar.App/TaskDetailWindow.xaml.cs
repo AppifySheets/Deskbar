@@ -46,7 +46,7 @@ public partial class TaskDetailWindow : Window
     static readonly Brush Ink = Frozen(0xFF, 0xE6, 0xE6, 0xE6);
     static readonly Brush DimInk = Frozen(0xFF, 0xA9, 0xAD, 0xB8);
     static readonly Brush HeaderInk = Frozen(0xFF, 0x8B, 0x8F, 0x99);
-    static readonly Brush Orange = Frozen(0xFF, FloatingBar.AskingOrange.R, FloatingBar.AskingOrange.G, FloatingBar.AskingOrange.B);
+    static readonly Brush Orange = Theme.Raw(FloatingBar.AskingOrange);
     static readonly Brush AskTint = Frozen(0xFF, 0x3A, 0x2C, 0x1C);
     static readonly Brush DetailFill = Frozen(0xFF, 0x24, 0x26, 0x2C);
     static readonly Brush ButtonFill = Frozen(0xFF, 0x2A, 0x2C, 0x33);
@@ -276,7 +276,7 @@ public partial class TaskDetailWindow : Window
         listedHandle = hwnd;
         System.Collections.Immutable.ImmutableInterlocked.Update(ref openHandles, set => set.Add(hwnd));
         // The title bar in the dark, to match the window (DWMWA_USE_IMMERSIVE_DARK_MODE, Windows 11 and late Windows 10).
-        var dark = 1;
+        var dark = Theme.IsPaper ? 0 : 1; // light under Paper
         _ = NativeMethods.DwmSetWindowAttribute(hwnd, DwmUseImmersiveDarkMode, ref dark, sizeof(int));
         HwndSource.FromHwnd(hwnd)?.AddHook(Hook);
         if (placeToApply is not { } place) return;
@@ -1449,7 +1449,7 @@ public partial class TaskDetailWindow : Window
         commentEditor = new TextBox
         {
             Text = split.Text, FontSize = 12.5, Foreground = Ink, Background = Brushes.Transparent, BorderThickness = new Thickness(0),
-            CaretBrush = Brushes.White, Padding = new Thickness(0), TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MinHeight = 40,
+            CaretBrush = Theme.Bright, Padding = new Thickness(0), TextWrapping = TextWrapping.Wrap, AcceptsReturn = true, MinHeight = 40,
             Template = (ControlTemplate)FindResource("BareTextBox"),
         };
         AutomationProperties.SetName(commentEditor, "Edit comment");
@@ -1555,7 +1555,7 @@ public partial class TaskDetailWindow : Window
 
     static Brush Frozen(byte a, byte r, byte g, byte b)
     {
-        var brush = new SolidColorBrush(Color.FromArgb(a, r, g, b));
+        var brush = new SolidColorBrush(Theme.Paint(Color.FromArgb(a, r, g, b)));
         brush.Freeze();
         return brush;
     }

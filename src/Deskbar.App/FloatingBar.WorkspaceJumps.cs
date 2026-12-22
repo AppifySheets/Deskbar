@@ -160,7 +160,7 @@ public partial class FloatingBar
 
         var content = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         content.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = colour, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center });
-        content.Children.Add(new TextBlock { Text = jump.Label, Foreground = Brushes.White, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
+        content.Children.Add(new TextBlock { Text = jump.Label, Foreground = Theme.Bright, FontSize = 12, VerticalAlignment = VerticalAlignment.Center });
 
         var button = new Button
         {

@@ -309,9 +309,9 @@ public sealed class BarRowsPanel : Panel
 // the pointer through to the rows (HitTestCore).
 sealed class RowsOverflowChips(BarRowsPanel rows) : Adorner(rows)
 {
-    static readonly Brush ChipFill = Frozen(new SolidColorBrush(Color.FromArgb(0xE6, 0x3D, 0x46, 0x56)));
-    static readonly Brush ChipText = Frozen(new SolidColorBrush(Color.FromRgb(0xEC, 0xEF, 0xF3)));
-    static readonly Pen ChipRim = Frozen(new Pen(new SolidColorBrush(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF)), 1));
+    static readonly Brush ChipFill = Frozen(new SolidColorBrush(Theme.Paint(Color.FromArgb(0xE6, 0x3D, 0x46, 0x56))));
+    static readonly Brush ChipText = Frozen(new SolidColorBrush(Theme.Paint(Color.FromRgb(0xEC, 0xEF, 0xF3))));
+    static readonly Pen ChipRim = Frozen(new Pen(new SolidColorBrush(Theme.Paint(Color.FromArgb(0x40, 0xFF, 0xFF, 0xFF))), 1));
 
     static T Frozen<T>(T freezable) where T : Freezable
     {

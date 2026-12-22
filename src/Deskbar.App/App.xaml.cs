@@ -2349,6 +2349,12 @@ public partial class App : Application
         // %APPDATA%\Deskbar, or the same folder under DESKBAR_APPDATA when that is set (see AppPaths).
         var stateDir = AppPaths.NewStateDir;
         var statePath = Path.Combine(stateDir, "state.json");
+        // The theme, before anything below can make a brush (Theme.cs). Paper also puts WPF's own controls (menus, boxes,
+        // Settings) in their light look; Midnight leaves them following Windows, as App.xaml says.
+        Theme.Set(Theme.InFolder(stateDir));
+#pragma warning disable WPF0001 // ThemeMode is marked experimental; App.xaml uses it already.
+        if (Theme.IsPaper) ThemeMode = ThemeMode.Light;
+#pragma warning restore WPF0001
         // The keep-warm seal's key (Deskbar-reports #63, KeepWarmSeal), beside state.json, before any session is briefed:
         // a session keeps the seal its briefing named across Deskbar's restarts, so the key must outlive this run.
         Core.Tasks.KeepWarmSeal.UseKeyFile(Path.Combine(stateDir, Core.Tasks.KeepWarmSeal.FileName));
@@ -5403,7 +5409,9 @@ public partial class App : Application
             // The task issue switches' effective state, from what the writer has learned (ManageWindow.TaskIssues.cs).
             taskIssues: taskIssueWriter,
             // The GitHub tab's "Make this PC the main one" (App.MainPc.cs, Deskbar task 8875a256).
-            makeMainPc: () => MakeThisPcMain(manager!));
+            makeMainPc: () => MakeThisPcMain(manager!),
+            // The restart a newly chosen theme needs (Theme.cs): the menus' own Restart Deskbar.
+            restart: RestartApp);
         manageWindow.Closed += (_, _) => manageWindow = null;
         manageWindow.Show();
     }

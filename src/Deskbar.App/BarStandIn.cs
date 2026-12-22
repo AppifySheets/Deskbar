@@ -78,11 +78,11 @@ public sealed class BarStandIn : Window
         // the shell renders from the window whether or not a human ever sees the frame itself.
         Content = new Border
         {
-            Background = new SolidColorBrush(Color.FromRgb(0x20, 0x20, 0x20)),
+            Background = new SolidColorBrush(Theme.Paint(Color.FromRgb(0x20, 0x20, 0x20))),
             Child = new TextBlock
             {
                 Text = "Deskbar bar is minimized.\nClick to bring it back.",
-                Foreground = Brushes.White,
+                Foreground = Theme.Bright,
                 FontSize = 13,
                 TextAlignment = TextAlignment.Center,
                 VerticalAlignment = VerticalAlignment.Center,

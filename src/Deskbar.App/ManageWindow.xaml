@@ -22,7 +22,7 @@
             <DockPanel>
                 <TextBlock x:Name="AppVersion" DockPanel.Dock="Right" Opacity="0.55" VerticalAlignment="Center"/>
                 <TextBlock Opacity="0.75" VerticalAlignment="Center" TextWrapping="Wrap"
-                           Text="Boxes and sliders apply at once. There is nothing to save and nothing to restart."/>
+                           Text="Boxes and sliders apply at once, with nothing to save. Only a new theme needs a restart."/>
             </DockPanel>
         </Border>
         <!-- MANAGE IS A LIST OF PAGES DOWN THE LEFT, like Windows' own Settings (Deskbar task 9ad3f492; Petre, 2026-12-13:
@@ -150,6 +150,16 @@
                         <CheckBox x:Name="StartWithWindows" Content="Start Deskbar with Windows"
                                   Checked="OnStartupToggled" Unchecked="OnStartupToggled"/>
                         <TextBlock x:Name="StartupNote" TextWrapping="Wrap" Margin="20,2,0,0" Opacity="0.75" Visibility="Collapsed"/>
+                        <!-- The theme (AppState.Theme, Deskbar task a9475f99). The app draws in it from its next start (Theme.cs), so
+                             a choice that differs from what is on screen shows the button that restarts Deskbar. -->
+                        <TextBlock Text="Theme" FontWeight="SemiBold" Margin="0,14,0,0"/>
+                        <TextBlock Text="The colours of the bar, the tasks panel and its chat." TextWrapping="Wrap" Opacity="0.75" Margin="0,2,0,4"/>
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="ThemeMidnight" GroupName="Theme" Content="Midnight (dark)" Checked="OnThemeChosen"/>
+                            <RadioButton x:Name="ThemePaper" GroupName="Theme" Content="Paper (light)" Margin="16,0,0,0" Checked="OnThemeChosen"/>
+                        </StackPanel>
+                        <Button x:Name="ThemeRestart" Content="Restart Deskbar to apply" HorizontalAlignment="Left" Margin="0,6,0,8"
+                                Click="OnThemeRestart" Visibility="Collapsed"/>
                         <!-- #71. The opt-out for the app's only phone-home behaviour. The wording says what actually
                              happens: it checks and tells you. It used to add "never installs anything", which stopped
                              being true of every copy once the AutoUpdate box below could be ticked; that box says what it

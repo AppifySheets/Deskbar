@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Deskbar.App"
         Title="Tasks"
-        WindowStyle="None" ResizeMode="NoResize" Background="#FF1E1F24"
+        WindowStyle="None" ResizeMode="NoResize" Background="{local:Paint #FF1E1F24}"
         ShowInTaskbar="False" Topmost="True" ShowActivated="False">
     <!-- THE TASKS PANEL (docs/superpowers/specs/2026-11-23-tasks-panel-design.md, "The panel window"; the board itself
          is docs/superpowers/specs/2026-11-22-tasks-board-design.md, "The window"): every task and its status, grouped,
@@ -47,7 +47,7 @@
             </Border>
             <ControlTemplate.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter TargetName="Face" Property="Background" Value="#FF24262C"/>
+                    <Setter TargetName="Face" Property="Background" Value="{local:Paint #FF24262C}"/>
                 </Trigger>
             </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -60,7 +60,7 @@
         <ControlTemplate x:Key="LineButton" TargetType="Button">
             <Border x:Name="Chrome" Background="{TemplateBinding Background}" CornerRadius="4">
                 <Grid>
-                    <Border x:Name="Hover" Background="#14FFFFFF" CornerRadius="4" Visibility="Hidden" IsHitTestVisible="False"/>
+                    <Border x:Name="Hover" Background="{local:Paint #14FFFFFF}" CornerRadius="4" Visibility="Hidden" IsHitTestVisible="False"/>
                     <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
                 </Grid>
             </Border>
@@ -75,7 +75,7 @@
         <ControlTemplate x:Key="InboxLineButton" TargetType="Button">
             <Border Background="{TemplateBinding Background}" CornerRadius="12">
                 <Grid>
-                    <Border x:Name="Hover" Background="#FF161A22" CornerRadius="12" Visibility="Hidden" IsHitTestVisible="False"/>
+                    <Border x:Name="Hover" Background="{local:Paint #FF161A22}" CornerRadius="12" Visibility="Hidden" IsHitTestVisible="False"/>
                     <ContentPresenter HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
                 </Grid>
             </Border>
@@ -99,14 +99,14 @@
              going blue under the pointer and while dragged. -->
         <ControlTemplate x:Key="GripTemplate" TargetType="Thumb">
             <Border Background="Transparent">
-                <Rectangle x:Name="Line" Width="1" Fill="#FF33353C" HorizontalAlignment="Center"/>
+                <Rectangle x:Name="Line" Width="1" Fill="{local:Paint #FF33353C}" HorizontalAlignment="Center"/>
             </Border>
             <ControlTemplate.Triggers>
                 <Trigger Property="IsMouseOver" Value="True">
-                    <Setter TargetName="Line" Property="Fill" Value="#FF4F8CFF"/>
+                    <Setter TargetName="Line" Property="Fill" Value="{local:Paint #FF4F8CFF}"/>
                 </Trigger>
                 <Trigger Property="IsDragging" Value="True">
-                    <Setter TargetName="Line" Property="Fill" Value="#FF4F8CFF"/>
+                    <Setter TargetName="Line" Property="Fill" Value="{local:Paint #FF4F8CFF}"/>
                 </Trigger>
             </ControlTemplate.Triggers>
         </ControlTemplate>
@@ -117,7 +117,7 @@
     <DockPanel>
     <Thumb x:Name="Grip" DockPanel.Dock="Left" Width="6" Cursor="SizeWE" Template="{StaticResource GripTemplate}"
            ToolTip="Drag to change the panel's width"/>
-    <Border x:Name="Board" Background="#FF1E1F24">
+    <Border x:Name="Board" Background="{local:Paint #FF1E1F24}">
         <DockPanel>
             <!-- The Inbox's header and its footer (task 740a2231, TasksWindow.Inbox.cs), filled in code: the header shows
                  only while the Inbox is the view and takes the toolbar's place; the footer holds the view switch
@@ -132,13 +132,13 @@
                  The chips used to share the title line, where a narrow panel squeezed them against the end buttons.
                  Focusable so the window has somewhere to put the keyboard that is not a text box: it opens on
                  the board, not on a form (TasksWindow.Open). Its bottom hairline runs under all three rows. -->
-            <Border x:Name="Toolbar" DockPanel.Dock="Top" BorderBrush="#FF33353C" BorderThickness="0,0,0,1" Padding="10,8"
+            <Border x:Name="Toolbar" DockPanel.Dock="Top" BorderBrush="{local:Paint #FF33353C}" BorderThickness="0,0,0,1" Padding="10,8"
                     Focusable="True" FocusVisualStyle="{x:Null}">
                 <StackPanel>
                     <!-- 1. The title line. ToolbarEnd docks right first, so the title, the last child, takes the rest. -->
                     <DockPanel x:Name="TitleLine">
                         <StackPanel x:Name="ToolbarEnd" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="ToolbarTitle" Text="Tasks" FontWeight="SemiBold" FontSize="13" Foreground="#FFE6E6E6"
+                        <TextBlock x:Name="ToolbarTitle" Text="Tasks" FontWeight="SemiBold" FontSize="13" Foreground="{local:Paint #FFE6E6E6}"
                                    VerticalAlignment="Center" HorizontalAlignment="Left"/>
                     </DockPanel>
                     <!-- 2. The search row (spec "The new filters"): under the title line, the full width of the panel.
@@ -146,13 +146,13 @@
                          here, Esc here empties it and gives the keyboard back to the board (TasksWindow, "the search
                          box"). Its edge goes blue while it has the keyboard. -->
                     <Border x:Name="SearchRow" Margin="0,6,0,0" CornerRadius="4"
-                            Background="#FF15161A" BorderThickness="1" Padding="6,3">
+                            Background="{local:Paint #FF15161A}" BorderThickness="1" Padding="6,3">
                         <Border.Style>
                             <Style TargetType="Border">
-                                <Setter Property="BorderBrush" Value="#FF33353C"/>
+                                <Setter Property="BorderBrush" Value="{local:Paint #FF33353C}"/>
                                 <Style.Triggers>
                                     <Trigger Property="IsKeyboardFocusWithin" Value="True">
-                                        <Setter Property="BorderBrush" Value="#FF4F8CFF"/>
+                                        <Setter Property="BorderBrush" Value="{local:Paint #FF4F8CFF}"/>
                                     </Trigger>
                                 </Style.Triggers>
                             </Style>
@@ -168,11 +168,11 @@
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <TextBox x:Name="SearchBox" FontSize="12" Foreground="#FFE6E6E6" Background="Transparent"
-                                     BorderThickness="0" CaretBrush="White" Padding="0" Template="{StaticResource BareTextBox}"
+                            <TextBox x:Name="SearchBox" FontSize="12" Foreground="{local:Paint #FFE6E6E6}" Background="Transparent"
+                                     BorderThickness="0" CaretBrush="{local:Paint #FFFFFFFF}" Padding="0" Template="{StaticResource BareTextBox}"
                                      AutomationProperties.Name="Search" VerticalAlignment="Center"/>
                             <TextBlock x:Name="SearchPlaceholder" Text="Search titles or an id" FontSize="12"
-                                       Foreground="#FF8B8F99" IsHitTestVisible="False" Margin="2,0,0,0" VerticalAlignment="Center"/>
+                                       Foreground="{local:Paint #FF8B8F99}" IsHitTestVisible="False" Margin="2,0,0,0" VerticalAlignment="Center"/>
                         </Grid>
                     </Border>
                     <!-- 3. The filter chips, built in code-behind (TasksWindow.DrawFilters), wrapping as needed. Each chip
@@ -184,12 +184,12 @@
             <!-- (No add box here any more: "+ Add", "+ New" and Shift+N open the new-task window, AddTaskWindow, and N
                  puts the keyboard in the bar's own add box.) -->
             <!-- Why the last action failed, until the next one works (TasksWindow.ShowProblem). -->
-            <TextBlock x:Name="ProblemText" DockPanel.Dock="Top" Foreground="#FFFFA726" FontSize="12" TextWrapping="Wrap"
+            <TextBlock x:Name="ProblemText" DockPanel.Dock="Top" Foreground="{local:Paint #FFFFA726}" FontSize="12" TextWrapping="Wrap"
                        Margin="12,6,12,0" Visibility="Collapsed"/>
             <!-- The manager's question to Petre (task 61e4d143, TasksWindow.Manager.cs): one violet tile above the list and
                  the Matrix alike, outside their scrolling, so it is always first and always in sight. -->
             <Border x:Name="ManagerLineHost" DockPanel.Dock="Top" Visibility="Collapsed"/>
-            <TextBlock x:Name="EmptyText" DockPanel.Dock="Top" Foreground="#FF8B8F99" FontSize="12" Margin="12,10,12,0"
+            <TextBlock x:Name="EmptyText" DockPanel.Dock="Top" Foreground="{local:Paint #FF8B8F99}" FontSize="12" Margin="12,10,12,0"
                        Visibility="Collapsed"/>
             <!-- The column header over the List's full lines (task 3df2d28f, TasksWindow.Columns.cs): "Task", "Status",
                  "Sessions", "Who", "Age", "Workspace", with a divider on the left edge of each of the last five that
@@ -221,10 +221,10 @@
                     <StackPanel x:Name="StatsPanel" Margin="12,8,12,12"/>
                 </local:FastScrollViewer>
                 <!-- An Inbox task's page (task 740a2231, TasksWindow.InboxPage.cs), over the Inbox's list while one is open. -->
-                <Border x:Name="InboxPage" Visibility="Collapsed" Background="#FF0F1218"/>
+                <Border x:Name="InboxPage" Visibility="Collapsed" Background="{local:Paint #FF0F1218}"/>
                 <!-- The keys card (task b61f79de, TasksWindow.KeysCard.cs): ? or F1 shows the keys of the place on show,
                      over whatever the board shows, the page included. Filled in code when it opens. -->
-                <Border x:Name="KeysCard" Visibility="Collapsed" Background="#FF1A1D24" BorderBrush="#FF3A3E48"
+                <Border x:Name="KeysCard" Visibility="Collapsed" Background="{local:Paint #FF1A1D24}" BorderBrush="{local:Paint #FF3A3E48}"
                         BorderThickness="1" CornerRadius="10" Padding="14,12" Margin="16" MaxWidth="380"
                         HorizontalAlignment="Center" VerticalAlignment="Top"/>
             </Grid>

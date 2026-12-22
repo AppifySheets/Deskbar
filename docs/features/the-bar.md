@@ -55,6 +55,7 @@ $ts = "$env:APPDATA\Deskbar\deskbar.cmd"
 & $ts workspaces          # JSON: name, group, row, colour, minimized, current
 & $ts bar minimize        # also restore, dock, undock, across, edge
 & $ts see-through off     # or on
+& $ts theme paper         # or midnight; from the next start
 ```
 
 `fold` and `unfold` fold a workspace's row to its name, as the row menu does.
