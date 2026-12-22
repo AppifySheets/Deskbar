@@ -17,6 +17,8 @@ namespace Deskbar.Core.Tasks;
 //   * a permission question pending on a task (PermissionDesk, given in by the app): its id.
 //   * a stall the task inspector found for a task of the project (TaskInspection: Stuck, HeldWake, MergedUnfinished,
 //     IssueClosedTaskOpen, routed with TaskInspection.Route): its Finding.Key. A stall is what the assistant nudges.
+//   * slow, waiting or piled-up workflow runs in one of the project's repositories (RunHealth), which no task owns: the kind,
+//     the repository and the day, so a queue stuck all afternoon is one report and the same trouble next week is news.
 // Snoozed tasks wake nothing (the user put them aside on purpose), as with the manager's wakes.
 //
 // SEEDED SILENTLY: the first time a project is looked at (no AssistantWatch stored) every key it has is stored as seen and
@@ -64,7 +66,7 @@ public static class AssistantWakes
 
         var seen = watch.Seen.ToHashSet(StringComparer.Ordinal);
         // Pruned by task (see the header): a key stays while the task it is about is open in the project. A key with no
-        // task (none today) is kept until the bound pushes it out.
+        // task (a run finding) is kept until the bound pushes it out.
         var kept = watch.Seen.Where(key => TaskOf(key).Map(open.ContainsKey).GetValueOrDefault(true)).ToList();
         var fresh = waiting.Where(w => !seen.Contains(w.Key)).ToList();
         var pruned = kept.Count == watch.Seen.Count ? Maybe<AssistantWatch>.None : watch with { Seen = kept };
@@ -87,8 +89,27 @@ public static class AssistantWakes
             .Concat(tasks.Where(t => permissions.Contains(t.Id)).Select(t => new Waiting($"{t.Id:N}:permission", t.Id, "asks for a permission", t.Title)))
             .Concat(findings.Where(f => StallKinds.Contains(f.Kind) && f.TaskId.Map(byId.ContainsKey).GetValueOrDefault(false))
                 .Select(f => new Waiting($"{f.TaskId.Value:N}:finding:{f.Kind}", f.TaskId.Value, f.Line, byId[f.TaskId.Value].Title)))
+            .Concat(SlowRuns(findings))
             .DistinctBy(w => w.Key)
             .ToList();
+    }
+
+    // The run findings (RunHealth), which are about a repository and no task: one per kind, repository and day of the newest
+    // evidence. The finding's own key already names the kind and the repository.
+    static IEnumerable<Waiting> SlowRuns(IReadOnlyList<Finding> findings) =>
+        findings.Where(f => TaskInspection.RunKinds.Contains(f.Kind) && f.Since.HasValue)
+            .Select(f => new Waiting(RunKey(f), Maybe<Guid>.None, f.Line, ""));
+
+    static string RunKey(Finding f) => $"{f.Key}:{f.Since.Map(at => DateOnly.FromDateTime(at.LocalDateTime).ToString("yyyyMMdd")).GetValueOrDefault("")}";
+
+    /// <summary>
+    /// The findings less the run findings another project's assistant was already woken for: a repository moves to another
+    /// project when the balance of open tasks in it does (TaskInspection.RunRepos), and the same slow runs are not news there.
+    /// </summary>
+    public static IReadOnlyList<Finding> NotReportedBy(IEnumerable<AssistantWatch> others, IReadOnlyList<Finding> findings)
+    {
+        var seen = others.SelectMany(watch => watch.Seen).ToHashSet(StringComparer.Ordinal);
+        return findings.Where(f => !TaskInspection.RunKinds.Contains(f.Kind) || !seen.Contains(RunKey(f))).ToList();
     }
 
     // What a question waits on him for, in the Inbox's words.
@@ -114,7 +135,8 @@ public static class AssistantWakes
     // this holds a briefing that says to look the chat up by name, hence "never to a session picked by its title".
     static string Message(IReadOnlyList<Waiting> fresh, string? duetChat) =>
         $"{Prefix} New in your project since you last looked:\n"
-        + string.Join("\n", fresh.Select(w => $"- {w.Task.ToString()[..8]} \"{w.Title}\": {w.What}"))
+        + string.Join("\n", fresh.Select(w => w.Task.Match(id => $"- {id.ToString()[..8]} \"{w.Title}\": {w.What}", () => $"- {w.What}")))
+        + (fresh.Any(w => w.Task.HasNoValue) ? $"\n\n{TaskInspection.RunAdvice}" : "")
         + "\n\nRun task overview, then write the do-next list with task project-next - (short, ordered, the user's own steps). "
         + "Nudge a stalled session with task comment <id> -. "
         + (duetChat is null
@@ -134,8 +156,8 @@ public sealed record AssistantWatch(IReadOnlyList<string> Seen, DateTimeOffset? 
     public override int GetHashCode() => HashCode.Combine(Seen.Count, LastWake);
 }
 
-/// <summary>One thing that waits on the user or stalls: its wake key, its task, what it waits for, and the task's title.</summary>
-public sealed record Waiting(string Key, Guid Task, string What, string Title);
+/// <summary>One thing that waits on the user or stalls: its wake key, its task (none for a run finding), what it waits for, and the task's title.</summary>
+public sealed record Waiting(string Key, Maybe<Guid> Task, string What, string Title);
 
 /// <summary>What AssistantWakes.Plan decided for one project this tick.</summary>
 public abstract record AssistantWake

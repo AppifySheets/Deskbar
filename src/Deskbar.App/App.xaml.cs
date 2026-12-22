@@ -3939,6 +3939,8 @@ public partial class App : Application
             // unassigned claude issues of the board's repositories outside Team intake, which the inbox already takes.
             scanIssues: Deskbar.Windows.Claude.GitHubCli.InspectionIssues,
             intakeRepos: () => manager.State.TeamIntakeRepos,
+            // Its look at the workflow runs of the project's repositories (task a4dc53da, RunHealth).
+            scanRuns: Deskbar.Windows.Claude.GitHubCli.InspectionRuns,
             project: project,
             // A permission question pending on a task wakes its project's assistant (AssistantWakes).
             permissionTasks: TasksAskingPermission));

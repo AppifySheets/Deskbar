@@ -63,6 +63,16 @@ public sealed class ConditionalRestTests
         Assert.Equal(new RestAnswer("\"new\"", "{\"state\":\"MERGED\"}"), read.Value.Remember.Value);
     }
 
+    // A repository with no workflow runs: the --jq prints nothing, and the blank line after the headers is trimmed away.
+    [Fact]
+    public void A_200_with_no_output_is_an_empty_answer()
+    {
+        var read = ConditionalRest.Read(Result.Success($"HTTP/2.0 200 OK\nDate: now\nEtag: {ETag}"), Maybe<RestAnswer>.None);
+
+        Assert.Equal("", read.Value.Output);
+        Assert.Equal(ETag, read.Value.Remember.Value.ETag);
+    }
+
     [Fact]
     public void A_weak_etag_is_kept_as_it_came()
     {
