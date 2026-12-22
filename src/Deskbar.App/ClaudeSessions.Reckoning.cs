@@ -154,8 +154,10 @@ public sealed partial class ClaudeSessions
             {
                 try
                 {
+                    // A session that only waits on its helpers counts too: its own file may be older than the window
+                    // while its agents spend from it (SubagentFiles.WrittenSince).
                     return new DirectoryInfo(folder).EnumerateFiles("*.jsonl")
-                        .Where(file => file.LastWriteTimeUtc >= after).Select(file => file.FullName).ToList();
+                        .Where(file => SubagentFiles.WrittenSince(file, after)).Select(file => file.FullName).ToList();
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException)
                 {

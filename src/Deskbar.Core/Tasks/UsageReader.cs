@@ -13,8 +13,8 @@ namespace Deskbar.Core.Tasks;
 /// any more, so counting the transcripts of old closed tasks once does not keep them in memory for good.
 /// </summary>
 /// <remarks>
-/// A session's subagents write their calls to their own files, <c>&lt;transcript without .jsonl&gt;\subagents\*.jsonl</c>
-/// (measured, see TranscriptMark), and those count as the session's. Safe to call from any one thread at a time; the
+/// A session's subagents and the agents of its Workflow runs write their calls to their own files beside the transcript
+/// (SubagentFiles says where), and those count as the session's. Safe to call from any one thread at a time; the
 /// cost scan runs one at a time off the UI thread.
 /// </remarks>
 public sealed class UsageReader
@@ -99,24 +99,10 @@ public sealed class UsageReader
 
     // The session's files: its transcript, its subagents' files on disk, and those read before that are gone since (Read
     // keeps what was read from a gone file). A folder that vanishes while it is listed lists as empty.
-    IEnumerable<string> FilesOf(string transcript)
-    {
-        var subagents = Path.Combine(Path.GetDirectoryName(transcript) ?? "", Path.GetFileNameWithoutExtension(transcript), "subagents");
-        IReadOnlyList<string> OnDisk()
-        {
-            try
-            {
-                return Directory.Exists(subagents) ? Directory.EnumerateFiles(subagents, "*.jsonl").ToArray() : [];
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                return [];
-            }
-        }
-        return new[] { transcript }.Concat(OnDisk())
+    IEnumerable<string> FilesOf(string transcript) =>
+        new[] { transcript }.Concat(SubagentFiles.Of(transcript))
             .Concat(files.Where(entry => string.Equals(entry.Value.Transcript, transcript, StringComparison.OrdinalIgnoreCase)).Select(entry => entry.Key))
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-    }
 
     // The file's calls: the ones read before plus those in the whole lines appended since. A file that is gone keeps what
     // was read from it, which still counts for its session (the stored cost never shrinks anyway, TaskBoard.RecordCosts).

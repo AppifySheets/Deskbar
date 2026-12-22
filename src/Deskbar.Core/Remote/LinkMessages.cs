@@ -555,14 +555,20 @@ public sealed record HostLoad(
 
 // One transcript file and how many bytes of it the client holds. File is the server's path under its projects folder, with
 // "/" between the parts (TranscriptMirror.IsSafe): "<project>/<session>.jsonl", or a subagent's
-// "<project>/<session>/subagents/<name>.jsonl".
+// "<project>/<session>/subagents/<name>.jsonl", or a Workflow agent's
+// "<project>/<session>/subagents/workflows/<run id>/<name>.jsonl".
 public sealed record TranscriptHave(string File, long Length);
 
 // Client to server: send me what session SessionId of my task TaskId wrote past Have. A file the client does not list it
 // holds none of. Ask names this ask, and the answer carries it back, so an answer to an older ask that arrives late is not
 // taken for the newer one's (review of step 6, finding 2). The client keeps one ask per session in flight and asks again at
 // once while the answer says More.
-public sealed record TranscriptWant(Guid Ask, Guid TaskId, string SessionId, ValueList<TranscriptHave> Have) : LinkMessage;
+public sealed record TranscriptWant(Guid Ask, Guid TaskId, string SessionId, ValueList<TranscriptHave> Have) : LinkMessage
+{
+    // The client takes Workflow agents' files (Deskbar task fa05e53b). An older client does not say it, and the server then
+    // leaves them out: that client refuses the names, and one refused name holds off the session's whole mirror.
+    public bool Workflows { get; init; }
+}
 
 // Bytes of one file starting at Offset, as base64url (RFC 4648 section 5: "-" and "_" for "+" and "/"). Not plain base64:
 // the link's JSON writes each "+" as six characters, and a transcript in Georgian, say, made an answer outgrow the frame

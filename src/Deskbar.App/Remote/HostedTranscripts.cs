@@ -174,7 +174,7 @@ public sealed class HostedTranscripts : IDisposable
         {
             // What this PC holds is read from the disk, off the UI thread: the files' lengths are the whole record.
             var have = TranscriptMirror.HaveIn(ProjectsOf(server), session.Id);
-            var sent = await link.ToServer(server, new TranscriptWant(ask, taskId, session.Id, have.ToValueList())).ConfigureAwait(false);
+            var sent = await link.ToServer(server, new TranscriptWant(ask, taskId, session.Id, have.ToValueList()) { Workflows = true }).ConfigureAwait(false);
             if (sent.IsFailure)
             {
                 trace($"hosted transcripts: ask for {session.Id} not sent: {sent.Error}");

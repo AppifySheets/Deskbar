@@ -1,0 +1,74 @@
+using CSharpFunctionalExtensions;
+
+namespace Deskbar.Core.Tasks;
+
+// WHERE A SESSION'S HELPER AGENTS WRITE (Deskbar task fa05e53b, reports #180 and #182). A session's main transcript is
+// <projects>/<project>/<session>.jsonl, and its helpers' calls go to files of their own beside it, at two depths:
+//
+//   <project>/<session>/subagents/agent-*.jsonl                      a subagent (the Agent tool)
+//   <project>/<session>/subagents/workflows/<run id>/agent-*.jsonl   an agent of a Workflow run
+//
+// Both are the session's spend. The usage reader and the digest each listed the first depth only, so a Workflow's agents
+// counted nowhere: on report #180 a run of 19 agents moved the meter 24 points and this machine's transcripts explained 0.3
+// of them. So the layout is written down once, here, and everything that counts spend asks this class. The listing goes
+// down every level under `subagents`, not just the two known ones: a file that holds no billed call adds nothing, and one
+// call written in two files counts once by its key (UsageCall.Key).
+public static class SubagentFiles
+{
+    /// <summary>The folder beside a session's transcript that its helpers' transcripts are under.</summary>
+    public const string Folder = "subagents";
+
+    /// <summary>The folder under <see cref="Folder"/> that holds one folder per Workflow run.</summary>
+    public const string Workflows = "workflows";
+
+    const string Extension = ".jsonl";
+
+    /// <summary>
+    /// How long a main transcript may have been silent and still be looked at for helpers that are writing
+    /// (<see cref="WrittenSince"/>). It bounds the listing: without it every old session's folder would be opened on every sum.
+    /// </summary>
+    public static readonly TimeSpan QuietMain = TimeSpan.FromHours(12);
+
+    // A folder that cannot be opened is skipped rather than ending the listing; a link is not followed, so it cannot loop.
+    static readonly EnumerationOptions EveryLevel =
+        new() { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+
+    /// <summary>
+    /// The transcripts of the helpers of the session whose main transcript this is, at every depth. Empty when it has none;
+    /// a folder that vanishes while it is listed lists as empty.
+    /// </summary>
+    public static IReadOnlyList<string> Of(string transcript)
+    {
+        var folder = Path.Combine(Path.GetDirectoryName(transcript) ?? "", Path.GetFileNameWithoutExtension(transcript), Folder);
+        try
+        {
+            return Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*" + Extension, EveryLevel).ToArray() : [];
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    /// <summary>
+    /// Whether the session wrote anything since <paramref name="after"/>, itself or through a helper. A session that waits
+    /// on a Workflow writes nothing of its own meanwhile, so when the five-hour window resets during the run its main
+    /// transcript is older than the window while its agents spend from it.
+    /// </summary>
+    public static bool WrittenSince(FileInfo transcript, DateTime after) =>
+        transcript.LastWriteTimeUtc >= after
+        || (transcript.LastWriteTimeUtc >= after - QuietMain
+            && Of(transcript.FullName).Any(file => File.GetLastWriteTimeUtc(file) >= after));
+
+    /// <summary>
+    /// Which session a transcript under the projects folder belongs to, by where it lies, and whether a helper wrote it;
+    /// none for any other file.
+    /// </summary>
+    public static Maybe<(string SessionId, string Project, bool Subagent)> OwnerOf(string projectsDir, string path) =>
+        Path.GetRelativePath(projectsDir, path).Split(Path.DirectorySeparatorChar) switch
+        {
+            [var project, var file] => Maybe.From((Path.GetFileNameWithoutExtension(file), project, false)),
+            [var project, var session, Folder, _, ..] => Maybe.From((session, project, true)),
+            _ => Maybe<(string, string, bool)>.None,
+        };
+}

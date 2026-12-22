@@ -9,7 +9,7 @@ namespace Deskbar.Core.Tasks;
 // how many tokens", then "i want to calculate tokens and prices per task ... so i do an analysis later").
 //
 // Every API call Claude Code makes is written to the session's transcript (~/.claude/projects/<folder>/<session>.jsonl, and
-// a subagent's calls to <session>/subagents/agent-*.jsonl) as one or more `assistant` lines carrying the response's `usage`:
+// a helper agent's calls to files under <session>/subagents, SubagentFiles) as one or more `assistant` lines carrying the response's `usage`:
 //
 //   {"type":"assistant","timestamp":"...","requestId":"req_...","message":{"id":"msg_...","model":"claude-opus-5-5",
 //    "usage":{"input_tokens":2,"cache_creation_input_tokens":24420,"cache_read_input_tokens":35564,"output_tokens":364,
