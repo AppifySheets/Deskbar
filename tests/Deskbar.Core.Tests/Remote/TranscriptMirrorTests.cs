@@ -65,7 +65,7 @@ public sealed class TranscriptMirrorTests : IDisposable
         Assert.False(third.More);
     }
 
-    // Deskbar task fa05e53b: a Workflow's agents write one folder per run deeper than a subagent does.
+    // Deskbar task fa05e53b: a Workflow's agents write two folders deeper than a subagent does.
     [Fact]
     public void A_workflow_runs_agents_arrive_and_then_only_what_was_appended()
     {
