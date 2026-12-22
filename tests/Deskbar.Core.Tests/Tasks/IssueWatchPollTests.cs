@@ -47,7 +47,7 @@ public sealed class IssueWatchPollTests
         public IssueWatchPoll Watcher { get; }
 
         // One task with issue octo-org/briefs#3 filed on it; `arrange` adds more to the board (the task's id given).
-        public Poll(bool closedIssue = false, bool closedTask = false, Func<TaskBoard, Guid, TaskBoard>? arrange = null)
+        public Poll(bool closedIssue = false, bool closedTask = false, Func<TaskBoard, Guid, TaskBoard>? arrange = null, bool anotherPcIsMain = false)
         {
             Clock.AdvanceTo(Made.UtcTicks);
             var made = TaskBoard.Empty.Create("Shop task", Maybe<Guid>.None, new TaskSession("s1", @"C:\briefs", Made, Maybe<DateTimeOffset>.None), Made, Guid.NewGuid()).Value;
@@ -75,7 +75,7 @@ public sealed class IssueWatchPollTests
                     LoginCalls++;
                     return System.Threading.Tasks.Task.FromResult(Login);
                 },
-                Clock, Scheduler.Immediate, trace: Traces.Add, enabled: () => Enabled);
+                Clock, Scheduler.Immediate, trace: Traces.Add, enabled: () => Enabled, anotherPcIsMain: () => anotherPcIsMain);
         }
 
         // The first tick runs at once; this lets it (and anything it scheduled) happen.
@@ -322,9 +322,79 @@ public sealed class IssueWatchPollTests
     }
 
     [Fact]
-    public void Closed_tasks_and_a_switched_off_watch_ask_nothing()
+    public void A_closed_tasks_open_thread_is_watched_and_a_new_comment_reopens_it()
     {
-        using (var closedTask = new Poll(closedTask: true) { Answer = Said() })
+        using var poll = new Poll(closedTask: true) { Answer = Said() };
+        poll.First();
+        Assert.Equal(["octo-org/briefs#3"], poll.Looks);
+        Assert.False(poll.Tasks.Board.Tasks.Single().IsOpen);
+        poll.Changes = Numbers(3);
+        poll.Answer = Said(Executor(11, "One more question."));
+        poll.Next();
+        Assert.True(poll.Tasks.Board.Tasks.Single().IsOpen);
+        Assert.Single(poll.Nudges);
+    }
+
+    // Many closed tasks' threads after a start: a few per tick, after the open task's.
+    [Fact]
+    public void Closed_tasks_threads_join_a_few_at_a_time_after_the_open_tasks()
+    {
+        using var poll = new Poll(arrange: (board, _) => Enumerable.Range(100, IssueWatchPoll.ClosedPerTick + 2)
+            .Aggregate(board, (b, n) => WithClosedTask(b, n, IssueSide.Filed))) { Answer = Said() };
+        poll.First();
+        Assert.Equal("octo-org/briefs#3", poll.Looks[0]);
+        Assert.Equal(1 + IssueWatchPoll.ClosedPerTick, poll.Looks.Count);
+        poll.Next();
+        Assert.Equal(3 + IssueWatchPoll.ClosedPerTick, poll.Looks.Count);
+        poll.Next();
+        Assert.Equal(3 + IssueWatchPoll.ClosedPerTick, poll.Looks.Count);
+    }
+
+    [Fact]
+    public void A_closed_tasks_failed_look_waits_before_the_next()
+    {
+        using var poll = new Poll(closedTask: true);
+        poll.First();
+        poll.Next();
+        poll.Next();
+        Assert.Single(poll.Looks);
+        poll.Clock.AdvanceBy(IssueWatchPoll.ClosedRetry.Ticks);
+        Assert.Equal(2, poll.Looks.Count);
+    }
+
+    // The main PC's inbox may take a picked-up thread again; a filed one is this PC's alone.
+    [Fact]
+    public void Another_main_pc_gets_the_closed_tasks_picked_up_threads()
+    {
+        using var poll = new Poll(closedTask: true, arrange: (board, _) => WithClosedTask(board, 100, IssueSide.Picked), anotherPcIsMain: true) { Answer = Said() };
+        poll.First();
+        Assert.Equal(["octo-org/briefs#3"], poll.Looks);
+    }
+
+    static TaskBoard WithClosedTask(TaskBoard board, int number, IssueSide side)
+    {
+        var made = board.AddNote($"Closed {number}", Maybe<Guid>.None, Made, Guid.NewGuid()).Value;
+        return made.Board.AddIssue(made.Task.Id, new IssueLink("octo-org", "briefs", number), side, Made).Value.Close(made.Task.Id, Made).Value;
+    }
+
+    // Found closed on GitHub, the thread leaves the list: nothing more is asked about it.
+    [Fact]
+    public void A_closed_tasks_thread_is_let_go_once_it_closes()
+    {
+        using var poll = new Poll(closedTask: true) { Answer = Said() with { Closed = true, StateReason = "completed" } };
+        poll.First();
+        Assert.Single(poll.Looks);
+        poll.Next();
+        poll.Next();
+        Assert.Single(poll.Looks);
+        Assert.Empty(poll.ChangedCalls);
+        Assert.Empty(poll.Nudges);
+    }
+
+    [Fact]
+    public void A_closed_task_with_a_closed_thread_and_a_switched_off_watch_ask_nothing()
+    {
+        using (var closedTask = new Poll(closedIssue: true, closedTask: true) { Answer = Said() })
         {
             closedTask.First();
             closedTask.Next();

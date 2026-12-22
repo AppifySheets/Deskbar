@@ -333,6 +333,23 @@ public sealed class TaskIssueStoreTests : IDisposable
 
     // Deskbar task ea466083: a comment the task's session posts on its thread marks the thread announced (TaskIssue.Announced),
     // which survives a save and a load and is written only when true; a thread the task does not hold changes nothing.
+    // TaskIssue.HeardClosed (Deskbar task b33b9d9f): set by the close itself, kept across a restart, written only when true.
+    [Fact]
+    public void A_closed_tasks_threads_are_marked_heard_and_the_mark_round_trips()
+    {
+        var made = TaskBoard.Empty.AddNote("Shop task", Maybe<Guid>.None, DateTimeOffset.UnixEpoch, Guid.NewGuid()).Value;
+        var open = made.Board.AddIssue(made.Task.Id, new IssueLink("octo-org", "briefs", 3), IssueSide.Picked, DateTimeOffset.UnixEpoch).Value;
+        var store = new JsonTaskStore(dir);
+        string Written() => File.ReadAllText(Path.Combine(dir, "tasks.json"));
+
+        Assert.True(store.Save(open).IsSuccess);
+        Assert.DoesNotContain("heardClosed", Written());
+
+        Assert.True(store.Save(open.Close(made.Task.Id, DateTimeOffset.UnixEpoch).Value).IsSuccess);
+        Assert.Contains("heardClosed", Written());
+        Assert.True(store.Load().Value.Tasks.Single().Issues.Single().HeardClosed);
+    }
+
     [Fact]
     public void A_posted_comment_marks_the_thread_announced_and_it_round_trips()
     {

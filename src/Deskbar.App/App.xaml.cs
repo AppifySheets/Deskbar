@@ -3510,7 +3510,9 @@ public partial class App : Application
             trace: ClickTrace.On ? ClickTrace.Write : null,
             enabled: () => manager.State.ClaudeTasksInEffect,
             // This PC's own claims are no news to a click-made task waiting for Start (TaskIssues.Step, re-review R4).
-            machineId: manager.MachineId());
+            machineId: manager.MachineId(),
+            // A closed task's picked-up thread belongs to the main PC's inbox when that is another PC (Deskbar task b33b9d9f).
+            anotherPcIsMain: () => manager.State.MainPcId is { } main && main != manager.MachineId());
 
         // The Claude inbox (PR comment watch part 2, App.Inbox.cs): once a minute it asks GitHub for the threads assigned to
         // this gh login with the label `claude` and for the team intake's unassigned ones, claims each it takes, makes its

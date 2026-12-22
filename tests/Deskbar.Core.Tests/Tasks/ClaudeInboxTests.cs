@@ -196,11 +196,15 @@ public sealed class ClaudeInboxTests
     static Result<IReadOnlyList<InboxThread>> Threads(params InboxThread[] threads) => Result.Success<IReadOnlyList<InboxThread>>(threads);
 
     // A board with one open task holding the thread on the given side.
+    // A closed holder is one an older build closed (TaskIssue.HeardClosed unset): a task closed since hears its thread itself
+    // (TaskBoard.HearsAfterClose, ClosedTaskReawakensTests), and the inbox leaves the thread to it.
     static Func<TaskBoard, TaskBoard> Holding(IssueLink link, IssueSide side, bool closed = false) => board =>
     {
         var made = board.AddNote("Holder", Maybe<Guid>.None, Made - TimeSpan.FromDays(1), Guid.NewGuid()).Value;
         var held = made.Board.AddIssue(made.Task.Id, link, side, Made - TimeSpan.FromDays(1)).Value;
-        return closed ? held.Close(made.Task.Id, Made - TimeSpan.FromHours(2), stoppingClaude: true, anyway: true).Value : held;
+        if (!closed) return held;
+        var shut = held.Close(made.Task.Id, Made - TimeSpan.FromHours(2), stoppingClaude: true, anyway: true).Value;
+        return shut.RememberIssue(made.Task.Id, shut.Tasks.Single(t => t.Id == made.Task.Id).Issues.Single() with { HeardClosed = false }).Value;
     };
 
     static IReadOnlyList<TaskItem> Taking(Inbox inbox, IssueLink link) =>
