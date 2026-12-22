@@ -260,9 +260,17 @@ public static class InboxProjects
     // nothing of the project in those places, a glance at the project's line said nothing about main being red. Now the
     // head carries a red chip per red main of the project's repositories, ahead of the kind chips.
     //
-    // A project's repositories are those any of its tasks (open or closed) has a pull request in, plus the repository of a
-    // red main whose owner, awaited owner or sharer is one of its tasks. A red main is shown only while the watch has
-    // looked at that repository lately (RedMainFreshFor): the records outlive restarts (RedMainsFile) and a repository with
+    // WHOSE RED MAIN IT IS (Deskbar task 964abf45, Petre: "is main red?", with iam.ge's line saying "main red" while every
+    // iam.ge repository was green). Any pull request of any task, closed ones too, used to make a repository the project's:
+    // two iam.ge tasks closed weeks before had each fixed something in Deskbar, so Deskbar's red main showed on iam.ge's
+    // line. Now a red main shows on a project's line when one of these holds:
+    //   * the repository's HOME is the project: more tasks (open or closed) with a pull request there are its than any
+    //     other project's (IsHome; a tie counts for each). Closed ones count, so a quiet project keeps its repositories;
+    //   * one of its tasks has a pull request open there now (the watch's Seen): that merge waits on the red main;
+    //   * the red main's owner, awaited owner or sharer is one of its tasks.
+    // The last two may bring in a repository of another project, so ProjectRedMain.Home says which it is and the chip
+    // names a repository that is not the project's own (TasksWindow.RedMainChip).
+    // A red main is shown only while the watch has looked at that repository lately (RedMainFreshFor): the records outlive restarts (RedMainsFile) and a repository with
     // nothing in flight is not polled, so a saved red main can be days stale and long green. Red runs in a repository
     // nobody watches are Deskbar task 4511d667's (the CI webhook), not this.
 
@@ -274,16 +282,22 @@ public static class InboxProjects
     /// repository, each with the task in flight that owns its fix (or, while nobody owns it, the one it waits for) when there
     /// is one, and a task of the project to open the run's link from.
     /// </summary>
+    /// <param name="projectOf">A workspace's project (TaskProjects.ProjectOf), to tell whose repository it mostly is.</param>
     public static IReadOnlyList<ProjectRedMain> RedMainsOf(TaskProject project, RepoWatchState watch, IReadOnlyCollection<TaskItem> tasks,
-        DateTimeOffset now)
+        DateTimeOffset now, Func<Guid, Maybe<Guid>> projectOf)
     {
         var workspaces = project.Workspaces.ToHashSet();
         var mine = tasks.Where(t => t.WorkspaceId.HasValue && workspaces.Contains(t.WorkspaceId.Value)).ToArray();
         var ids = mine.Select(t => t.Id).ToHashSet();
-        var repositories = mine.SelectMany(t => t.PullRequests.Select(RepositoryOf)).ToHashSet();
+        // The repositories a task of the project has a pull request open in, by the watch's last look.
+        var openIn = mine.SelectMany(t => t.PullRequests)
+            .Where(link => watch.Seen.TryGetValue(link.Key, out var state) && state == PullRequestState.Open)
+            .Select(RepositoryOf)
+            .ToHashSet();
         return watch.RedMains
             .Where(kv => watch.LastSuccess.TryGetValue(kv.Key, out var at) && now - at <= RedMainFreshFor)
-            .Where(kv => repositories.Contains(kv.Key)
+            .Select(kv => (kv.Key, kv.Value, Home: IsHome(kv.Key, workspaces, tasks, projectOf)))
+            .Where(kv => kv.Home || openIn.Contains(kv.Key)
                 || kv.Value.Owner.HasValue && ids.Contains(kv.Value.Owner.Value)
                 || kv.Value.Awaits.HasValue && ids.Contains(kv.Value.Awaits.Value)
                 || kv.Value.Sharers.Any(ids.Contains))
@@ -303,20 +317,38 @@ public static class InboxProjects
                 var anchor = owner.HasValue && ids.Contains(owner.Value.Id)
                     ? owner.Value.Id
                     : mine.Where(t => t.PullRequests.Any(l => RepositoryOf(l) == kv.Key)).Select(t => t.Id).LastOrDefault(mine.FirstOrDefault()?.Id ?? Guid.Empty);
-                return new ProjectRedMain(kv.Key, kv.Value, anchor, owner.Map(t => t.Title));
+                return new ProjectRedMain(kv.Key, kv.Value, anchor, owner.Map(t => t.Title), kv.Home);
             })
             .ToArray();
     }
 
+    // Whether the project holding these workspaces is the repository's home: at least one of its tasks has a pull request
+    // there, and no other project has more such tasks. A workspace in no project is counted as a project of its own, so
+    // its work can be a repository's home too; a task on no workspace belongs to nobody and is left out.
+    static bool IsHome(string repository, IReadOnlySet<Guid> workspaces, IReadOnlyCollection<TaskItem> tasks, Func<Guid, Maybe<Guid>> projectOf)
+    {
+        var working = tasks
+            .Where(t => t.WorkspaceId.HasValue && t.PullRequests.Any(link => RepositoryOf(link) == repository))
+            .Select(t => t.WorkspaceId.Value)
+            .ToArray();
+        var own = working.Count(workspaces.Contains);
+        return own > 0 && working.Where(w => !workspaces.Contains(w))
+            .GroupBy(w => projectOf(w).GetValueOrDefault(w))
+            .All(other => other.Count() <= own);
+    }
+
     /// <summary>
     /// Everything the red main chips read from the watch, as one comparable string at <paramref name="now"/>: each red
-    /// main's run, checks and owner, and whether the watch saw its repository lately (RedMainFreshFor). TaskService.StoreWatch
+    /// main's run, checks and owner, the pull requests open in its repository (one opened there by a project's task brings
+    /// the chip to that project's line), and whether the watch saw its repository lately (RedMainFreshFor). TaskService.StoreWatch
     /// repaints the Inbox when it changes (review finding): a red main's new run changes no owner or waiting list, and the
     /// first poll after a restart or the last one before a repository goes quiet changes only its freshness.
     /// </summary>
     public static string RedMainKeys(RepoWatchState watch, DateTimeOffset now) =>
         string.Join(";", watch.RedMains.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv =>
             $"{kv.Key}:{kv.Value.Branch}:{kv.Value.Url}:{kv.Value.At:O}:{string.Join(',', kv.Value.Checks)}:{kv.Value.Owner}:{kv.Value.Awaits}:"
+            + string.Join(',', watch.Seen.Where(s => s.Value == PullRequestState.Open && s.Key.StartsWith($"{kv.Key}#", StringComparison.Ordinal))
+                .Select(s => s.Key).Order(StringComparer.Ordinal)) + ":"
             + (watch.LastSuccess.TryGetValue(kv.Key, out var at) && now - at <= RedMainFreshFor)));
 
     static string RepositoryOf(PullRequestLink link) => $"{link.Owner}/{link.Repo}".ToLowerInvariant();
@@ -527,6 +559,14 @@ public enum WaitKind { Answer, Merge, Deploy }
 /// <summary>
 /// A red main on a project's line (Deskbar task f4561130, InboxProjects.RedMainsOf): the repository ("owner/repo" lower
 /// case), the watch's record, the task the run's link is opened for, and the title of the task in flight that owns the fix,
-/// none while nobody does.
+/// none while nobody does. <paramref name="Home"/> is whether the repository is the project's own (InboxProjects.IsHome).
 /// </summary>
-public sealed record ProjectRedMain(string Repository, RedMain Red, Guid Anchor, Maybe<string> OwnerTitle);
+public sealed record ProjectRedMain(string Repository, RedMain Red, Guid Anchor, Maybe<string> OwnerTitle, bool Home)
+{
+    /// <summary>
+    /// The chip's words: "main red" for the project's one red main in its own repository, else with the repository's name
+    /// in front, "deskbar main red", so a red main elsewhere is never read as the project's (Deskbar task 964abf45).
+    /// </summary>
+    public string Words(bool alone) =>
+        alone && Home ? $"{Red.Branch} red" : $"{Repository.Split('/').Last()} {Red.Branch} red";
+}
