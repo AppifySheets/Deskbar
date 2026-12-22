@@ -12,7 +12,7 @@ namespace Deskbar.Core.Tests.Remote;
 
 // The server and the client of the link over real loopback sockets, with real TLS and a real
 // WebSocket. Timings are fast (heartbeat 100 ms, silence 400 ms, redial 50 ms doubling to 200 ms)
-// so the whole class runs in seconds; every wait is on Status with a 5 s ceiling.
+// so the whole class runs in seconds; waits on Status have a 5 s ceiling.
 public class LinkLoopbackTests
 {
     static readonly LinkTimings Fast = new(
@@ -492,10 +492,17 @@ public class LinkLoopbackTests
             }
 
             // The seventeenth is accepted by the OS and closed by the server straight away: a read
-            // sees the end (0 bytes or a reset) long before the 10 s opening limit would end it.
+            // sees the end (0 bytes or a reset) before the opening limit would end it.
+            //
+            // The wait is long because the accept loop runs on the thread pool, which the whole test
+            // run shares. The close normally takes under a millisecond, but with every pool thread of
+            // a 4-core process blocked it took 4.6 s (measured 2026-12-22, after a 2 s wait failed on
+            // CI). It still has to stay under OpeningLimit: a server that wrongly let the seventeenth
+            // in would close it only then, and that is what this test must catch. The clock starts
+            // before the connect, so it always runs out before the server's own limit does.
+            using var timeout = new CancellationTokenSource(LinkWire.OpeningLimit - TimeSpan.FromSeconds(2));
             using var extra = new TcpClient();
             await extra.ConnectAsync(IPAddress.Loopback, server.Port);
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
             try
             {
                 Assert.Equal(0, await extra.GetStream().ReadAsync(new byte[1], timeout.Token));
@@ -503,6 +510,10 @@ public class LinkLoopbackTests
             catch (IOException)
             {
                 // A reset is a close too.
+            }
+            catch (OperationCanceledException)
+            {
+                Assert.Fail("the seventeenth connection was still open near the opening limit");
             }
         }
         finally
