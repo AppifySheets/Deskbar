@@ -103,7 +103,8 @@ public partial class TasksWindow
     // folded, a project has no rail beside it, and the name alone says which band of the bar it is. Null for a group set to
     // "no colour", or one with no member on show: the caller keeps its plain ink. A recolour redraws the Inbox, since the
     // redraw signature holds every place's colour.
-    static Brush? ProjectInk(TasksView view, Guid project) => GroupPlace(view, project).Map(p => p.Colour).GetValueOrDefault(null);
+    static Brush? ProjectInk(TasksView view, Guid project) =>
+        GroupPlace(view, project).Map(p => p.Colour).GetValueOrDefault(null) is { } own ? Theme.Ink(own) : null;
 
     // THE PRESSED KIND CHIP of each project (Deskbar task e72c3610). Kept for the window's life only: a filter for a
     // glance, not a setting, so a restart opens every project on its do-next list again.

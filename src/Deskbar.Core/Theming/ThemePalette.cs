@@ -38,22 +38,22 @@ public static class ThemePalette
 
     /// <summary>
     /// The theme in a state.json, read on its own before the state is loaded: the app's brushes are made once, when their
-    /// classes are first used, so the theme has to be known before anything draws. Whatever cannot be read is Midnight;
-    /// the real load reports the trouble.
+    /// classes are first used, so the theme has to be known before anything draws. None for a
+    /// file that is not a state.json at all; the real load reports the trouble.
     /// </summary>
-    public static DeskbarTheme Peek(string stateJson)
+    public static DeskbarTheme? Peek(string stateJson)
     {
         try
         {
             using var document = JsonDocument.Parse(stateJson);
-            return document.RootElement.ValueKind == JsonValueKind.Object
-                && document.RootElement.TryGetProperty("Theme", out var theme) && theme.ValueKind == JsonValueKind.String
-                    ? Named(theme.GetString()) ?? DeskbarTheme.Midnight
-                    : DeskbarTheme.Midnight;
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            return document.RootElement.TryGetProperty("Theme", out var theme) && theme.ValueKind == JsonValueKind.String
+                ? Named(theme.GetString()) ?? DeskbarTheme.Midnight
+                : DeskbarTheme.Midnight;
         }
         catch (JsonException)
         {
-            return DeskbarTheme.Midnight;
+            return null;
         }
     }
 
@@ -110,7 +110,8 @@ public static class ThemePalette
         if (Spread(r, g, b) <= NeutralSpread) return Grey(high - Spread(r, g, b) / 2);
         var light = Luminance(r, g, b);
         // A deep hue is a tint behind text (the ask's brown, a green chip): the same hue, pale.
-        if (light < 0.15) return Toward(255, r, g, b, high, 0.86);
+        // The cut sits just under the darkest hues that are inks and edges already (the Pro tab's green, a chip's violet).
+        if (light < 0.135) return Toward(255, r, g, b, high, 0.86);
         // A middling one is a disc or an edge, and shows on both grounds.
         if (light < 0.35) return (r, g, b);
         return Readable(r, g, b);

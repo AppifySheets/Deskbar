@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.RegularExpressions;
 using System.Windows.Markup;
 using System.Windows.Media;
+using Deskbar.Core.Persistence;
 using Deskbar.Core.Theming;
 
 namespace Deskbar.App;
@@ -20,11 +21,18 @@ internal static class Theme
 
     internal static void Set(DeskbarTheme theme) => Current = theme;
 
-    /// <summary>Reads the theme from the state folder; a file that is missing or cannot be read is Midnight.</summary>
+    /// <summary>Reads the theme from the state folder: from state.json, or, when that is missing or damaged, from the
+    /// previous copy the load falls back to as well (DurableFile). Neither readable is Midnight.</summary>
     internal static DeskbarTheme InFolder(string stateFolder)
     {
-        try { return ThemePalette.Peek(File.ReadAllText(Path.Combine(stateFolder, "state.json"))); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return DeskbarTheme.Midnight; }
+        var path = Path.Combine(stateFolder, "state.json");
+        return InFile(path) ?? InFile(DurableFile.PreviousOf(path)) ?? DeskbarTheme.Midnight;
+    }
+
+    static DeskbarTheme? InFile(string path)
+    {
+        try { return ThemePalette.Peek(File.ReadAllText(path)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
     /// <summary>A Midnight colour as the theme draws it.</summary>
@@ -36,7 +44,17 @@ internal static class Theme
     }
 
     /// <summary>White on the dark look, near-black on the light one: the strongest ink on the theme's own grounds.</summary>
-    internal static Brush Bright { get; } = Raw(Paint(Colors.White));
+    /// <remarks>Asked each time, never a value made with the class: Theme's own statics are made before Set has run, so a
+    /// brush worked out there was white under Paper too.</remarks>
+    internal static Brush Bright => IsPaper ? PaperBright : Brushes.White;
+    static readonly Brush PaperBright = Raw(Color.FromRgb(0x0B, 0x0E, 0x14));
+
+    /// <summary>The ink for words on a fill of the user's own colour (a workspace's chip or tag). The dark look has always
+    /// written `midnight` on it; the light one takes whichever of dark and white reads better on that colour.</summary>
+    internal static Brush InkOn(Brush? fill, Brush midnight) =>
+        !IsPaper || fill is not SolidColorBrush { Color: var c } ? midnight
+        : ThemePalette.Contrast((c.R, c.G, c.B), (0xFF, 0xFF, 0xFF)) > ThemePalette.Contrast((c.R, c.G, c.B), (0x0B, 0x0E, 0x14)) ? Brushes.White
+        : PaperBright;
 
     /// <summary>A brush for words written in a colour the user picked (a workspace's name): on the light look, deep enough
     /// to read on a row tinted with that same colour.</summary>
