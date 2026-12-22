@@ -283,6 +283,18 @@ public sealed class DeployHandOverTests : IDisposable
         Assert.DoesNotContain("handOverHint", Ran(manager, "task", "ask", "Pick the export format", "--session", "s1").Output);
     }
 
+    // Deskbar-reports #185: a hand-over asked after "cannot tell" is not checked on the schedule, and the reply says so.
+    [Fact]
+    public void A_hand_over_after_cannot_tell_replies_that_Deskbar_will_not_check_it()
+    {
+        var manager = Started();
+        Ran(manager, "task", "new", "add file download", "--session", "s1", "--from", @"C:\repos\iam.ge");
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "pr", Code.Url, "--session", "s1").ExitCode);
+        Assert.Equal(ControlReply.Ok, Ran(manager, "task", "deployed", "no access to Portainer", "--unknown", "--session", "s1").ExitCode);
+
+        Assert.Contains("will not wake you to check this deploy", Ran(manager, "task", "ask", Redeploy, "--deploy", "--session", "s1").Output);
+    }
+
     // `task ask --deploy -` reads stdin as `task ask - --deploy` does: --deploy takes no value.
     [Fact]
     public void Deploy_is_a_flag_without_a_value_so_a_dash_after_it_still_reads_stdin()

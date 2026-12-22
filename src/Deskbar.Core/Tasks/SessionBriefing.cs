@@ -659,8 +659,7 @@ public static class SessionBriefing
         // Deskbar's to check (DeployRecipes): every 5 minutes and at once when another task reports a deploy of the
         // repository, for nothing, and it wakes the session to finish. So the first way out is handing it over; a task
         // whose recipe was dropped is told that already (DroppedRecipe). Only where a match settles the question and wakes
-        // the session (DeployRecipes.FinishesOnMatch, review finding): a plain question that only mentions a deploy is
-        // left standing by a match, so that session must check and settle it itself, as below.
+        // the session (DeployRecipes.FinishesOnMatch, review finding): a match leaves a plain question standing.
         + (Dropped(task) || !DeployRecipes.FinishesOnMatch(task) ? "" : $"- if a page shows the commit it runs (a version, health or build-info URL whose body holds the commit hash): hand the check to Deskbar instead, {Shim} task deploy-check - --session <your session id> with the URL on stdin, and end your turn. Deskbar reads it every 5 minutes and whenever another task reports a deploy, and wakes you to finish. A version number with no commit does not show which change runs. For a deploy pull request (a stacks pin), add --commit <the sha it pins>: your own pull requests may be live already and prove nothing\n")
         + $"- if it runs: {Answered(task)}{Shim} task deployed - --session <your session id> with the evidence, then finish as your briefing says\n"
         // Answered first here too (review finding): a "nothing to deploy" report alone leaves the question standing, and
@@ -671,15 +670,15 @@ public static class SessionBriefing
         + "- if it does not run yet: change nothing on the task, do not comment or ask again, and end your turn. Deskbar checks back later, less often each time.\n"
         + "This is Deskbar, not the user: it settles no question by itself.\n";
 
-    // Whether this check comes from a recipe Deskbar dropped (DeployRecipes.DroppedUnreported) rather than a deploy question.
+    // Whether this check comes from a recipe Deskbar dropped (DeployRecipes.DroppedUnreported) rather than a deploy hand-over.
     static bool Dropped(TaskItem task) => DeployRecipes.DroppedUnreported(task).HasValue;
 
-    // The `task answered` step before a deploy report, or nothing. A deploy question is what this check settles, so its
+    // The `task answered` step before a deploy report, or nothing. A deploy hand-over is what this check settles, so its
     // session answers it first. A task here because its recipe was dropped (review finding on task 30a1e404) may wait on
-    // the user for something else entirely, or for nothing: `task answered` would settle that unrelated question, so the
-    // step is left out unless the open question is a deploy hand-over.
+    // the user for something else entirely, or for nothing: `task answered` would close that decision for them
+    // (Deskbar-reports #185), so the step is there only for a hand-over.
     static string Answered(TaskItem task) =>
-        !Dropped(task) || (task.QuestionIsDeploy && (task.Question.HasValue || task.QuestionSetAside.HasValue))
+        task.QuestionIsDeploy && (task.Question.HasValue || task.QuestionSetAside.HasValue)
             ? $"{Shim} task answered --session <your session id>, then "
             : "";
 

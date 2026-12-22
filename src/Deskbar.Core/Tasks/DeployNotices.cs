@@ -67,7 +67,7 @@ public sealed record DeployReport(Guid ReporterId, IReadOnlyList<string> Reposit
 // pull request: the next deploy past the margin tells it again. A merge time GitHub did not give (a deploy pull request
 // has no answer of its own as a rule, see SHIPPED) counts the first notice as the one. A pull request merged later is
 // news again and is told at the next deploy. WaitingOn, which DeployWaits and the delivery check read, is unchanged: a
-// deploy question still gets its scheduled checks, and a notice already queued is not dropped for being recorded.
+// deploy hand-over still gets its scheduled checks, and a notice already queued is not dropped for being recorded.
 //
 // A TASK WITH A LIVE DEPLOY RECIPE IS NOT TOLD (Deskbar task 30a1e404, DeployRecipe.cs): Deskbar checks its deploy itself,
 // and the whole point of a recipe is that its session is not woken for a check. Waits leaves it out, so no notice is

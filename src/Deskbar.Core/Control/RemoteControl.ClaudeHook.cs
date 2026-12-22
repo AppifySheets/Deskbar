@@ -1161,7 +1161,7 @@ public sealed partial class RemoteControl
     public const string HandOverHintText =
         "Your question mentions a deploy. If your change is merged and built and only the user's deploy is left, that is not a question: "
         + "ask it again with deskbar.cmd task ask - --deploy --session <your session id>, so the task shows as merged and waiting for the deploy; "
-        + "your task deployed report then settles it. "
+        + "your task deployed report then settles it. Deskbar does not wake you to check a deploy a plain question only mentions. "
         // Report #128 (task c10f6305, SessionBriefing.SelfRunningDeploy): a deploy nobody makes by hand is no hand-over.
         + "If the deploy runs by itself (a nightly or scheduled run, CI on merge), the user has nothing to do: run deskbar.cmd task answered --session <your session id>, "
         + "put the deploy and when it runs in your status line, wait for it, then check it and report deskbar.cmd task deployed. "
@@ -1170,7 +1170,14 @@ public sealed partial class RemoteControl
         // used to send it there, drawing the amber "waiting for your deploy" for a deploy nobody had to make.
         + "do not ask: run deskbar.cmd task answered --session <your session id>, then deskbar.cmd task deployed - --unknown --session <your session id> with what you lack.";
 
+    // A hand-over asked after `task deployed - --unknown` gets no scheduled check (DeployWaits, ONLY A HAND-OVER), though
+    // the briefing says a hand-over is checked, so the ask's reply says that this one is not.
+    public const string UncheckedHandOverText =
+        "Your task says you cannot see whether it deployed (task deployed - --unknown), so Deskbar will not wake you to check this deploy: the user's answer brings you back. "
+        + "If a page shows the running commit, hand it to Deskbar with deskbar.cmd task deploy-check - --session <your session id>, the URL on stdin.";
+
     static Maybe<string> HandOverHint(TaskItem task) =>
+        task.AwaitsDeploy && task.DeployUnknown.HasValue && !task.HasLiveRecipe ? UncheckedHandOverText :
         !task.QuestionIsDeploy && task.Question.GetValueOrDefault("").Contains("deploy", StringComparison.OrdinalIgnoreCase)
             ? HandOverHintText
             : Maybe<string>.None;
