@@ -1022,6 +1022,19 @@ public sealed class SessionBriefingTests
         Assert.Contains("for 15 minutes. ", SessionBriefing.StalledNudge(task));
     }
 
+    // Deskbar task 7f745ad8 (report #153): the ask after a snooze read as if the snooze had been ignored.
+    [Fact]
+    public void The_stalled_ask_after_a_snooze_says_when_it_ended()
+    {
+        var task = Task("Tasks board");
+        var end = new DateTimeOffset(2026, 12, 18, 18, 18, 0, TimeSpan.FromHours(4));
+        var ask = new AskStreak(end.AddMinutes(15).ToUniversalTime(), 1) { Waited = StalledTasks.After, SnoozeEnded = end };
+
+        Assert.Contains("for 15 minutes. Its snooze ended at 18:18 on 18 Dec. Say what", SessionBriefing.StalledNudge(task, ask: ask));
+        Assert.DoesNotContain("snooze ended", SessionBriefing.StalledNudge(task, ask: ask with { SnoozeEnded = null }));
+        Assert.DoesNotContain("snooze ended", SessionBriefing.StalledNudge(task));
+    }
+
     [Fact]
     public void Only_the_users_words_and_deskbars_requests_give_work()
     {

@@ -560,4 +560,16 @@ public readonly record struct AskStreak(DateTimeOffset At, int Count)
 
     /// <summary>How long the task had to be quiet before this ask, for the ask's own words and the trace.</summary>
     public TimeSpan Waited { get; init; }
+
+    /// <summary>
+    /// When the task's snooze ran out (local time), if nothing was heard about the task between that and this ask (Deskbar
+    /// task 7f745ad8, report #153), else null. Set by TaskService.Stalled, for the ask's own words and the trace.
+    /// </summary>
+    public DateTimeOffset? SnoozeEnded { get; init; }
+
+    /// <summary>
+    /// <see cref="SnoozeEnded"/> as text, "18:33 on 18 Dec", "" for none. Always with its day: an ask can wait for a slot
+    /// overnight, and a bare time would then read as today's.
+    /// </summary>
+    public string SnoozeEndedText => SnoozeEnded?.ToString("HH:mm 'on' d MMM", System.Globalization.CultureInfo.InvariantCulture) ?? "";
 }

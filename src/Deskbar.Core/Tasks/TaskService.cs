@@ -1351,7 +1351,15 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// Ends every snooze whose time has come (TaskBoard.WakeDue). The app calls it on a timer; nearly always nothing is
     /// due, and then it saves and pulses nothing.
     /// </summary>
-    public void WakeDue() => Automatically("when its snooze ran out", () => CommitIfChanged(Board.WakeDue(now())));
+    public void WakeDue()
+    {
+        var at = now();
+        // Remembered before the board forgets it: TaskBoard.WakeDue clears SnoozedUntil (see snoozesEnded).
+        snoozesEnded = snoozesEnded.SetItems(Board.Tasks
+            .Where(t => t.SnoozedUntil.HasValue && t.SnoozedUntil.Value <= at)
+            .Select(t => KeyValuePair.Create(t.Id, (End: t.SnoozedUntil.Value, Woken: at))));
+        Automatically("when its snooze ran out", () => CommitIfChanged(Board.WakeDue(at)));
+    }
 
     /// <summary>
     /// A project sweep's sleeps and wakes put on the board (Deskbar task c6dc34b6, ProjectSnoozes.Sweep, TaskBoard.SleepProjects).
@@ -2615,6 +2623,29 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // Each Claude task's run of asks answered back to back (Deskbar task ac886ef1, StalledTasks' header): its next ask waits
     // twice as long as the last, up to StalledTasks.MaxAfter. In memory only: a restart starts every run over.
     ImmutableDictionary<Guid, AskStreak> askStreaks = ImmutableDictionary<Guid, AskStreak>.Empty;
+    // THE ASK AFTER A SNOOZE SAYS WHEN THE SNOOZE ENDED (Deskbar task 7f745ad8, report #153). A session snoozed its task for
+    // 2 hours three times on 2026-12-18, and each time the ask came 15 minutes after the snooze ended, as it should. But the
+    // ask only said "no session has worked on it for 15 minutes", so the session took its snoozes for ignored and reported a
+    // bug. So WakeDue keeps, per task, the end of the snooze that ran out and when it woke the task (which is then the
+    // task's UpdatedAt), until anything newer is heard about the task (SnoozeEndedOf). In memory like the clocks above: a
+    // restart between the end and the ask costs only that sentence.
+    ImmutableDictionary<Guid, (DateTimeOffset End, DateTimeOffset Woken)> snoozesEnded =
+        ImmutableDictionary<Guid, (DateTimeOffset End, DateTimeOffset Woken)>.Empty;
+
+    // The end of the task's snooze, local, while nothing was written on the task since; null otherwise. A snooze past its
+    // end that WakeDue has not cleared yet counts too: after the PC slept through the end, the poll can come first.
+    DateTimeOffset? SnoozeEndedOf(Guid id)
+    {
+        var task = Board.Tasks.FirstOrDefault(t => t.Id == id);
+        if (task is null) return null;
+        if (task.SnoozedUntil.HasValue)
+            return task.SnoozedUntil.Value <= now() ? TimeZoneInfo.ConvertTime(task.SnoozedUntil.Value, Zone) : null;
+        return snoozesEnded.TryGetValue(id, out var snooze) && task.UpdatedAt <= snooze.Woken
+            && !(statusLinesHeard.TryGetValue(id, out var said) && said > snooze.Woken)
+                ? TimeZoneInfo.ConvertTime(snooze.End, Zone)
+                : null;
+    }
+
     readonly Subject<Guid> stalledNudges = new();
 
     /// <summary>
@@ -3102,6 +3133,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var step = StalledTasks.Step(Board, busy, working, lastBusy, now(), nudged, statusLinesHeard,
             Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks, askInTurn, turnHeld, slotted, waitingOnOwnJob, othersMerge, askStreaks,
             jobs, workGiven);
+        // Deskbar task 7f745ad8: an ask that follows a snooze says when it ended. The ends something newer was heard after go.
+        snoozesEnded = snoozesEnded.RemoveRange(snoozesEnded.Keys.Where(id => SnoozeEndedOf(id) is null).ToArray());
+        step = step with { Streaks = step.Streaks.SetItems(step.Nudge.Select(id => KeyValuePair.Create(id, step.Streaks[id] with { SnoozeEnded = SnoozeEndedOf(id) }))) };
         lastBusy = step.LastBusy;
         // A task whose session is asked to write its set-aside question afresh is not ALSO asked whether it is stalled
         // (review of task 0cac3082): after a Deskbar restart the quiet clock starts from UpdatedAt, so a task set aside long
@@ -3113,13 +3147,14 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         step = step with { Nudge = step.Nudge.Where(id => !asking.Contains(id)).ToArray() };
         // Only the tasks still watched keep their heard time; the rest would only grow the map.
         statusLinesHeard = statusLinesHeard.RemoveRange(statusLinesHeard.Keys.Where(id => !step.Board.Tasks.Any(t => t.Id == id && t.IsOpen)).ToArray());
-        step.Nudge.Select(id => step.OnOwnJob.Contains(id)
+        step.Nudge.Select(id => (step.OnOwnJob.Contains(id)
                 // Deskbar task 8a915875: its session ended its turn and only waits on a job of its own, so it had the hour.
                 ? $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, its session ended its turn and waited on a job of its own for {step.Streaks[id].Waited.TotalMinutes:0} minutes"
                 // Deskbar task ac886ef1: the wait doubles with each ask answered in a row, so the trace names the one it had.
                 : step.Streaks.TryGetValue(id, out var run) && run.Count > 1
                     ? $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, no session worked on it for {run.Waited.TotalMinutes:0} minutes, ask {run.Count} in a row"
                     : $"tasks: asked the session of {Line(step.Board, id)} whether it waits on you, no session worked on it for {StalledTasks.After.TotalMinutes:0} minutes")
+                + (step.Streaks[id].SnoozeEnded is null ? "" : $", its snooze ended at {step.Streaks[id].SnoozeEndedText}"))
             // Since Deskbar task bb52a87a every hand-back here follows an ask that went unanswered.
             .Concat(step.HandedBack.Select(id => $"tasks: handed back {Line(step.Board, id)}, its session did not answer the ask in {StalledTasks.Answer.TotalMinutes:0} minutes"))
             .Concat(step.TakenBack.Select(id => $"tasks: taken back {Line(step.Board, id)}, its session works on it again"))
