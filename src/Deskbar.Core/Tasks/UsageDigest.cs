@@ -186,10 +186,12 @@ public static class UsageDigest
             .Select(g =>
             {
                 var calls = g.OrderBy(c => c.Call.At).ToList();
-                var first = calls[0].Call;
+                // What the session itself wrote first: a compaction's own call before it would hide a cold reload,
+                // and one alone in the burst would read as one, so then this is 0.
+                var first = calls.TryFirst(c => !c.Call.Compaction).Map(c => c.Call);
                 var main = calls.GroupBy(c => c.Cause).OrderByDescending(byCause => byCause.Sum(c => c.Call.Dollars)).First().Key;
                 var session = meta.GetValueOrDefault(g.Key);
-                return new DigestSessionRow(g.Key, session?.Label ?? Short(g.Key), main, calls.Count, first.Written, first.Dollars,
+                return new DigestSessionRow(g.Key, session?.Label ?? Short(g.Key), main, calls.Count, first.Map(c => c.Written).GetValueOrDefault(0), first.Map(c => c.Dollars).GetValueOrDefault(0),
                     calls.Sum(c => c.Call.Dollars), session?.Transcript ?? "", calls.Sum(c => c.Call.Written));
             })
             .OrderByDescending(row => row.Dollars).ThenBy(row => row.SessionId, StringComparer.Ordinal)
@@ -238,7 +240,8 @@ public static class UsageDigest
         // A wake's calls are taken from the whole list, not the burst's: one that began before the burst and went on into
         // it made more calls than the burst shows.
         return input.Calls
-            .Where(c => c.WokenAt.HasValue && UsageAudit.SideOf(c.Cause) == AuditSide.Deskbar)
+            // A compaction's own call is no step of the wake, and its price is not the wake's either.
+            .Where(c => c.WokenAt.HasValue && !c.Call.Compaction && UsageAudit.SideOf(c.Cause) == AuditSide.Deskbar)
             .GroupBy(c => (c.SessionId, WokenAt: c.WokenAt.Value))
             .Where(g => g.Key.WokenAt >= input.BurstFrom && g.Key.WokenAt <= input.At)
             .Select(g => (Wake: g.Key, Calls: g.ToList()))
@@ -275,7 +278,8 @@ public static class UsageDigest
         var causes = ByCause(input);
         var top = Top(input);
         var empty = EmptyWakes(input);
-        var reloads = burst.Where(c => c.Call.Written >= ReloadTokens).ToList();
+        var reloads = burst.Where(c => c.Call.Written >= ReloadTokens && !c.Call.Compaction).ToList();
+        var compactions = burst.Where(c => c.Call.Compaction).ToList();
         var text = new StringBuilder();
         text.AppendLine("Usage digest (Deskbar's own tables, from this machine's transcripts and the wake ledger).");
         text.AppendLine();
@@ -329,6 +333,8 @@ public static class UsageDigest
             ? "Cold reloads: none."
             : $"Cold reloads ({Tokens(ReloadTokens)} or more written in one call): {reloads.Count}, {Spent(reloads)}, "
               + $"{(burst.Sum(c => c.Call.Dollars) is var all && all > 0 ? reloads.Sum(c => c.Call.Dollars) / all * 100 : 0):0}% of the burst.");
+        // Counted in every table above, under the turn it ran in; named here, since no table says which calls they are.
+        if (compactions.Count > 0) text.AppendLine($"Compactions' own calls: {compactions.Count}, {Spent(compactions)}.");
         text.AppendLine(empty.Count == 0
             ? $"Empty wakes (Deskbar's own, {EmptyWakeCalls} calls or fewer, a point or more): none."
             : $"Empty wakes (Deskbar's own, {EmptyWakeCalls} calls or fewer, a point or more): {empty.Count}, {Worth(empty.Sum(w => w.Dollars), empty.Sum(w => w.Points))}.");

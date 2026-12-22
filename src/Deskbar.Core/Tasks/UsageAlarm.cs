@@ -228,7 +228,7 @@ public static class UsageAlarm
         var notCounted = new[]
             {
                 yours > 0 ? Inv($"{yours} more from turns you started") : "",
-                expected > 0 ? Inv($"{expected} subagent or after-compaction writes") : "",
+                expected > 0 ? Inv($"{expected} subagent or compaction writes") : "",
             }
             .Where(part => part.Length > 0)
             .ToList();
@@ -279,8 +279,9 @@ public static class UsageAlarm
             .Take(2)
             .ToList();
         // Idle is judged over all the session's calls the alarm was given (LookBack), not only the last 15 minutes'.
+        // A compaction Claude Code starts beside the reload can come back first, and is no sign the session was at work.
         bool AfterIdle(DigestCall reload) => !input.Calls.Any(c =>
-            string.Equals(c.SessionId, reload.SessionId, StringComparison.OrdinalIgnoreCase)
+            !c.Call.Compaction && string.Equals(c.SessionId, reload.SessionId, StringComparison.OrdinalIgnoreCase)
             && c.Call.At < reload.Call.At && reload.Call.At - c.Call.At < ResumeIdle);
         return reloads is [var only] && AfterIdle(only) ? Maybe.From(only.Call) : Maybe<UsageCall>.None;
     }
@@ -293,7 +294,8 @@ public static class UsageAlarm
     public static IReadOnlyList<(string SessionId, DateTimeOffset WokenAt, int Calls, double Points)> EmptyWakesOf(AlarmInput input) =>
         input.Calls
             // Deskbar's own as the digest and the audit read it (UsageAudit.SideOf: the manager's relay is the user's).
-            .Where(c => c.WokenAt.HasValue && UsageAudit.SideOf(c.Cause) == AuditSide.Deskbar)
+            // A compaction's own call is no step of the wake, and its price is not the wake's either.
+            .Where(c => c.WokenAt.HasValue && !c.Call.Compaction && UsageAudit.SideOf(c.Cause) == AuditSide.Deskbar)
             .GroupBy(c => (c.SessionId, WokenAt: c.WokenAt.Value))
             .Where(g => g.Key.WokenAt >= input.At - EmptySpan && g.Key.WokenAt <= input.At)
             .Select(g => (g.Key.SessionId, g.Key.WokenAt, Calls: g.Count(), Last: g.Max(c => c.Call.At),

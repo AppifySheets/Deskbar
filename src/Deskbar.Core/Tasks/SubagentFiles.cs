@@ -8,7 +8,10 @@ namespace Deskbar.Core.Tasks;
 //   <project>/<session>/subagents/agent-*.jsonl                      a subagent (the Agent tool)
 //   <project>/<session>/subagents/workflows/<run id>/agent-*.jsonl   an agent of a Workflow run
 //
-// Both are the session's spend. The usage reader and the digest each listed the first depth only, so a Workflow's agents
+//   <project>/<session>/subagents/model-calls/calls.jsonl.record     the calls Claude Code makes for itself: a compaction's
+//                                                                    (ClaudeUsage's header, Deskbar task ee8fa37d)
+//
+// All are the session's spend. The usage reader and the digest each listed the first depth only, so a Workflow's agents
 // counted nowhere: on report #180 a run of 19 agents moved the meter 24 points and this machine's transcripts explained 0.3
 // of them. So the layout is written down once, here, for the usage reader, the digest and the
 // audit, and the hosted sessions' mirror. The listing goes
@@ -21,6 +24,15 @@ public static class SubagentFiles
 
     /// <summary>The folder under <see cref="Folder"/> that holds one folder per Workflow run.</summary>
     public const string Workflows = "workflows";
+
+    /// <summary>The folder under <see cref="Folder"/> that holds the record of the calls Claude Code makes for itself.</summary>
+    public const string ModelCalls = "model-calls";
+
+    /// <summary>What a file in <see cref="ModelCalls"/> ends with: not a transcript's extension, so a "*.jsonl" listing misses it.</summary>
+    public const string RecordExtension = ".jsonl.record";
+
+    /// <summary>The pattern that lists transcripts and records alike; <see cref="Holds"/> then drops what is neither.</summary>
+    public const string Pattern = "*" + Extension + "*";
 
     const string Extension = ".jsonl";
 
@@ -44,13 +56,21 @@ public static class SubagentFiles
         var folder = Path.Combine(Path.GetDirectoryName(transcript) ?? "", Path.GetFileNameWithoutExtension(transcript), Folder);
         try
         {
-            return Directory.Exists(folder) ? Directory.EnumerateFiles(folder, "*" + Extension, EveryLevel).ToArray() : [];
+            return Directory.Exists(folder) ? Directory.EnumerateFiles(folder, Pattern, EveryLevel).Where(Holds).ToArray() : [];
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return [];
         }
     }
+
+    /// <summary>Whether a file can hold calls, by its path: a transcript, or a record of Claude Code's own calls.</summary>
+    public static bool Holds(string path) => path.EndsWith(Extension, StringComparison.OrdinalIgnoreCase) || IsRecord(path);
+
+    /// <summary>Whether a file is a record of Claude Code's own calls: a <see cref="RecordExtension"/> file in <see cref="ModelCalls"/>.</summary>
+    public static bool IsRecord(string path) =>
+        path.EndsWith(RecordExtension, StringComparison.OrdinalIgnoreCase)
+        && Path.GetFileName(Path.GetDirectoryName(path)) == ModelCalls;
 
     /// <summary>
     /// Whether the session wrote anything since <paramref name="after"/>, itself or through a helper. A session that waits

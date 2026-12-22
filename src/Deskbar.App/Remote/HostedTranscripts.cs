@@ -174,7 +174,7 @@ public sealed class HostedTranscripts : IDisposable
         {
             // What this PC holds is read from the disk, off the UI thread: the files' lengths are the whole record.
             var have = TranscriptMirror.HaveIn(ProjectsOf(server), session.Id);
-            var sent = await link.ToServer(server, new TranscriptWant(ask, taskId, session.Id, have.ToValueList()) { Workflows = true }).ConfigureAwait(false);
+            var sent = await link.ToServer(server, new TranscriptWant(ask, taskId, session.Id, have.ToValueList()) { Workflows = true, ModelCalls = true }).ConfigureAwait(false);
             if (sent.IsFailure)
             {
                 trace($"hosted transcripts: ask for {session.Id} not sent: {sent.Error}");
@@ -256,7 +256,8 @@ public sealed class HostedTranscripts : IDisposable
             if (!Directory.Exists(root)) return;
             var cut = DateTime.UtcNow - KeepFor;
             Directory.EnumerateDirectories(root).Select(server => Path.Combine(server, "projects")).Where(Directory.Exists)
-                .SelectMany(projects => Directory.EnumerateFiles(projects, "*.jsonl", SearchOption.AllDirectories))
+                .SelectMany(projects => Directory.EnumerateFiles(projects, Core.Tasks.SubagentFiles.Pattern, SearchOption.AllDirectories))
+                .Where(Core.Tasks.SubagentFiles.Holds)
                 .Where(file => File.GetLastWriteTimeUtc(file) < cut)
                 .ToList()
                 .ForEach(File.Delete);

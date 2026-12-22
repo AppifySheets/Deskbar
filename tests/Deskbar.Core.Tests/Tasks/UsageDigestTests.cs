@@ -95,6 +95,26 @@ public sealed class UsageDigestTests
         Assert.All(empty, w => Assert.Equal(3.36m, w.Dollars));
     }
 
+    // Deskbar task ee8fa37d: compactions are spend with a line of their own, no reload and no step of a wake. One wrote 1M cold
+    // before a stall ask's reload, and one is all its session did in the burst.
+    [Fact]
+    public void A_compactions_own_call_is_spend_but_no_reload()
+    {
+        static DigestCall Compaction(string session) =>
+            new(session, Call("c-" + session, WindowStart.AddMinutes(5), written1h: 1_000_000) with { Compaction = true }, "stall-ask",
+                Maybe.From(WindowStart.AddMinutes(4)));
+        var before = Morning(Maybe.From(1.85m));
+        var after = before with { Calls = [.. before.Calls, Compaction("st1"), Compaction("alone")] };
+
+        Assert.Equal(UsageDigest.EmptyWakes(before), UsageDigest.EmptyWakes(after));
+        var top = UsageDigest.Top(after);
+        Assert.Equal((200_000L, 10.00m), (top.Single(r => r.SessionId == "st1").FirstWritten, top.Single(r => r.SessionId == "st1").Dollars));
+        Assert.Equal((0L, 8.00m), (top.Single(r => r.SessionId == "alone").FirstWritten, top.Single(r => r.SessionId == "alone").Dollars));
+        var text = UsageDigest.Markdown(after, TimeZoneInfo.Utc);
+        Assert.Contains("Compactions' own calls: 2, $16.00", text);
+        Assert.Contains("written in one call): 5,", text);
+    }
+
     // A wake whose last call is under two minutes old may still be working: it is not called empty yet.
     [Fact]
     public void A_wake_still_working_at_the_trip_is_not_empty()

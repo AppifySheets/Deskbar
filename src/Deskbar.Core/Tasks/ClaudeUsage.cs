@@ -26,6 +26,24 @@ namespace Deskbar.Core.Tasks;
 //   * cache_creation splits the written tokens by cache lifetime, and the two are priced differently (ClaudePrices). An
 //     older line without the split counts all of cache_creation_input_tokens as the 5-minute kind.
 //
+// A COMPACTION'S OWN CALL is no `assistant` line (Deskbar task ee8fa37d). Claude Code writes it to
+// <session>/subagents/model-calls/calls.jsonl.record as three lines, each the parent of the next: `sent` with the model,
+// the prompt it was asked with, and `came` with the usage once the reply is in (shortened here):
+//
+//   {"uuid":"u1","agentId":"model-calls","type":"attachment","attachment":{"type":"model_call","source":"compact","sent":{"model":"claude-opus-5-5"}}}
+//   {"uuid":"u2","parentUuid":"u1","agentId":"model-calls","type":"user","message":{...}}
+//   {"parentUuid":"u2","agentId":"model-calls","type":"attachment","timestamp":"...",
+//    "attachment":{"type":"model_call","source":"compact","came":{"requestId":"req_...","isAnswered":true,"usage":{...}}}}
+//
+// Measured 2026-12-22 in 14 such files, 22 calls (Claude Code 2.1.346 to 2.1.354):
+//   * An automatic compaction is prepared ahead: the call runs at about 320K of context, and the compact_boundary follows
+//     when the context fills up, minutes or hours later, or never. So calls and boundaries do not pair up in a range.
+//   * Most read the session's warm cache and wrote next to nothing. One ran cold and wrote 319,630 tokens.
+//   * One run by `claude -p` reads none of the session's cache: it sent about 130K as plain input and wrote about 29K.
+//   * A subagent's compaction is in its session's record too: `sent.from.runs` names the agent (4 of the files).
+//   * `came` has no usage when the call failed. Three were refused with status 429, which costs nothing, and one was aborted
+//     by the session's end, whose cost nobody recorded. Both are left out.
+//
 // Pure: lines in, calls out. ClaudeSessions does the file reading (incrementally, from the last whole line it read).
 
 /// <summary>
@@ -33,8 +51,12 @@ namespace Deskbar.Core.Tasks;
 /// is split by cache lifetime because a 1-hour write costs more than a 5-minute one (<see cref="ClaudePrices"/>).
 /// </summary>
 public sealed record UsageCall(
-    string Key, DateTimeOffset At, string Model, long Input, long Written5m, long Written1h, long Read, long Output, bool Fast)
+    string Key, DateTimeOffset At, string Model, long Input, long Written5m, long Written1h, long Read, long Output, bool Fast,
+    bool Compaction = false)
 {
+    // Compaction: Claude Code's own call that summarizes a context (the session's or a subagent's), not one the session's work made (the header). It is
+    // spend like any other, but no reload and no step of a wake.
+
     /// <summary>The tokens written to the prompt cache, of both lifetimes.</summary>
     public long Written => Written5m + Written1h;
 
@@ -58,8 +80,52 @@ public static class ClaudeUsage
     /// with usage (user turns, tool results, hook notes, refused calls, broken lines) are skipped.
     /// </summary>
     public static IReadOnlyList<UsageCall> CallsOf(IEnumerable<string> lines) =>
-        lines.Select(CallOf).Where(call => call.HasValue).Select(call => call.Value)
-            .DistinctBy(call => call.Key).ToArray();
+        lines.Aggregate((Calls: System.Collections.Immutable.ImmutableList<UsageCall>.Empty, Models: NoModels), (state, line) =>
+                line.Contains(ModelCallsTag, StringComparison.Ordinal)
+                    ? ModelCallOf(line, state.Models) is var (call, models) && call.HasValue ? (state.Calls.Add(call.Value), models) : (state.Calls, models)
+                    : CallOf(line) is { HasValue: true } found ? (state.Calls.Add(found.Value), state.Models)
+                    : state)
+            .Calls.DistinctBy(call => call.Key).ToArray();
+
+    // How every line of the model-calls record marks itself (the header).
+    const string ModelCallsTag = "\"agentId\":\"model-calls\"";
+
+    static readonly System.Collections.Immutable.ImmutableDictionary<string, string> NoModels =
+        System.Collections.Immutable.ImmutableDictionary<string, string>.Empty;
+
+    // One line of the model-calls record. `models` names, for each line of a call still open, the model it was sent to: the
+    // `sent` line puts it there, each child line takes it over under its own uuid, and `came` ends the chain and is the call.
+    // Only a compaction's: no other source was seen, and one that is written as an assistant line too would count twice.
+    static (Maybe<UsageCall> Call, System.Collections.Immutable.ImmutableDictionary<string, string> Models) ModelCallOf(
+        string line, System.Collections.Immutable.ImmutableDictionary<string, string> models)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return (Maybe<UsageCall>.None, models);
+            var parent = Text(root, "parentUuid") ?? "";
+            var attachment = root.TryGetProperty("attachment", out var found) && found.ValueKind == JsonValueKind.Object
+                && Text(found, "type") == "model_call" && Text(found, "source") == "compact" ? found : default;
+            if (Child(attachment, "came") is { ValueKind: JsonValueKind.Object } came)
+                return (Child(came, "usage") is { ValueKind: JsonValueKind.Object } usage
+                    && Text(came, "requestId") is { Length: > 0 } request
+                    && Text(root, "timestamp") is { } stamp
+                    && DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
+                        // A record whose `sent` line is missing still counts, at the price an unknown model gets (ClaudePrices).
+                        ? Maybe.From(Built("compact|" + request, at.ToUniversalTime(), models.GetValueOrDefault(parent, "unknown"), usage) with { Compaction = true })
+                        : Maybe<UsageCall>.None, models.Remove(parent));
+            var model = Child(attachment, "sent") is { ValueKind: JsonValueKind.Object } sent ? Text(sent, "model") : models.GetValueOrDefault(parent);
+            return (Maybe<UsageCall>.None, model is not null && Text(root, "uuid") is { } uuid ? models.Remove(parent).SetItem(uuid, model) : models);
+        }
+        catch (JsonException)
+        {
+            return (Maybe<UsageCall>.None, models);
+        }
+    }
+
+    static JsonElement Child(JsonElement element, string name) =>
+        element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value) ? value : default;
 
     /// <summary>
     /// The call one transcript line records, or none when the line is not a billed assistant response. The cheap string

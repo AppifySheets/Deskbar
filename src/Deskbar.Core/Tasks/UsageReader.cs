@@ -58,7 +58,7 @@ public sealed class UsageReader
     /// The keys of the session's calls whose big cache write is expected work rather than a context gone cold, which the
     /// usage alarm's reload storm leaves out (Deskbar task 55a27e9a, UsageAlarm.ReloadStorm says why): every call in a
     /// subagent's file, since a subagent writes to the 5-minute cache and a parent that resumes it after a pause rewrites
-    /// it whole, and the first call after each compaction in the transcript file, which writes the compacted context.
+    /// it whole (a compaction's own call is among them, SubagentFiles.ModelCalls), and the first call after each compaction in the transcript file, which writes the compacted context.
     /// </summary>
     public IReadOnlySet<string> RewritesOf(string transcript) =>
         FilesOf(transcript)
@@ -110,10 +110,15 @@ public sealed class UsageReader
     {
         var had = files.TryGetValue(file, out var seen) ? seen : Seen.Empty(transcript);
         var length = File.Exists(file) ? new FileInfo(file).Length : had.Offset;
-        var from = length < had.Offset ? Seen.Empty(transcript) : had;
-        if (length == from.Offset)
-            return from;
+        if (length == had.Offset)
+            return had;
+        // The model-calls record is read whole each time it grew: a compaction's call is spread over lines written up to a
+        // minute apart (ClaudeUsage's header), and the file is a few kilobytes.
+        var record = SubagentFiles.IsRecord(file);
+        var from = record || length < had.Offset ? Seen.Empty(transcript) : had;
         var (lines, read) = WholeLinesFrom(file, from.Offset);
+        // Nothing readable this time: what was read of the record before still stands.
+        if (record && read == 0) return had;
         // A boundary read last time whose call comes in these lines still names that call (Pending carries it over).
         var compacted = ClaudeUsage.FirstCallsAfterCompaction(lines, from.Pending);
         var now = new Seen(transcript, from.Offset + read, [.. from.Calls, .. ClaudeUsage.CallsOf(lines)],

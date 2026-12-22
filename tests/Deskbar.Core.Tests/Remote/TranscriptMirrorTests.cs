@@ -32,7 +32,7 @@ public sealed class TranscriptMirrorTests : IDisposable
     // One ask and its answer applied, as the client does it; the answer is returned for its More.
     TranscriptParts Sync(int budget = TranscriptMirror.Budget)
     {
-        var want = new TranscriptWant(Guid.NewGuid(), task, Session, [.. TranscriptMirror.HaveIn(Mirror, Session)]) { Workflows = true };
+        var want = new TranscriptWant(Guid.NewGuid(), task, Session, [.. TranscriptMirror.HaveIn(Mirror, Session)]) { Workflows = true, ModelCalls = true };
         var answer = TranscriptMirror.Read(want, Main, budget);
         Assert.Null(answer.Error);
         answer.Parts.ToList().ForEach(part => Assert.True(TranscriptMirror.Apply(Mirror, Session, part).IsSuccess));
@@ -79,6 +79,23 @@ public sealed class TranscriptMirrorTests : IDisposable
         Assert.Equal(8, Assert.Single(Sync().Parts).Offset);
         Assert.Equal("{\"w\":1}\n{\"w\":2}\n", Mirrored(Project, Session, "subagents", "workflows", "wf_1", "agent-w.jsonl"));
         Assert.Empty(Sync().Parts);
+    }
+
+    // Deskbar task ee8fa37d: the record of the compactions' calls comes along, but not to a client that does not say it takes it.
+    [Fact]
+    public void The_record_of_compactions_arrives_only_where_it_is_taken()
+    {
+        Append(Main, "{\"a\":1}\n");
+        Append(Subagent(Path.Combine("model-calls", "calls.jsonl.record")), "{\"c\":1}\n");
+
+        var between = new TranscriptWant(Guid.NewGuid(), task, Session, []) { Workflows = true };
+        Assert.Equal([$"{Project}/{Session}.jsonl"], TranscriptMirror.Read(between, Main).Parts.Select(p => p.File));
+
+        Sync();
+        Assert.Equal("{\"c\":1}\n", Mirrored(Project, Session, "subagents", "model-calls", "calls.jsonl.record"));
+        Assert.Empty(Sync().Parts);
+        Assert.False(TranscriptMirror.IsSafe($"{Project}/{Session}/subagents/calls.jsonl.record", Session));
+        Assert.False(TranscriptMirror.IsSafe($"{Project}/{Session}/subagents/model-calls/run.exe", Session));
     }
 
     // An older client refuses a Workflow agent's name, and one refused name holds off the session's whole mirror, so it is
