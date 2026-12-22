@@ -30,7 +30,7 @@ public partial class TasksWindow
     UIElement ProjectCaption(TasksView view, InboxProjectSummary project, InboxGroupRun run, bool folded, bool afterAnother)
     {
         var body = new StackPanel();
-        body.Children.Add(ProjectHead(project, run, folded));
+        body.Children.Add(ProjectHead(view, project, run, folded));
         // What the project's assistant says (step 2): its question (amber, it waits on him) or its answer to read; a click
         // opens its page, where he answers or reads the rest.
         if (project.AssistantSays.HasValue) body.Children.Add(AssistantSays(project));
@@ -64,11 +64,12 @@ public partial class TasksWindow
 
     // The head: the fold button (chevron and name; a click folds or opens the project, the same path as a group's caption,
     // TasksBoard.FoldWorkspace) with the kind chips docked on its right, outside it, so a press on a chip does not fold.
-    UIElement ProjectHead(InboxProjectSummary project, InboxGroupRun run, bool folded)
+    // The name is in the project's colour (ProjectInk).
+    UIElement ProjectHead(TasksView view, InboxProjectSummary project, InboxGroupRun run, bool folded)
     {
         var head = new StackPanel { Orientation = Orientation.Horizontal };
         head.Children.Add(new Border { Child = InboxMarks.Icon(folded ? "chevR" : "chevD", 10, InboxLook.Ink3), Width = 14, VerticalAlignment = VerticalAlignment.Center });
-        head.Children.Add(Text(project.Name, 13, InboxLook.Ink, FontWeights.Bold));
+        head.Children.Add(Text(project.Name, 13, ProjectInk(view, project.Project) ?? InboxLook.Ink, FontWeights.Bold));
         if (project.Waiting == 0) head.Children.Add(Text("nothing waits on you", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(12, 0, 0, 0)));
         var button = InboxButton(head, project.Name, () => FoldProject(project.Project, folded),
             new Thickness(0, 2, 6, 2), Brushes.Transparent, 5);
@@ -96,6 +97,13 @@ public partial class TasksWindow
         dock.Children.Add(button);
         return dock;
     }
+
+    // THE PROJECT'S COLOUR, for its name on its line and on its quiet line while it sleeps. A project is one of the bar's
+    // groups (TaskProjects.FromGroups), so this is the group's colour on the bar, the one GroupCaption and the rails use:
+    // folded, a project has no rail beside it, and the name alone says which band of the bar it is. Null for a group set to
+    // "no colour", or one with no member on show: the caller keeps its plain ink. A recolour redraws the Inbox, since the
+    // redraw signature holds every place's colour.
+    static Brush? ProjectInk(TasksView view, Guid project) => GroupPlace(view, project).Map(p => p.Colour).GetValueOrDefault(null);
 
     // THE PRESSED KIND CHIP of each project (Deskbar task e72c3610). Kept for the window's life only: a filter for a
     // glance, not a setting, so a restart opens every project on its do-next list again.
@@ -352,7 +360,7 @@ public partial class TasksWindow
         {
             var line = new WrapPanel { Margin = new Thickness(18, 6, 10, 0), Tag = "task-group" };
             line.Children.Add(new Border { Child = InboxMarks.Icon(InboxMarks.IconOf(InboxMark.Snoozed), 11, InboxLook.Ink3), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
-            line.Children.Add(Text(sleeping.Name, 12.5, InboxLook.Ink2, FontWeights.SemiBold));
+            line.Children.Add(Text(sleeping.Name, 12.5, ProjectInk(view, sleeping.Project) ?? InboxLook.Ink2, FontWeights.SemiBold));
             line.Children.Add(Text($"  {sleeping.Text}", 12, InboxLook.Ink3, FontWeights.Normal));
             if (sleeping.Waiting > 0) line.Children.Add(Text($", {sleeping.Waiting} waiting on you", 12, InboxLook.Ink3, FontWeights.Normal));
             var snooze = ProjectSnoozeButton(view, sleeping.Project, sleeping.Name);
