@@ -12,8 +12,8 @@ namespace Deskbar.Core.Remote;
 // of its steps, its Terminal tab had nothing to draw and its cost was nothing. Claude Code's .jsonl transcripts only grow, so
 // the client asks for what it does not have yet (TranscriptWant, the length of each file it holds) and the server answers
 // with the bytes past those lengths (TranscriptParts). Subagents' transcripts come along: Claude Code writes them beside the
-// session's own, under <session id>\subagents (a Workflow run's agents one folder per run deeper, SubagentFiles), and the
-// page's progress panel and the cost read them there.
+// session's own, under <session id>\subagents (a Workflow run's agents two folders deeper, SubagentFiles). The cost reads all
+// of them there, the page's progress panel the subagents'.
 //
 // The client keeps the files in the server's own layout, under one folder per server (HostedTranscripts in the app:
 // %LOCALAPPDATA%\Deskbar\remote\<server id>\projects\<project>\<session>.jsonl), so every reader that is handed the main

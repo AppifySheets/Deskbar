@@ -10,7 +10,8 @@ namespace Deskbar.Core.Tasks;
 //
 // Both are the session's spend. The usage reader and the digest each listed the first depth only, so a Workflow's agents
 // counted nowhere: on report #180 a run of 19 agents moved the meter 24 points and this machine's transcripts explained 0.3
-// of them. So the layout is written down once, here, and everything that counts spend asks this class. The listing goes
+// of them. So the layout is written down once, here, for the usage reader, the digest and the
+// audit, and the hosted sessions' mirror. The listing goes
 // down every level under `subagents`, not just the two known ones: a file that holds no billed call adds nothing, and one
 // call written in two files counts once by its key (UsageCall.Key).
 public static class SubagentFiles
@@ -29,9 +30,10 @@ public static class SubagentFiles
     /// </summary>
     public static readonly TimeSpan QuietMain = TimeSpan.FromHours(12);
 
-    // A folder that cannot be opened is skipped rather than ending the listing; a link is not followed, so it cannot loop.
+    // A folder that cannot be opened is skipped rather than ending the listing. No attribute is skipped: a file on a
+    // deduplicated volume is a reparse point, and its calls count like any other's.
     static readonly EnumerationOptions EveryLevel =
-        new() { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        new() { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = 0 };
 
     /// <summary>
     /// The transcripts of the helpers of the session whose main transcript this is, at every depth. Empty when it has none;
