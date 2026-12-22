@@ -18,14 +18,26 @@ namespace Deskbar.Core.Tasks;
 //   * while the dialog waited NOTHING was appended to the transcript, apart from one "ai-title" line (the session's title
 //     being generated, unrelated to the question);
 //   * the moment the dialog was answered in the terminal (or the hook allowed), the tool's lines were appended at once,
-//     beginning file-history-snapshot, tools-used, assistant, user: the tool_use itself is written only after the decision;
+//     beginning file-history-snapshot, tools-used, assistant, user: the tool_use itself is written only after the decision
+//     (the main thread's; an agent's was already there, see the measurement of 2026-12-22 below);
 //   * answering in the terminal did NOT end the hook: it slept on to its own end, so the hook's exit cannot be the signal.
 //
 // A SUBAGENT'S QUESTION is watched in the subagent's own transcript: current Claude Code writes a subagent's turns to
 // <session transcript without .jsonl>\subagents\agent-<agent_id>.jsonl (seen on this machine, 2026-11-27, and ClaudeChat
 // says the same), so the main transcript would stay still while the subagent's question was answered, or move on while
-// it still waited. When that file is not there the question has no mark and goes only with the session's next event, a
-// newer question or its expiry: a card that stays too long, never one that goes too soon.
+// it still waited. An agent of a Workflow run writes deeper, in subagents\workflows\<run id>\agent-<agent_id>.jsonl, and
+// its hook names the agent but not the run, so the file is looked up by its name among all the session's helpers' files
+// (SubagentFiles.Of, Deskbar task 1f225880). When that file is not there the question has no mark and goes only with the
+// session's next event, a newer question or its expiry: a card that stays too long, never one that goes too soon.
+//
+// Measured on 2026-12-22 with Claude Code 2.1.355, two Workflow runs in a pseudo-console, four Bash questions of three
+// agents: every PermissionRequest hook carried agent_id, and the agent's file already held the asking tool_use line when
+// the hook ran (two calls made in one message too), so that line did not land past the mark. Nothing conversational was
+// written while a dialog waited. A refusal (Esc) wrote its "user" line within half a second; after an Allow the next
+// line was the command's result, so an allowed agent's card stays until its command ends.
+//
+// A known gap: the lines are not matched to the asking tool call. When an agent makes two calls in one message and one
+// runs while the other asks, the first one's result settles the question although its dialog still waits.
 //
 // So a question is settled once a line whose top-level "type" is "assistant" or "user" lands past the mark. Only those two
 // count: the transcript also takes bookkeeping lines (ai-title, last-prompt, mode, attachment, ...) that say nothing about
@@ -43,7 +55,7 @@ namespace Deskbar.Core.Tasks;
 // message.id), is the question itself arriving late, not an answer. The answer, a refusal or Esc always writes a
 // "user" line (the tool's result or the interruption), so nothing that settles a dialog is lost. Only the dialog tools
 // (AskUserQuestion, ExitPlanMode) name themselves: their answer IS the tool's result, so the user line follows at once.
-// A tool permission (Bash, say) does not, since there the assistant line is the first sign of an Allow and the user
+// A tool permission (Bash, say) does not, since there, on the main thread, the assistant line is the first sign of an Allow and the user
 // line waits until the command finishes, which can be minutes.
 //
 // Read-only, shared with Claude Code's writer (FileShare.ReadWrite | Delete), and only the bytes past the mark: the length
@@ -55,13 +67,12 @@ public sealed record TranscriptMark(string Path, long Length, Maybe<string> Aski
 
     /// <summary>
     /// The transcript a question is answered in: the session's own, or for a subagent's question the subagent's file
-    /// beside it (the header).
+    /// beside it, a Workflow run's agent included (the header). None when the subagent has no file.
     /// </summary>
     public static Maybe<string> For(Maybe<string> sessionTranscript, Maybe<string> agentId) =>
         agentId.HasNoValue ? sessionTranscript
-            : sessionTranscript.Bind(t => Result.Try(() => System.IO.Path.Combine(
-                    System.IO.Path.GetDirectoryName(t) ?? "", System.IO.Path.GetFileNameWithoutExtension(t),
-                    "subagents", $"agent-{agentId.Value}.jsonl")).AsMaybe());
+            : sessionTranscript.Bind(t => SubagentFiles.Of(t)
+                .TryFirst(file => System.IO.Path.GetFileName(file) == $"agent-{agentId.Value}.jsonl"));
 
     /// <summary>
     /// The transcript's length now, or None when there is no transcript to watch (no path, or no file). <paramref

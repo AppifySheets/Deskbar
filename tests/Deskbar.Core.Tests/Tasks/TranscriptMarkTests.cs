@@ -33,14 +33,36 @@ public sealed class TranscriptMarkTests : IDisposable
         Assert.True(TranscriptMark.Take(Path.Combine(folder, "missing.jsonl")).HasNoValue);
     }
 
-    // A subagent's question is answered in the subagent's own file beside the session's (the layout on disk, 2026-11-27).
+    // A subagent's question is answered in the subagent's own file beside the session's (the layout on disk, 2026-11-27);
+    // a Workflow run's agent writes one folder per run deeper (2026-12-22), and its hook does not name the run.
+    [Theory]
+    [InlineData("subagents")]
+    [InlineData("subagents/workflows/wf_d9133c31-f55")]
+    public void A_subagents_question_is_watched_in_its_own_file(string under)
+    {
+        var session = Path.Combine(folder, "3ebd4031.jsonl");
+        var agents = Directory.CreateDirectory(Path.Combine([folder, "3ebd4031", .. under.Split('/')])).FullName;
+        var asking = Path.Combine(agents, "agent-ab0c.jsonl");
+        File.WriteAllText(asking, "{\"type\":\"assistant\"}\n");
+        File.WriteAllText(Path.Combine(agents, "agent-ab0c1.jsonl"), "{\"type\":\"assistant\"}\n");
+
+        Assert.Equal(asking, TranscriptMark.For(session, "ab0c").Value);
+
+        // The answer lands in the agent's file, and only that settles the question: another agent's line does not.
+        var mark = TranscriptMark.Take(TranscriptMark.For(session, "ab0c")).Value;
+        File.AppendAllText(Path.Combine(agents, "agent-ab0c1.jsonl"), "{\"type\":\"user\"}\n");
+        Assert.False(mark.MovedOn());
+        File.AppendAllText(asking, "{\"type\":\"user\"}\n");
+        Assert.True(mark.MovedOn());
+    }
+
     [Fact]
-    public void A_subagents_transcript_sits_beside_the_sessions()
+    public void A_question_of_the_session_itself_is_watched_in_its_transcript_and_an_agent_without_a_file_in_none()
     {
         var session = Path.Combine(folder, "3ebd4031.jsonl");
 
         Assert.Equal(session, TranscriptMark.For(session, Maybe<string>.None).Value);
-        Assert.Equal(Path.Combine(folder, "3ebd4031", "subagents", "agent-ab0c.jsonl"), TranscriptMark.For(session, "ab0c").Value);
+        Assert.True(TranscriptMark.For(session, "ab0c").HasNoValue);
         Assert.True(TranscriptMark.For(Maybe<string>.None, "ab0c").HasNoValue);
     }
 
