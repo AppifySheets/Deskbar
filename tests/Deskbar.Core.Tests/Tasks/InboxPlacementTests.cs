@@ -55,6 +55,15 @@ public class InboxPlacementTests
         Assert.True(tasks.Create("work", workspace, tasks.NewSession(Guid.NewGuid().ToString(), folder)).IsSuccess);
     }
 
+    // A task with a GitHub thread in a repository whose session ran outside any clone, so only the thread ties it to the repository.
+    void Threaded(Maybe<Guid> workspace, string repo, int number, IssueKind kind = IssueKind.PullRequest, IssueSide side = IssueSide.Picked)
+    {
+        clock = clock.AddMinutes(1);
+        var task = tasks.Create("thread", workspace, tasks.NewSession(Guid.NewGuid().ToString(), @"C:\notes"));
+        Assert.True(task.IsSuccess);
+        Assert.True(tasks.AddIssue(task.Value.Id, new IssueLink(repo.Split('/')[0], repo.Split('/')[1], number, kind), side).IsSuccess);
+    }
+
     [Fact]
     public void A_workspace_whose_folder_is_the_repository_gives_the_workspace_and_its_folder()
     {
@@ -84,6 +93,83 @@ public class InboxPlacementTests
         Worked(Deskbar, @"E:\repos\TaskSpaces");
 
         var place = InboxPlacement.Place(["gepha-geo/core-apis"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true, _ => true);
+
+        Assert.Equal(Gph, place.Workspace);
+        Assert.Equal(CoreApisCheckout, place.Folder);
+    }
+
+    // Deskbar task 5ae73526: stock#716 came in minutes after a one-off task filed in no workspace had a session in the
+    // stock clone, and copied its "no workspace". The folder is still the newest session's; the workspace is the newest
+    // filed task's in a clone of the repository.
+    [Fact]
+    public void A_newest_session_whose_task_is_in_no_workspace_leaves_the_workspace_to_the_newest_filed_one()
+    {
+        Worked(Gph, CoreApisCheckout);
+        Worked(Maybe<Guid>.None, CoreApisCheckout + @"\.claude\worktrees\one-off");
+
+        var place = InboxPlacement.Place(["gepha-geo/core-apis"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true, _ => true);
+
+        Assert.Equal(Gph, place.Workspace);
+        Assert.Equal(CoreApisCheckout, place.Folder);
+    }
+
+    [Fact]
+    public void A_repository_only_unfiled_tasks_ran_in_still_places_in_no_workspace()
+    {
+        Worked(Maybe<Guid>.None, CoreApisCheckout);
+
+        var place = InboxPlacement.Place(["gepha-geo/core-apis"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true, _ => true);
+
+        Assert.False(place.Workspace.HasValue);
+        Assert.Equal(CoreApisCheckout, place.Folder);
+    }
+
+    // Deskbar task 86525640: intra-old has no clone here, so the folder is a guess and says nothing about a workspace, but
+    // a task filed in one already has a thread in intra-old. An unfiled task's thread there says nothing.
+    [Theory]
+    [InlineData(IssueKind.PullRequest)]
+    [InlineData(IssueKind.Issue)]
+    public void A_repository_with_no_clone_takes_the_workspace_of_a_filed_task_with_a_thread_in_it(IssueKind kind)
+    {
+        Worked(Deskbar, @"E:\repos\TaskSpaces");
+        Threaded(Gph, "Gepha-Geo/Intra-Old", 100, kind);
+        Threaded(Maybe<Guid>.None, "gepha-geo/intra-old", 102, kind);
+
+        var place = InboxPlacement.Place(["gepha-geo/intra-old"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true, _ => true);
+
+        Assert.Equal(Gph, place.Workspace);
+        Assert.Equal(@"E:\repos", place.Folder);
+        Assert.Equal("gepha-geo/intra-old", place.NoClone);
+    }
+
+    [Theory]
+    [InlineData(IssueSide.Filed)]
+    [InlineData(IssueSide.Asked)]
+    public void A_thread_a_task_only_filed_or_asked_on_in_a_colleague_s_repository_is_no_vote(IssueSide side)
+    {
+        Threaded(Gph, "someone/theirs", 7, side: side);
+
+        Assert.False(InboxPlacement.Place(["someone/theirs"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true, _ => true).Workspace.HasValue);
+    }
+
+    [Fact]
+    public void One_stray_newer_thread_does_not_outvote_the_tasks_that_belong_to_the_repository()
+    {
+        Threaded(Gph, "gepha-geo/intra-old", 100);
+        Threaded(Gph, "gepha-geo/intra-old", 101);
+        Threaded(Deskbar, "gepha-geo/intra-old", 102);
+
+        Assert.Equal(Gph, InboxPlacement.Place(["gepha-geo/intra-old"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true, _ => true).Workspace);
+    }
+
+    // A tracker repository's earlier threads were about other projects: the home of the code this one links says more.
+    [Fact]
+    public void A_linked_repository_s_known_home_outranks_where_a_tracker_s_earlier_threads_were_filed()
+    {
+        Worked(Gph, CoreApisCheckout);
+        Threaded(Deskbar, "eurocredit/tracker", 4);
+
+        var place = InboxPlacement.Place(["eurocredit/tracker", "gepha-geo/core-apis"], Homes(Maybe<string>.None), tasks.Board, OriginOf, _ => true, _ => true);
 
         Assert.Equal(Gph, place.Workspace);
         Assert.Equal(CoreApisCheckout, place.Folder);

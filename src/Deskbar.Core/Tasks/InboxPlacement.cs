@@ -14,13 +14,13 @@ namespace Deskbar.Core.Tasks;
 // BackendAPITasks#4, a tracker repository with no code whose clone no session had ever run in, sat in the backlog while
 // three comments arrived with no Claude to read them. Now a folder is found whenever any session ever ran on this board.
 //
-// IN THIS ORDER, each step over every repository in the list, in the list's order, before the next step:
+// THE FOLDER, IN THIS ORDER, each step over every repository in the list, in the list's order, before the next step:
 //   1. A workspace whose own Folder is a clone of the repository (WorkspaceHome.FolderRepo, read through GitOrigin by the
 //      app, as the misfiled-task offer reads it) gives the workspace, and its folder when that folder still exists. The
 //      first such workspace in the list wins, the same order the bar shows them in.
 //   2. The newest session on the board, on any task, open or closed, whose folder's checkout (ClaudeStart.RepoOf, so a
 //      session in a worktree counts as its main clone: the worktree is one topic's and may be gone) still exists and has
-//      the repository as its origin. It gives that checkout as the folder and that session's task's workspace.
+//      the repository as its origin. It gives that checkout as the folder; the workspace is found on its own, below.
 //   Steps 1 and 2 run for the first repository, then both for the second, and so on: the thread's own repository outranks
 //   a repository its body only links, whichever of the two steps finds it. A linked repository found here still outranks
 //   the thread's own clone that only step 3 finds, the order the task asked for: a known checkout, with its workspace and
@@ -29,18 +29,32 @@ namespace Deskbar.Core.Tasks;
 //   from the steps below, so it does not stop the session either.
 //   3. A clone no session ran in, found BESIDE the clones sessions or workspaces use: for each folder that holds a session's
 //      checkout or a workspace's folder that is a git clone (E:\repos for E:\repos\Deskbar), that folder\<repository name>,
-//      when it exists and its origin is the repository. No workspace: none is known to hold it, and making one (a real
-//      virtual desktop) for a thread is not this code's call. A tracker issue that links no known repository, the way
+//      when it exists and its origin is the repository. A tracker issue that links no known repository, the way
 //      BackendAPITasks#4 would without its link to EuroCredit.CRM2Alta.API, finds E:\repos\BackendAPITasks this way.
-//   4. Failing all, the folder that holds the newest such clone (the user's repos folder, typically), with no workspace and
+//   4. Failing all, the folder that holds the newest such clone (the user's repos folder, typically), with
 //      NoClone set, so the session still starts, reads the thread, and clones the repository there or asks. Only a clone's
 //      parent counts, never a drive's root: a session run in E:\repos by this very step is not a clone, so it does not
 //      move the next thread up to E:\.
 //   Steps 3 and 4 take a folder only when Claude Code already trusts it (`trusted`, ClaudeTrust.TrustedBy over its
 //   .claude.json): Deskbar never trusts a folder it guessed, and a background start in an untrusted one fails with nobody
 //   to answer the prompt (review of this change). An untrusted folder is passed over.
-//   5. When none of that finds a folder: the workspace step 1 found, if any, and no folder, so the task is the person's,
+//   5. When none of that finds a folder: the workspace found below, if any, and no folder, so the task is the person's,
 //      with nothing started, as before.
+// THE WORKSPACE IS ASKED SEPARATELY, the first answer winning: a then b for each repository in the list's order, and only
+// when no repository answers those, c for each:
+//   a. the workspace whose own Folder is a clone of it (step 1);
+//   b. the workspace of the newest session in a clone of it whose task is FILED in one. Not simply the newest session's
+//      (Deskbar task 5ae73526, 2026-12-15, "why doesn't this have a workspace?"): stock#716 was assigned eight minutes
+//      after a one-off task with no workspace had a session in the stock clone, and copied its "no workspace" while every
+//      other stock task sat in GPH. One unfiled task must not unfile every thread after it.
+//   c. the workspace most filed tasks with a pull request or a taken thread in it sit in, the latest changed on a tie.
+//      Why (Deskbar task 86525640, 2026-12-22, "why no workspace?"): intra-old had no clone Claude Code trusted, so each
+//      of its threads started in a guessed folder (step 4), which says nothing about a workspace, and six of them in a row
+//      landed in none. The board knew better: a task filed in intra had a pull request in intra-old. This also makes one
+//      filing by hand count: file one thread's task, and the repository's next threads follow it, clone or no clone.
+//      c comes after a and b of every repository, a linked one's too: a tracker repository (BackendAPITasks) has threads
+//      about many projects, so where its last threads were filed says less than the known home of the code this one links.
+//   None of these: no workspace. Making one (a real virtual desktop) for a thread is not this code's call.
 // Repositories compare case-insensitively: GitHub treats "Owner/Repo" and "owner/repo" as one, and the inbox hands in
 // lower case while a git remote keeps whatever case it was cloned with.
 //
@@ -87,14 +101,17 @@ public static class InboxPlacement
         var known = repos
             .Select(repo => FromWorkspaces(repo, homes, Exists).Or(() => FromSessions(repo, checkouts, CloneOf)))
             .FirstOrDefault(found => found.HasValue);
-        // A place with a folder is final. A workspace whose folder is gone keeps its workspace, and the folder is looked
-        // for below; nothing found leaves it the person's task in that workspace, as before.
-        if (known.HasValue && known.Value.Folder.HasValue) return known.Value;
-        var workspace = known.Bind(found => found.Workspace);
+        var filed = Checkouts(board, filedOnly: true);
+        var workspace = repos.Select(repo => FromWorkIn(repo, homes, filed, CloneOf))
+            .Concat(repos.Select(repo => FromThreads(repo, board)))
+            .FirstOrDefault(found => found.HasValue);
+        // A folder found here is final. A workspace whose folder is gone leaves the folder to the steps below; nothing found
+        // there either leaves it the person's task in that workspace.
+        if (known.HasValue && known.Value.Folder.HasValue) return known.Value with { Workspace = workspace };
         var parents = Parents(homes, checkouts, Origin);
         return Beside(repos, parents, CloneOf, trusted)
             .Or(() => InReposFolder(repos, parents, trusted))
-            .Map(found => workspace.HasValue ? found with { Workspace = workspace } : found)
+            .Map(found => found with { Workspace = workspace })
             .GetValueOrDefault(new InboxPlace(workspace, Maybe<string>.None));
     }
 
@@ -104,10 +121,35 @@ public static class InboxPlacement
             ? new InboxPlace(home.Id, home.FolderRoot.Where(exists))
             : Maybe<InboxPlace>.None;
 
-    // Every session of every task, newest first, by its checkout; a checkout counts once, at its newest session, so a busy
-    // clone's git config is read once however many sessions ran there.
-    static IReadOnlyList<(TaskItem Task, string Root)> Checkouts(TaskBoard board) =>
+    // a and b of "THE WORKSPACE IS ASKED SEPARATELY" above: the workspace whose Folder is the repository, or the one the
+    // newest filed session in a clone of it sits in.
+    static Maybe<Guid> FromWorkIn(string repo, IReadOnlyList<WorkspaceHome> homes, IReadOnlyList<(TaskItem Task, string Root)> filed,
+        Func<string, string, bool> cloneOf) =>
+        FromWorkspaces(repo, homes, _ => false).Bind(home => home.Workspace)
+            .Or(() => filed.FirstOrDefault(s => cloneOf(s.Root, repo)) is { Task: not null } worked ? worked.Task.WorkspaceId : Maybe<Guid>.None);
+
+    // c: the filed tasks' own GitHub threads vote, one vote a task however many threads it has there. A count, not simply
+    // the newest task, because one task's stray pull request in another project's repository is common (an intra task fixed
+    // something in Deskbar) and must not outvote the tasks that belong there. An issue the task filed for a colleague, or a
+    // question it asked on their pull request, is the colleague's work in their repository, so it does not vote.
+    static Maybe<Guid> FromThreads(string repo, TaskBoard board) =>
         board.Tasks
+            .Where(task => task.WorkspaceId.HasValue
+                && (task.PullRequests.Any(pull => Same($"{pull.Owner}/{pull.Repo}", repo))
+                    || task.Issues.Any(issue => issue.Side is not (IssueSide.Filed or IssueSide.Asked)
+                        && Same($"{issue.Link.Owner}/{issue.Link.Repo}", repo))))
+            .GroupBy(task => task.WorkspaceId.Value)
+            .OrderByDescending(tasks => tasks.Count())
+            .ThenByDescending(tasks => tasks.Max(task => task.UpdatedAt))
+            .Select(tasks => Maybe.From(tasks.Key))
+            .FirstOrDefault();
+
+    // Every session of every task, newest first, by its checkout; a checkout counts once, at its newest session, so a busy
+    // clone's git config is read once however many sessions ran there. `filedOnly` keeps only the sessions of tasks filed
+    // in a workspace; its folders are among the full list's, so Place's memo still reads each one once.
+    static IReadOnlyList<(TaskItem Task, string Root)> Checkouts(TaskBoard board, bool filedOnly = false) =>
+        board.Tasks
+            .Where(task => !filedOnly || task.WorkspaceId.HasValue)
             .SelectMany(task => task.Sessions.Select(session => (Task: task, Session: session)))
             .Where(s => !string.IsNullOrWhiteSpace(s.Session.Folder))
             .OrderByDescending(s => s.Session.Joined)
@@ -115,10 +157,10 @@ public static class InboxPlacement
             .DistinctBy(s => s.Root, StringComparer.OrdinalIgnoreCase)
             .ToArray();
 
-    // Step 2: the newest session's checkout that is a clone of the repository, with its task's workspace.
+    // Step 2: the newest session's checkout that is a clone of the repository.
     static Maybe<InboxPlace> FromSessions(string repo, IReadOnlyList<(TaskItem Task, string Root)> checkouts, Func<string, string, bool> cloneOf) =>
         checkouts.FirstOrDefault(s => cloneOf(s.Root, repo)) is { Task: not null } found
-            ? new InboxPlace(found.Task.WorkspaceId, found.Root)
+            ? new InboxPlace(Maybe<Guid>.None, found.Root)
             : Maybe<InboxPlace>.None;
 
     // The folders that hold a git clone a session ran in or a workspace uses, the newest session's first, each once. A
