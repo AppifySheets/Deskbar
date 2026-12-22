@@ -1,5 +1,6 @@
 using System.IO;
 using System.Reactive.Linq;
+using System.Reactive.Threading.Tasks;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Remote;
 using Deskbar.Core.Tasks;
@@ -55,6 +56,26 @@ public sealed partial class ClaudeSessions
         return new HostedLoad(
             settings.On && state.BusySince.TryGetValue(out var since) ? (long)Math.Max(0, (now - since).TotalMilliseconds) : null,
             state.Why, state.Measuring(now, settings.Window));
+    }
+
+    /// <summary>
+    /// Compacts a hosted session that is big and gone cold, before HostedSessionActs resumes it with a comment (Deskbar task
+    /// 1a65ab5d): the verdict and the run are Compact's, as for this PC's own sessions. Answers whether the compaction ran, so
+    /// the caller reads the list again; one that failed or timed out ran too, and never stops the resume. The session does
+    /// not run now. <paramref name="reason"/> is the comment's, for the wake ledger. Called on the UI thread; completes there.
+    /// </summary>
+    public Task<bool> CompactHosted(TaskSession session, Maybe<Guid> taskId, WakeReason reason)
+    {
+        var at = scheduler.Now;
+        // Taken here, on the UI thread, for the verdict off it. This PC's account is the one a hosted session runs on.
+        var cacheSince = CacheSince;
+        return OffThread(() => Compact(session, at, cacheSince, new WakeEntry(at, session.Id, taskId, reason)))
+            .Catch((Exception e) => Observable.Return(new Compaction(true, Maybe<(long, long)>.None, $"was not compacted before its resume: {e.Message}")))
+            .Do(compaction => { if (compaction.Ran) trace?.Invoke($"claude sessions: hosted {session.Id} {compaction.Trace}"); })
+            .Select(compaction => compaction.Ran)
+            .TakeUntil(stopping)
+            .DefaultIfEmpty(false)
+            .ToTask();
     }
 
     Maybe<IReadOnlyList<string>> HostedTail(string sessionId, string folder) =>

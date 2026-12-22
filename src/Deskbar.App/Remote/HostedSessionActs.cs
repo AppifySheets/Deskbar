@@ -19,7 +19,8 @@ namespace Deskbar.App.Remote;
 //     running turn's next Stop does).
 //   * Resume: the session does not run; it is resumed with the message as its prompt (`claude --bg --resume <id> <text>`),
 //     its old waiter retired first so an orphan cannot claim the next message (task daeaa26c).
-//   * StopThenResume: listed, but its waiter lapsed; stopped, then resumed with the message.
+//   * StopThenResume: listed, but its waiter lapsed, or big and gone cold; stopped, then resumed with the message.
+// A resume that carries a comment compacts a big, cold session first (CompactedFirst), as this PC does for its own.
 // Stop is the Stop button's Esc (ClaudeSessions.StopTurn): `claude stop`, then a bare resume, so the session stays with its
 // conversation, idle; a comment that arrives while it runs waits for it to finish (`escapes`). End is End's (ClaudeSessions.EndSession): `claude stop` and every Claude process of the session
 // killed; the client marks its task's entry ended by the user, so nothing on either PC brings it back on its own (the
@@ -38,8 +39,12 @@ namespace Deskbar.App.Remote;
 public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbox,
     Func<Func<Task<Result<HostedActOutcome>>>, Task<Result<HostedActOutcome>>> ui,
     Func<string, Maybe<int>, int> endProcesses, ScreenPresser presser,
-    Func<string, string?, Result<IAttachedTerminal>> attach, Func<string, Maybe<string>> bridgeLink, Action<string> trace)
+    Func<string, string?, Result<IAttachedTerminal>> attach, Func<string, Maybe<string>> bridgeLink, Action<string> trace,
+    Func<DateTimeOffset>? clock = null)
 {
+    // The PC's clock; `clock` only in tests, which move Settle on without waiting for it.
+    DateTimeOffset Now => clock?.Invoke() ?? DateTimeOffset.UtcNow;
+
     // A SESSION THIS SERVER WOKE MOMENTS AGO TAKES THE NEXT MESSAGE IN ITS INBOX (as CommentWaker's `handed` does on the
     // client, review item 1 of task 3c321bab). Right after a resume the list can still show the session idle, and its old
     // waiter was retired, so it looks lapsed: a second comment would plan a stop and resume and kill the turn the first one
@@ -48,10 +53,10 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     static readonly TimeSpan Settle = TimeSpan.FromSeconds(60);
     ImmutableDictionary<string, DateTimeOffset> touched = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
-    bool TouchedLately(string sessionId) => touched.TryGetValue(sessionId, out var at) && DateTimeOffset.UtcNow - at < Settle;
+    bool TouchedLately(string sessionId) => touched.TryGetValue(sessionId, out var at) && Now - at < Settle;
 
     void Touch(string sessionId) =>
-        touched = touched.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary().SetItem(sessionId, DateTimeOffset.UtcNow);
+        touched = touched.Where(pair => Now - pair.Value < Settle).ToImmutableDictionary().SetItem(sessionId, Now);
 
     // ONLY A TURN THIS SERVER STARTED SPARES A SESSION FROM A TICKED COMMENT'S STOP (Deskbar task 1f44bfaa). `touched` also
     // counts every comment handed into the inbox or the mid-turn file, and in a quick exchange one lands every few seconds:
@@ -63,13 +68,20 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     // stop would kill the turn that just began. `resumed` holds only those. UI thread only.
     ImmutableDictionary<string, DateTimeOffset> resumed = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
-    bool ResumedLately(string sessionId) => resumed.TryGetValue(sessionId, out var at) && DateTimeOffset.UtcNow - at < Settle;
+    bool ResumedLately(string sessionId) => resumed.TryGetValue(sessionId, out var at) && Now - at < Settle;
 
     // A resume or a stop of this server's own: counts as Touch too, so the next comment still settles into the inbox.
     void MarkResumed(string sessionId)
     {
         Touch(sessionId);
-        resumed = resumed.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary().SetItem(sessionId, DateTimeOffset.UtcNow);
+        resumed = resumed.Where(pair => Now - pair.Value < Settle).ToImmutableDictionary().SetItem(sessionId, Now);
+    }
+
+    // Neither: a stop that was refused changed nothing, so the next comment is planned afresh instead of settling.
+    void Unmark(string sessionId)
+    {
+        touched = touched.Remove(sessionId);
+        resumed = resumed.Remove(sessionId);
     }
 
     public Task<Result<HostedActOutcome>> Carry(HostedActRequest request) =>
@@ -129,8 +141,8 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     void Launched(string sessionId)
     {
         lock (launchGate)
-            launched = launched.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary()
-                .SetItem(sessionId, DateTimeOffset.UtcNow);
+            launched = launched.Where(pair => Now - pair.Value < Settle).ToImmutableDictionary()
+                .SetItem(sessionId, Now);
     }
 
     Maybe<DateTimeOffset> LastLaunch(string sessionId)
@@ -193,6 +205,9 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     {
         var id = request.SessionId;
         if (rounds.ContainsKey(id)) return Result.Failure<string>("a round is already under way on it");
+        // A session being compacted for a comment is about to be resumed with it: nothing to keep warm, and a round's
+        // resume would run beside that one.
+        if (compacting.Contains(id)) return Result.Failure<string>("it is being compacted before a comment wakes it");
         // An Esc under way owns the session's stop and resume (see `escapes`): a round's own would run beside it.
         if (escapes.ContainsKey(id)) return Result.Failure<string>("its turn is being stopped");
         var listed = await Listed();
@@ -203,7 +218,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // resumed (see `resumed`, review of task 1f44bfaa's branch): a ticked comment during the round's own stop and resume
         // would otherwise stop it again and resume it a second time beside the round's.
         if (road.Value == KeepWarmRoad.Inbox) Touch(id); else MarkResumed(id);
-        var at = DateTimeOffset.UtcNow;
+        var at = Now;
         rounds = rounds.SetItem(id, (at, road.Value != KeepWarmRoad.Inbox));
         trace($"hosted acts: keep-warm of {id} by {road.Value}");
         var sent = road.Value switch
@@ -278,7 +293,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         if (escapes.TryGetValue(id, out var escape))
             try { await escape; }
             catch (Exception e) { trace($"hosted acts: the Esc of {id} the comment waited for failed: {e.Message}"); }
-        if (request.StopsTurn && !ResumedLately(id) && !stopping.Contains(id))
+        if (request.StopsTurn && !ResumedLately(id) && !stopping.Contains(id) && !compacting.Contains(id))
         {
             stopping = stopping.Add(id);
             try
@@ -295,10 +310,11 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             }
             finally { stopping = stopping.Remove(id); }
         }
-        // An inbox delivery's TurnBegun, taken at the delivery itself (see Beginning's block above).
+        // An inbox delivery's TurnBegun, taken at the delivery itself (see Beginning's block above), or the moment of a
+        // resume that followed a compaction (CompactedFirst). None for every other road.
         Task<Maybe<DateTimeOffset>>? turnBegun = null;
         var road = await CommentByRoad(request, after => turnBegun = after);
-        return road.Map(taken => new HostedActOutcome(taken, TurnBegun: taken == HostedActRoad.Inbox ? turnBegun : null));
+        return road.Map(taken => new HostedActOutcome(taken, TurnBegun: turnBegun));
     }
 
     // The stop and the resume with the comment. None when the stop was refused: the session still runs and the comment
@@ -307,6 +323,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     async Task<Maybe<Result<HostedActOutcome>>> StopAndSend(HostedActRequest request, IReadOnlyCollection<ClaudeAgent> listed, ClaudeAgent row)
     {
         var id = request.SessionId;
+        var endsBefore = ends.GetValueOrDefault(id);
         // Idle as the client judges its own sessions (review of the branch, finding 2): a turn that is over, even with a
         // background job of its own still running (listed Busy, state "done"), and not waiting on a dialog. Such a
         // session's waiter is alive, so it must be retired before the stop.
@@ -315,7 +332,10 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // A REAL ESC FIRST (Deskbar task e139c2a4, ClaudeSessions.EscapedKeys): a hidden attach presses Esc on the turn and
         // types the words, so the process, its background jobs and its waiter live on and nothing is retired or resumed.
         // Not on a dialog, where typing would answer it. Only when it cannot be done does the `claude stop` road below run.
-        if (!row.WaitsOnPrompt && await TypedAfterEsc(request, listed, SessionBriefing.EscapedForComment) is { HasValue: true } typed) return typed;
+        // Nor for an idle session that is big and gone cold: typed in, the words would resend the whole conversation, so it is
+        // stopped and compacted like an unticked comment's (CompactedFirst). Not while its inbox holds something, as there.
+        var cold = idle && !inbox.Waiting(id) && sessions.CompactsFirst(SessionOf(request));
+        if (!row.WaitsOnPrompt && !cold && await TypedAfterEsc(request, listed, SessionBriefing.EscapedForComment) is { HasValue: true } typed) return typed;
         // An idle session's waiter is alive and polling: retired BEFORE the stop, or it could claim something put in the
         // inbox while `claude stop` runs and hand it to the process being killed (CommentWaker's STOP AND SEND, task b237f02f).
         if (idle) inbox.Retire(id);
@@ -328,6 +348,12 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // From here a comment arriving within Settle goes into the inbox, which the resumed turn reads, not into a second stop.
         MarkResumed(id);
         inbox.Retire(id);
+        // Big and gone cold: compacted before anything is taken from the inbox (CompactedFirst). Ended meanwhile, the
+        // comment is refused like one for any ended session.
+        var compacted = await CompactedFirst(request, endsBefore);
+        if (compacted.IsFailure) return Maybe.From(Result.Failure<HostedActOutcome>(compacted.Error));
+        if (compacted.Value.Back)
+            return Maybe.From(inbox.Deliver(id, request.Text).Map(() => new HostedActOutcome(HostedActRoad.Inbox, TurnBegun: compacted.Value.TurnBegun)));
         // A keep-warm round's "reply OK" still unread (an Inbox-road round a moment ago) is taken back first, so it never
         // rides the comment's resume and contradicts it (review of task 1f44bfaa's branch). Only a lone round message goes.
         inbox.TakeKeepWarm(id);
@@ -349,7 +375,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
                 ? $"its turn was stopped, but {resumed.Error}. Your comment is kept there and goes with your next comment, or when the session is resumed."
                 : $"its turn was stopped, but {resumed.Error}, and your comment could not be kept there ({kept.Error})."));
         }
-        return Maybe.From(Result.Success(new HostedActOutcome(resumed.Value, WithUnread: unread.HasValue)));
+        return Maybe.From(Result.Success(new HostedActOutcome(resumed.Value, WithUnread: unread.HasValue, TurnBegun: compacted.Value.TurnBegun)));
     }
 
     // The Esc road of StopAndSend, and of a comment right after a Stop's real Esc: none when the Esc could not be pressed
@@ -383,6 +409,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
 
     async Task<Result<string>> CommentByRoad(HostedActRequest request, Action<Task<Maybe<DateTimeOffset>>?> delivered)
     {
+        var endsBefore = ends.GetValueOrDefault(request.SessionId);
         var listed = await Listed();
         // FOR THE TURN IT IS IN (part B, HostedAct.TurnAgeMs): a busy pause, or a comment written while it works, goes into
         // its mid-turn file, which its mail hook hands over after the next tool call (CommentInbox.DeliverNow, which itself
@@ -399,17 +426,20 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // sends such a comment by the usual road below, where a live waiter takes it at once and a lapsed one means a resume.
         // A session an Esc brought back moments ago is in no turn, however busy the list calls it (EscapedLately).
         var escaped = EscapedLately(request.SessionId);
-        var inTurn = !escaped && listed.Any(agent => agent.SessionId == request.SessionId && agent is { HasProcess: true, TurnOver: false });
+        // Nor is one being compacted: `claude agents` lists the `claude -p` run doing it under the session's id, busy and with
+        // a process (measured 2026-12-22), but that run reads no mid-turn file.
+        var inTurn = !escaped && !compacting.Contains(request.SessionId) && listed.Any(agent => agent.SessionId == request.SessionId && agent is { HasProcess: true, TurnOver: false });
         if (request.IntoTurnOnly && !inTurn) return Result.Failure<string>("its turn is over");
         if (request.TurnAgeMs is { } age && inTurn)
         {
             Touch(request.SessionId);
-            return inbox.DeliverNow(request.SessionId, request.Text, DateTimeOffset.UtcNow - TimeSpan.FromMilliseconds(age))
+            return inbox.DeliverNow(request.SessionId, request.Text, Now - TimeSpan.FromMilliseconds(age))
                 .Map(() => HostedActRoad.Inbox);
         }
-        var session = new TaskSession(request.SessionId, request.Folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
+        var session = SessionOf(request);
         // A ticked comment's stop under way counts as settling (see `stopping`): this one waits in the inbox for the resume.
-        var settling = TouchedLately(request.SessionId) || stopping.Contains(request.SessionId);
+        // So does a compaction before a resume, which can outlast Settle (see `compacting`).
+        var settling = TouchedLately(request.SessionId) || stopping.Contains(request.SessionId) || compacting.Contains(request.SessionId);
         var row = listed.TryFirst(agent => agent.SessionId == request.SessionId);
         // ITS TURN IS OVER BUT ITS OWN JOB RUNS, AND NO WAITER LISTENS (Deskbar task 9bb5abef, the review of its branch).
         // CommentWake.PlanFor never stops a busy session, to spare the turn it is in, so such a row gets the inbox, where
@@ -446,7 +476,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // AFTER A REAL ESC (Deskbar task e139c2a4, review of the branch, finding 5): the session is idle with its process,
         // its jobs and no waiter from that turn (Esc ends a turn without its Stop hook). The comment is typed in, not sent
         // by `claude stop` and a resume, which would kill what the Esc spared; only when typing fails does the plan go on.
-        if (!settling && keyEscaped.TryGetValue(request.SessionId, out var keyAt) && DateTimeOffset.UtcNow - keyAt < Settle
+        if (!settling && keyEscaped.TryGetValue(request.SessionId, out var keyAt) && Now - keyAt < Settle
             && row is { HasValue: true, Value: { Background: true, HasProcess: true, WaitsOnPrompt: false } }
             && await TypedAfterEsc(request, listed, SessionBriefing.TypedForComment) is { HasValue: true } typedIn)
             return typedIn.Value.Map(outcome => outcome.Road);
@@ -458,7 +488,11 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
                 ? new WakePlan.StopThenResume(session, row.Value.ShortId.Value)
             : jobOnly
                 ? new WakePlan.StopThenResume(session, row.Value.ShortId.Value)
-                : CommentWake.PlanFor([session], listed.ToList(), sessions.TranscriptExists, inbox.Lapsed);
+                // A big, cold, idle session is stopped and resumed even with a live waiter, so CompactedFirst can compact it
+                // (Deskbar task 1a65ab5d, as CommentWaker does for this PC's own). Not while its inbox still holds something:
+                // the waiter may be handing that over now, and the stop would kill the turn it starts (CommentWaker.Restrained).
+                : CommentWake.PlanFor([session], listed.ToList(), sessions.TranscriptExists, inbox.Lapsed,
+                    compactFirst: big => !inbox.Waiting(big.Id) && sessions.CompactsFirst(big));
         // Whether the mid-turn file can still be read by its own turn: a session listed with a process and in a turn, or
         // one held mid-turn by a permission question (listed "waiting", so not Busy, yet its turn goes on once answered).
         // Only otherwise are its words stranded, and folded into the inbox ahead of this comment (review of the branch).
@@ -482,11 +516,13 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
                 // An idle session's waiter is trusted to claim it at once; WatchPickup checks that it did (task 2a40fdf5).
                 .Tap(() => WatchPickup(request, settling || unbegun, row))
                 .Map(() => HostedActRoad.Inbox),
-            WakePlan.Resume => await ResumedWithStranded(request, HostedActRoad.Resumed),
-            WakePlan.StopThenResume(_, var shortId) => await StopFirst(shortId) is { IsFailure: true } notStopped
-                ? Result.Failure<string>($"the session could not be stopped to take the comment: {notStopped.Error}")
+            WakePlan.Resume => await ResumedWithStranded(request, HostedActRoad.Resumed, delivered, endsBefore),
+            // Its waiter is retired before the stop: a cold session's is alive, and would claim a comment that arrives
+            // during the stop for the process being killed (as in StopAndSend). A lapsed one's retire changes nothing.
+            WakePlan.StopThenResume(_, var shortId) => await StopRetired(request.SessionId, shortId) is { IsFailure: true } notStopped
+                ? NotStopped(request, notStopped.Error)
                 : await ResumedWithStranded(jobOnly ? request with { Text = request.Text.TrimEnd() + "\n\n" + SessionBriefing.RestartedForComment } : request,
-                    HostedActRoad.StoppedAndResumed),
+                    HostedActRoad.StoppedAndResumed, delivered, endsBefore),
             WakePlan.Nothing(var why) => Result.Failure<string>(why),
             var road => Result.Failure<string>($"no road for {road.GetType().Name}"),
         };
@@ -530,7 +566,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         if (!inbox.Unread(id)) return nothing;
         var listed = await Listed();
         // Checked after the list's await: a ticked comment's stop or a resume of this server's may have started meanwhile.
-        if (stopping.Contains(id) || ResumedLately(id) || escapes.ContainsKey(id)) return nothing;
+        if (stopping.Contains(id) || compacting.Contains(id) || ResumedLately(id) || escapes.ContainsKey(id)) return nothing;
         var row = listed.TryFirst(agent => agent.SessionId == id);
         if (!InboxPickup.Missed(inbox.Unread(id), handedTo, inbox.Generation(id), row)) return nothing;
         trace($"hosted acts: the inbox of {id} went unclaimed for {InboxPickup.Within.TotalSeconds:0} s while it was idle, so its waiter is gone; restarting it with the inbox");
@@ -599,7 +635,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     // When each session's Esc brought it back idle, for EscapedLately. UI thread only.
     ImmutableDictionary<string, DateTimeOffset> escaped = ImmutableDictionary<string, DateTimeOffset>.Empty;
 
-    bool EscapedLately(string sessionId) => escaped.TryGetValue(sessionId, out var at) && DateTimeOffset.UtcNow - at < Settle;
+    bool EscapedLately(string sessionId) => escaped.TryGetValue(sessionId, out var at) && Now - at < Settle;
 
     async Task<Result<string>> Escape(HostedActRequest request)
     {
@@ -608,6 +644,9 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         // while a resume is in flight (ClaudeSessions.StopTurnNow).
         if (stopping.Contains(request.SessionId))
             return Result.Failure<string>("Deskbar is handing the session a comment right now. Try again in a moment.");
+        // No turn runs while a compaction does, and a stop would end the compaction the waiting comment needs.
+        if (compacting.Contains(request.SessionId))
+            return Result.Failure<string>("Deskbar is compacting the session before it hands it a comment. Try again in a moment.");
         var listed = await Listed();
         if (!Runs(listed, request.SessionId)) return Result.Failure<string>("Claude is not running on the other PC for this task.");
         // A REAL ESC FIRST (Deskbar task e139c2a4, ClaudeSessions.EscapedKeys): the turn ends and the process, its jobs and
@@ -624,7 +663,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             {
                 var ended = await Task.Run(() => sessions.LastTurnIdOf(session));
                 stoppedTurns = ended.HasValue ? stoppedTurns.SetItem(request.SessionId, ended.Value) : stoppedTurns.Remove(request.SessionId);
-                keyEscaped = keyEscaped.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary().SetItem(request.SessionId, DateTimeOffset.UtcNow);
+                keyEscaped = keyEscaped.Where(pair => Now - pair.Value < Settle).ToImmutableDictionary().SetItem(request.SessionId, Now);
             }
             return Result.Success(HostedActRoad.Stopped);
         }
@@ -636,7 +675,7 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         inbox.Retire(request.SessionId);
         var back = await sessions.ResumeAndFind(["--bg", "--resume", request.SessionId], session);
         if (back.IsSuccess)
-            escaped = escaped.Where(pair => DateTimeOffset.UtcNow - pair.Value < Settle).ToImmutableDictionary().SetItem(request.SessionId, DateTimeOffset.UtcNow);
+            escaped = escaped.Where(pair => Now - pair.Value < Settle).ToImmutableDictionary().SetItem(request.SessionId, Now);
         return back.IsSuccess
             ? Result.Success(HostedActRoad.Stopped)
             : Result.Failure<string>($"Claude's turn was stopped, but the session could not be resumed: {back.Error}");
@@ -690,6 +729,10 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     // End: stopped and killed. A session already gone is ended all the same, as End does for a row with no process.
     async Task<Result<string>> End(HostedActRequest request)
     {
+        // A compaction under way for a comment, or the stop before it, must not be followed by its resume (CompactedFirst,
+        // `ends`): the session is over. The kill below takes the compaction's own process too, which names the session on its command line.
+        compacting = compacting.Remove(request.SessionId);
+        ends = ends.SetItem(request.SessionId, ends.GetValueOrDefault(request.SessionId) + 1);
         var listed = await Listed();
         var row = listed.TryFirst(agent => agent.SessionId == request.SessionId);
         var stopped = row.Map(agent => agent.Background).GetValueOrDefault(true)
@@ -725,9 +768,15 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
     // and the old waiter is retired before the take (ResumedWith retires it again, which is harmless). A resume that
     // fails puts the stranded words back into the inbox, so the next resume or the next waiter still reads them; the
     // comment itself fails as before and the client says so on the task.
-    async Task<Result<string>> ResumedWithStranded(HostedActRequest request, string road)
+    // A big, cold session is compacted before the take (CompactedFirst), so what arrives during it goes along too.
+    // `delivered` is told when the resume went, after a compaction (HostedActOutcome.TurnBegun).
+    async Task<Result<string>> ResumedWithStranded(HostedActRequest request, string road, Action<Task<Maybe<DateTimeOffset>>?> delivered, long endsBefore)
     {
         inbox.Retire(request.SessionId);
+        var compacted = await CompactedFirst(request, endsBefore);
+        if (compacted.IsFailure) return Result.Failure<string>(compacted.Error);
+        if (compacted.Value.TurnBegun is { } begun) delivered(begun);
+        if (compacted.Value.Back) return inbox.Deliver(request.SessionId, request.Text).Map(() => HostedActRoad.Inbox);
         // An unread keep-warm round's message is not a stranded word of his: taken back, not carried (as in StopAndSend).
         inbox.TakeKeepWarm(request.SessionId);
         var stranded = inbox.TakeAfterStop(request.SessionId);
@@ -737,6 +786,81 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         var resumed = await ResumedWith(request with { Text = stranded.Map(text => text.TrimEnd() + "\n\n").GetValueOrDefault("") + request.Text }, road);
         if (resumed.IsFailure) stranded.Tap(text => inbox.Deliver(request.SessionId, text));
         return resumed;
+    }
+
+    // A BIG, COLD SESSION IS COMPACTED BEFORE A COMMENT RESUMES IT (Deskbar task 1a65ab5d), by the rule this PC's own wakes
+    // follow (ResumeCompaction, ClaudeSessions.WakeWith). Without it, a deploy notice on 2026-12-22 at 01:08 resumed hosted
+    // session 6f2b42d0 after 102 idle minutes, and its first call wrote 180K tokens to the cache. Only for a comment: a
+    // keep-warm round goes to a session judged warm, and an Esc's resume follows a turn that ran a moment ago.
+    //
+    // A compaction takes 20 to 60 seconds and may take five minutes (ResumeCompaction.Timeout), so for as long as it runs
+    // the session is in `compacting`:
+    //   * another comment settles into the inbox instead of resuming a second copy, and goes along with the resume, since
+    //     the inbox is taken after the compaction;
+    //   * a Stop and a keep-warm round are refused with the reason;
+    //   * an End, one during the stop before the compaction too, drops the resume that would follow: it counts in `ends`,
+    //     and the caller gives the count from before its stop (`endsBefore`).
+    // After it the list is read again, as ClaudeSessions.CompactBeforeWake does. A session brought back meanwhile (its
+    // window opened, say) is not resumed, which would start a copy: idle in the background it is stopped once more, since
+    // its waiter was retired and nothing there would read an inbox; otherwise (Back) the comment goes into the inbox for
+    // the turn it is in. A list that cannot be read resumes, as this server does without a compaction.
+    //
+    // THE WAKE LEDGER: the compaction is a turn of its own, whose entry CompactHosted writes. The resumed turn's entry must
+    // then be stamped after it, not as the act arrived: TurnBegun carries that moment to RemoteHosting.RecordWake, for a
+    // comment left in the inbox (Back) as well.
+    // UI thread only.
+    ImmutableHashSet<string> compacting = ImmutableHashSet<string>.Empty;
+
+    // How many times each session was ended here, so a resume prepared before an End can tell (see above). UI thread only.
+    ImmutableDictionary<string, long> ends = ImmutableDictionary<string, long>.Empty;
+
+    // What CompactedFirst found: whether the session came back by itself, and, if a compaction ran, when it was over.
+    sealed record Prepared(bool Back, Task<Maybe<DateTimeOffset>>? TurnBegun);
+
+    async Task<Result<Prepared>> CompactedFirst(HostedActRequest request, long endsBefore)
+    {
+        var id = request.SessionId;
+        compacting = compacting.Add(id);
+        try
+        {
+            if (ends.GetValueOrDefault(id) != endsBefore) return Result.Failure<Prepared>(EndedMeanwhile);
+            var ran = await sessions.CompactHosted(SessionOf(request), request.TaskId is { } task ? Maybe.From(task) : Maybe<Guid>.None,
+                Maybe.From(request.Wake!).Bind(WakeLedger.ReasonNamed).GetValueOrDefault(WakeReason.UserComment));
+            var fresh = ran ? await sessions.ListNow() : Result.Failure<IReadOnlyList<ClaudeAgent>>("nothing was compacted");
+            var row = fresh.Map(list => list.TryFirst(agent => agent.SessionId == id && agent.HasProcess)).GetValueOrDefault();
+            var restopped = ends.GetValueOrDefault(id) == endsBefore && row is { HasValue: true, Value: { Background: true, TurnOver: true, WaitsOnPrompt: false, ShortId: { HasValue: true } shortId } }
+                && (await StopFirst(shortId.Value)).IsSuccess;
+            if (ends.GetValueOrDefault(id) != endsBefore) return Result.Failure<Prepared>(EndedMeanwhile);
+            // Again from here: the compaction may have used up the Settle that began before it.
+            MarkResumed(id);
+            var back = row.HasValue && !restopped;
+            if (row.HasValue) trace($"hosted acts: {id} came back while it was being compacted, {(back ? "the comment goes into its inbox" : "stopped again for the resume")}");
+            return new Prepared(back, ran ? Task.FromResult(Maybe.From(Now)) : null);
+        }
+        finally { compacting = compacting.Remove(id); }
+    }
+
+    const string EndedMeanwhile = "the session was ended before the comment reached it";
+
+    static TaskSession SessionOf(HostedActRequest request) =>
+        new(request.SessionId, request.Folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
+
+    // The stop before a comment's resume was refused, so the session still runs, with its waiter retired for the stop. The
+    // words stay in its inbox, and the marks go, so the next comment finds a lapsed waiter and carries them along
+    // (ResumedWithStranded) instead of settling behind a resume that never came. Said as StopAndSend says it.
+    Result<string> NotStopped(HostedActRequest request, string error)
+    {
+        Unmark(request.SessionId);
+        return Result.Failure<string>($"the session could not be stopped to take the comment: {error}"
+            + (inbox.Deliver(request.SessionId, request.Text).IsSuccess
+                ? ". Your comment is kept there and goes with your next comment, or when the session is resumed."
+                : ""));
+    }
+
+    Task<Result> StopRetired(string sessionId, string shortId)
+    {
+        inbox.Retire(sessionId);
+        return StopFirst(shortId);
     }
 
     // StopForResume, not StopNow: it returns only once a resume no longer forks a copy (task 07603ada).
@@ -847,6 +971,9 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
         if (switching.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("Remote Control is already being turned on in that session.");
         // One hidden attach per session (review of the branch): not beside a press of an answer, whose keys it would take.
         if (pressing.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("an answer is being pressed in that session: try again in a moment.");
+        // The list shows a compaction's own `claude -p` run as the session with a process (see `compacting`), and an attach by
+        // the job's short id would wake the stopped session beside it.
+        if (compacting.Contains(request.SessionId)) return Result.Failure<HostedActOutcome>("the session is being compacted before a comment wakes it: try again in a moment.");
         switching = switching.Add(request.SessionId);
         try
         {
