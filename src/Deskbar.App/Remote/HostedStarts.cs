@@ -990,6 +990,14 @@ public sealed class HostedStarts : IDisposable
         latest.Values.SelectMany(rows => rows.Rows).Any(r => r.SessionId == sessionId && r.Busy && r.State is HostedState.Running);
 
     /// <summary>
+    /// Whether this session's server is connected but has sent no rows yet, so <see cref="Busy"/> knows nothing of it
+    /// (Deskbar task 91dbb922: a recurring task's next run waits for them before it judges the last one).
+    /// </summary>
+    public bool Unheard(TaskSession session) =>
+        session.Host is { HasValue: true, Value: var host } && !latest.ContainsKey(host)
+        && link.Servers.FirstOrDefault(s => s.Id == host) is { Status.State: LinkState.Connected };
+
+    /// <summary>
     /// Whether the server's latest rows show this session stuck for a message that started no turn (Deskbar task 02a17107,
     /// ResumeLanding.HostedStuck): running, not busy, not waiting at its start (that has its own line, WaitingLine). False
     /// while its server is not connected: rows from a server that went away say nothing about the session now.

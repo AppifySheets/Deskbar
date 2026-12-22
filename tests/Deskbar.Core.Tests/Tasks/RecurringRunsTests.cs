@@ -25,8 +25,8 @@ public sealed class RecurringRunsTests
             Question = question,
         };
 
-    static IReadOnlyList<RunDecision> Plan(TaskItem task, bool running = false, bool folderExists = true) =>
-        RecurringRuns.Plan(new TaskBoard([task]), Now, _ => running, _ => folderExists);
+    static IReadOnlyList<RunDecision> Plan(TaskItem task, RunPresence last = RunPresence.None, bool folderExists = true) =>
+        RecurringRuns.Plan(new TaskBoard([task]), Now, _ => last, _ => folderExists);
 
     [Fact]
     public void A_due_task_between_runs_starts_with_its_repeat()
@@ -46,19 +46,197 @@ public sealed class RecurringRunsTests
     // Deskbar-reports #118: an occurrence that finds the last run still going is dropped out loud (Overrun), not with a
     // trace line only.
     [Fact]
-    public void A_due_task_with_a_listed_session_overruns() =>
-        Assert.IsType<RunDecision.Overrun>(Assert.Single(Plan(Repeating(TimeSpan.Zero), running: true)));
+    public void A_due_task_whose_last_run_works_overruns() =>
+        Assert.IsType<RunDecision.Overrun>(Assert.Single(Plan(Repeating(TimeSpan.Zero, TaskStatus.InProgress), RunPresence.Working)));
+
+    // Deskbar task 91dbb922 (Deskbar-reports #190, #148): a finished run's session that never closed, a run gone quiet In
+    // progress and a run waiting on an answer no longer hold the schedule: the new run takes over.
+    [Theory]
+    [InlineData(TaskStatus.Backlog)]
+    [InlineData(TaskStatus.InProgress)]
+    [InlineData(TaskStatus.WaitingOnYou)]
+    public void A_due_task_whose_last_run_does_nothing_is_taken_over(TaskStatus status) =>
+        Assert.IsType<RunDecision.TakeOver>(Assert.Single(Plan(Repeating(TimeSpan.Zero, status), RunPresence.Idle)));
+
+    [Theory]
+    [InlineData("which branch?")]
+    [InlineData(RecurringRuns.StartFailedQuestion)]
+    public void An_open_question_holds_no_run_back(string question) =>
+        Assert.IsType<RunDecision.Start>(Assert.Single(Plan(Repeating(TimeSpan.Zero, TaskStatus.WaitingOnYou, question))));
 
     [Fact]
-    public void A_due_task_in_progress_overruns() =>
-        Assert.IsType<RunDecision.Overrun>(Assert.Single(Plan(Repeating(TimeSpan.Zero, TaskStatus.InProgress))));
+    public void A_task_the_user_holds_is_skipped_and_its_session_left() =>
+        Assert.IsType<RunDecision.Skip>(Assert.Single(Plan(
+            Repeating(TimeSpan.Zero) with { StatusLine = ReserveStop.LimitsHeldLine }, RunPresence.Idle)));
 
-    // A task waiting on its user stays quiet, even while its session is still listed: the question already says more.
+    // The run before never got its turn (the cap, the usage reserve): said, and not started twice.
+    [Fact]
+    public void A_run_due_while_the_last_start_still_waits_is_told()
+    {
+        var line = UsagePace.StartQueuedLine + "8 sessions run";
+
+        var waits = Assert.IsType<RunDecision.StartWaits>(Assert.Single(Plan(Repeating(TimeSpan.Zero) with { StatusLine = line })));
+
+        Assert.Equal(line, waits.Line);
+    }
+
+    // Deskbar paused the run itself and carries it on: neither ended nor doubled, and the user hears of it.
+    [Fact]
+    public void A_run_paused_for_the_limits_or_the_machine_is_left_and_told()
+    {
+        Assert.IsType<RunDecision.StartWaits>(Assert.Single(Plan(
+            Repeating(TimeSpan.Zero, TaskStatus.InProgress) with { StatusLine = ReserveStop.Line + "14:00" })));
+        Assert.IsType<RunDecision.StartWaits>(Assert.Single(Plan(
+            Repeating(TimeSpan.Zero, TaskStatus.InProgress) with { StatusLine = BusyPause.Line }, RunPresence.Idle)));
+    }
+
+    // The user asked for the run (Wake now, a comment): no hold and no queue stands in its way.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void A_due_task_waiting_is_skipped_without_a_word(bool running) =>
-        Assert.IsType<RunDecision.Skip>(Assert.Single(Plan(Repeating(TimeSpan.Zero, TaskStatus.WaitingOnYou), running)));
+    [InlineData(ReserveStop.LimitsHeldLine)]
+    [InlineData(UsagePace.StartQueuedLine)]
+    public void A_run_the_user_asks_for_goes_past_a_hold_and_a_queue(string line) =>
+        Assert.IsType<RunDecision.Start>(Assert.Single(RecurringRuns.Plan(
+            new TaskBoard([Repeating(TimeSpan.Zero) with { StatusLine = line }]), Now, _ => RunPresence.None, _ => true, _ => true)));
+
+    // --- what the last run is doing ---
+
+    [Theory]
+    // working, waits on its own job, window open, minutes since its last sign (-1: not known) -> what it counts as
+    [InlineData(true, false, false, 5, RunPresence.Working)]
+    [InlineData(true, false, false, 45, RunPresence.Idle)]
+    [InlineData(true, false, false, -1, RunPresence.Working)]
+    [InlineData(false, true, false, 5, RunPresence.Working)]
+    [InlineData(false, true, false, 45, RunPresence.Idle)]
+    [InlineData(false, false, false, 5, RunPresence.Idle)]
+    [InlineData(false, false, false, 1, RunPresence.Working)]
+    [InlineData(false, false, true, 5, RunPresence.Working)]
+    [InlineData(false, false, true, 45, RunPresence.Idle)]
+    public void A_run_going_counts_as(bool working, bool job, bool window, int silent, RunPresence expected) =>
+        Assert.Equal(expected, RecurringRuns.PresenceOf(Repeating(TimeSpan.Zero, TaskStatus.InProgress), true, working, job, window,
+            silent < 0 ? Maybe<DateTimeOffset>.None : Now.AddMinutes(-silent), Now));
+
+    // A finished run that left a monitor behind is finished all the same (the ghost of Deskbar-reports #190).
+    [Fact]
+    public void A_finished_run_with_a_job_left_running_is_idle() =>
+        Assert.Equal(RunPresence.Idle, RecurringRuns.PresenceOf(Repeating(TimeSpan.Zero), true, false, true, false, Now, Now));
+
+    [Fact]
+    public void A_takeover_ends_the_live_the_listed_and_the_latest_sessions_only()
+    {
+        TaskSession Of(string id, int joinedHoursAgo, bool live) =>
+            new(id, Hourly.Folder, Now.AddHours(-joinedHoursAgo), live ? Maybe<DateTimeOffset>.None : Now.AddHours(-joinedHoursAgo));
+        var task = Repeating(TimeSpan.Zero) with
+        {
+            Sessions = [Of("old", 9, false), Of("listed", 8, false), Of("live", 7, true),
+                Of("ended", 6, false) with { EndedByUserAt = Now }, Of("latest", 1, false)],
+        };
+
+        Assert.Equal(["listed", "live", "latest"], RecurringRuns.SessionsToEnd(task, s => s.Id is "listed" or "ended").Select(s => s.Id));
+    }
+
+    // --- alerts on the board ---
+
+    static (TaskBoard Board, Guid Id) Running(DateTimeOffset joined)
+    {
+        var task = Repeating(TimeSpan.FromHours(-1));
+        return (new TaskBoard([task]).Join(task.Id, new TaskSession("s1", Hourly.Folder, joined, Maybe<DateTimeOffset>.None), joined).Value, task.Id);
+    }
+
+    static string Alert => RecurringRuns.OverrunAlert(Now, Maybe.From(Now.AddHours(-2)), Now, Utc);
+
+    [Fact]
+    public void An_alert_goes_when_the_run_it_is_about_finishes()
+    {
+        var (board, id) = Running(Now.AddHours(-2));
+        board = board.Ask(id, Alert, Now, (TaskComment.DeskbarAuthor, Guid.NewGuid())).Value;
+        Assert.Equal(TaskStatus.WaitingOnYou, board.Tasks.Single().Status);
+
+        var done = board.MarkDone(id, Now.AddMinutes(5), Utc).Value.Tasks.Single();
+
+        Assert.True(done.IsBetweenRuns);
+        Assert.False(done.Question.HasValue);
+        Assert.All(done.Comments, c => Assert.True(c.Settled.HasValue));
+    }
+
+    [Fact]
+    public void An_alert_goes_when_a_new_session_joins_or_the_run_is_ended()
+    {
+        var (board, id) = Running(Now.AddHours(-2));
+        board = board.Ask(id, Alert, Now).Value;
+
+        var joined = board.Join(id, new TaskSession("s2", Hourly.Folder, Now, Maybe<DateTimeOffset>.None), Now).Value.Tasks.Single();
+        var ended = board.EndedByUser(id, "s1", Now).Value.Tasks.Single();
+
+        Assert.Equal(TaskStatus.InProgress, joined.Status);
+        Assert.False(joined.Question.HasValue);
+        Assert.True(ended.IsBetweenRuns);
+        Assert.False(ended.Question.HasValue);
+    }
+
+    // The user's point 1: an unanswered question stays in front of them while the runs go on.
+    [Fact]
+    public void A_question_of_an_earlier_run_survives_a_later_runs_done()
+    {
+        var (board, id) = Running(Now.AddHours(-2));
+        board = board.Ask(id, "which branch?", Now.AddHours(-1)).Value.EndedByUser(id, "s1", Now).Value
+            .Join(id, new TaskSession("s2", Hourly.Folder, Now, Maybe<DateTimeOffset>.None), Now).Value;
+
+        var done = board.MarkDone(id, Now.AddMinutes(5), Utc).Value.Tasks.Single();
+        Assert.Equal(TaskStatus.WaitingOnYou, done.Status);
+        Assert.Equal("which branch?", done.Question.Value);
+        Assert.True(done.NextRun.Value > Now.AddMinutes(5));
+
+        // Answered meanwhile: the run that read the answer ends it.
+        var answered = board.Comment(id, Maybe<string>.None, "main", Now.AddMinutes(1), Guid.NewGuid()).Value;
+        Assert.True(answered.MarkDone(id, Now.AddMinutes(5), Utc).Value.Tasks.Single().IsBetweenRuns);
+    }
+
+    // Review of the branch: the start message is nobody's reply, and an alert is no question to set aside.
+    [Fact]
+    public void A_scheduled_start_is_known_and_an_alert_is_never_set_aside()
+    {
+        var (board, id) = Running(Now.AddHours(-2));
+        var task = board.Tasks.Single();
+        Assert.True(ClaudeStart.IsScheduledRun(ClaudeStart.FirstMessage(task)));
+        Assert.False(ClaudeStart.IsScheduledRun(ClaudeStart.FirstMessage(task with { Repeat = Maybe<TaskRepeat>.None })));
+        Assert.False(ClaudeStart.IsScheduledRun("why does it say This is a scheduled run of a recurring task ("));
+
+        var prompted = System.Collections.Immutable.ImmutableDictionary<string, DateTimeOffset>.Empty.Add("s1", Now.AddMinutes(1));
+        Assert.Empty(RepliedTasks.SetAside(board.Ask(id, Alert, Now).Value, new HashSet<string> { "s1" }, prompted));
+        Assert.Single(RepliedTasks.SetAside(board.Ask(id, "which branch?", Now).Value, new HashSet<string> { "s1" }, prompted));
+    }
+
+    // Neither an alert nor an earlier run's question is called the session's own in its prompt line.
+    [Fact]
+    public void The_prompt_line_leaves_a_question_that_is_not_the_sessions()
+    {
+        var (board, id) = Running(Now.AddHours(-1));
+        string Line(TaskBoard b) => SessionBriefing.Prompt("s1", b.Tasks.Single(), Maybe<TaskItem>.None);
+
+        Assert.Contains("your question", Line(board.Ask(id, "which branch?", Now).Value));
+        Assert.DoesNotContain("task answered", Line(board.Ask(id, Alert, Now).Value));
+        Assert.Contains("an earlier run's", Line(board.Ask(id, "which branch?", Now.AddHours(-2)).Value));
+    }
+
+    // The run's own question still goes with its done, as before.
+    [Fact]
+    public void A_question_the_run_asked_itself_goes_with_its_done()
+    {
+        var (board, id) = Running(Now.AddHours(-1));
+
+        Assert.True(board.Ask(id, "which branch?", Now).Value.MarkDone(id, Now, Utc).Value.Tasks.Single().IsBetweenRuns);
+    }
+
+    [Fact]
+    public void The_alerts_read_and_are_known_as_alerts()
+    {
+        Assert.StartsWith("A scheduled run was skipped. The 12:00 run did not start: the run that began at 10:00 is still working, 2h 00m so far.", Alert);
+        Assert.True(RecurringRuns.IsAlert(Alert));
+        Assert.True(RecurringRuns.IsAlert(RecurringRuns.NotEndedAlert(Now, "no answer", Now, Utc)));
+        Assert.True(RecurringRuns.IsAlert(RecurringRuns.StartWaitsAlert(Now, "Waits to start: 8 sessions run", Now, Utc)));
+        Assert.False(RecurringRuns.IsAlert("which branch?"));
+        Assert.False(RecurringRuns.IsRepeatQuestion(Alert));
+    }
 
     // The report's case: an hourly subtask whose 07:42 run is still working when 08:42 comes. The decision carries the time
     // skipped, when the run began (the live session's first join) and the open parent to tell.
@@ -74,7 +252,7 @@ public sealed class RecurringRunsTests
         };
 
         var overrun = Assert.IsType<RunDecision.Overrun>(Assert.Single(
-            RecurringRuns.Plan(new TaskBoard([parent, task]), Now, _ => true, _ => true)));
+            RecurringRuns.Plan(new TaskBoard([parent, task]), Now, _ => RunPresence.Working, _ => true)));
 
         Assert.Equal(Now.AddMinutes(-3), overrun.Due);
         Assert.Equal(began, overrun.Since.Value);
@@ -96,26 +274,24 @@ public sealed class RecurringRunsTests
             Sessions = [new TaskSession("s1", Hourly.Folder, began, Maybe<DateTimeOffset>.None)],
         };
         var decide = (TaskItem t) => Assert.IsType<RunDecision.Overrun>(Assert.Single(
-            RecurringRuns.Plan(new TaskBoard([parent, t]), Now, _ => true, _ => true)));
+            RecurringRuns.Plan(new TaskBoard([parent, t]), Now, _ => RunPresence.Working, _ => true)));
 
         Assert.True(decide(task with { Comments = [note(began.AddHours(-5))] }).TellParent.HasValue);
         Assert.False(decide(task with { Comments = [note(Now.AddHours(-1))] }).TellParent.HasValue);
     }
 
-    // Review of the branch: with no known start (In progress by hand with no session, a listed row of a session the board
-    // already ended) there is no "this run" to count skips in, so the parent is never woken: it would be, every hour.
+    // Review of the branch: with no known start (a start still in flight) there is no "this run" to count skips in, so the parent is never woken: it would be, every hour.
     [Fact]
     public void An_overrun_with_no_known_start_tells_no_task()
     {
         var parent = TaskBoard.Empty.AddNote("oversee the checks", Ws, Now.AddDays(-1), Guid.NewGuid()).Value.Board.Tasks.Single();
-        var byHand = Repeating(TimeSpan.Zero, TaskStatus.InProgress) with { ParentId = parent.Id };
         var staleRow = Repeating(TimeSpan.Zero) with
         {
             ParentId = parent.Id,
             Sessions = [new TaskSession("s1", Hourly.Folder, Now.AddHours(-3), Now.AddHours(-2))],
         };
 
-        Assert.All(RecurringRuns.Plan(new TaskBoard([parent, byHand, staleRow]), Now, t => t.Id == staleRow.Id, _ => true),
+        Assert.All(RecurringRuns.Plan(new TaskBoard([parent, staleRow]), Now, _ => RunPresence.Working, _ => true),
             decision =>
             {
                 var overrun = Assert.IsType<RunDecision.Overrun>(decision);
@@ -137,7 +313,7 @@ public sealed class RecurringRunsTests
         };
 
         var overrun = Assert.IsType<RunDecision.Overrun>(Assert.Single(
-            RecurringRuns.Plan(new TaskBoard([parent, task]), Now, t => t.Id == task.Id, _ => true)));
+            RecurringRuns.Plan(new TaskBoard([parent, task]), Now, t => t.Id == task.Id ? RunPresence.Working : RunPresence.None, _ => true)));
 
         Assert.True(parent.IsBetweenRuns);
         Assert.Equal(parent.Id, overrun.TellParent.Value);
@@ -156,7 +332,7 @@ public sealed class RecurringRunsTests
         var orphan = Repeating(TimeSpan.Zero) with { Sessions = [live] };
         var underClosed = Repeating(TimeSpan.Zero) with { ParentId = closed.Id, Sessions = [live with { Id = "s2" }] };
 
-        Assert.All(RecurringRuns.Plan(new TaskBoard([closed, orphan, underClosed]), Now, _ => true, _ => true),
+        Assert.All(RecurringRuns.Plan(new TaskBoard([closed, orphan, underClosed]), Now, _ => RunPresence.Working, _ => true),
             decision => Assert.False(Assert.IsType<RunDecision.Overrun>(decision).TellParent.HasValue));
     }
 
@@ -177,10 +353,10 @@ public sealed class RecurringRunsTests
             RecurringRuns.OverrunNote(Now, Maybe<DateTimeOffset>.None, Now, Utc));
     }
 
-    // A session that merely ended (a crash, a reboot) is resumed by the keeper in its turn, so the run is still in flight.
+    // A session that merely ended (a crash, a reboot) is one the keeper would resume, so it is ended for good first.
     [Fact]
-    public void A_due_task_in_progress_whose_session_merely_ended_overruns() =>
-        Assert.IsType<RunDecision.Overrun>(Assert.Single(Plan(Repeating(TimeSpan.Zero, TaskStatus.InProgress) with
+    public void A_due_task_in_progress_whose_session_merely_ended_is_taken_over() =>
+        Assert.IsType<RunDecision.TakeOver>(Assert.Single(Plan(Repeating(TimeSpan.Zero, TaskStatus.InProgress) with
         {
             Sessions = [new TaskSession("s1", Hourly.Folder, Now.AddHours(-2), Now.AddHours(-1))],
         })));
@@ -208,8 +384,8 @@ public sealed class RecurringRunsTests
         var task = Repeating(TimeSpan.Zero, TaskStatus.InProgress) with { Sessions = [earlier, ended] };
 
         Assert.IsType<RunDecision.Start>(Assert.Single(Plan(task)));
-        // The other way round, the latest merely ended: the keeper resumes it, so the run is still in flight.
-        Assert.IsType<RunDecision.Overrun>(Assert.Single(Plan(task with { Sessions = [earlier with { Joined = Now.AddHours(-1) }, ended with { Joined = Now.AddHours(-3) }] })));
+        // The other way round, the latest merely ended: the keeper would resume it, so it is ended first.
+        Assert.IsType<RunDecision.TakeOver>(Assert.Single(Plan(task with { Sessions = [earlier with { Joined = Now.AddHours(-1) }, ended with { Joined = Now.AddHours(-3) }] })));
     }
 
     [Fact]
@@ -249,11 +425,11 @@ public sealed class RecurringRunsTests
         var task = Repeating(TimeSpan.FromHours(6));
         var board = new TaskBoard([task]);
 
-        Assert.IsType<RunDecision.Start>(Assert.Single(RecurringRuns.Plan(board, Now, _ => false, _ => true)));
+        Assert.IsType<RunDecision.Start>(Assert.Single(RecurringRuns.Plan(board, Now, _ => RunPresence.None, _ => true)));
 
         var after = board.RunStarted(task.Id, Now, Utc).Value;
 
-        Assert.Empty(RecurringRuns.Plan(after, Now, _ => false, _ => true));
+        Assert.Empty(RecurringRuns.Plan(after, Now, _ => RunPresence.None, _ => true));
         Assert.Equal(Now.AddHours(1), after.Tasks.Single().NextRun.Value);
     }
 }

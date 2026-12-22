@@ -56,6 +56,9 @@ public static class RepliedTasks
             // A snoozed waiting task is left alone: Petre has seen the question and put it off, and setting it aside would
             // end the snooze (TaskBoard.Woken) for every check-in its session runs.
             .Where(t => t is { IsOpen: true, Status: TaskStatus.WaitingOnYou, Question.HasValue: true, IsSnoozed: false })
+            // Deskbar's alert about a skipped run asks for no answer and goes with that run (RecurringRuns.WithoutAlert); set
+            // aside, it would send the session after a question it never asked (Deskbar task 91dbb922).
+            .Where(t => !RecurringRuns.IsAlert(t.Question))
             .Where(t => t.Sessions.Any(s => s.IsLive && working.Contains(s.Id)))
             .Where(t => RepliedSince(t, AskedAt(t), prompted))
             .Select(t => (t.Id, t.Question.Value))

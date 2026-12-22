@@ -174,7 +174,8 @@ public static class ClaudeStart
     // often it comes round. What it says: join, do what the description says (the title alone is rarely the job), one
     // comment only when there is something to report (an hourly check that found nothing would otherwise fill the
     // thread), finish with `task done`, which for a recurring task ends the run and puts it to sleep until the next, and
-    // ask only when the user must act, since a question holds every following occurrence back. It is the line that is
+    // ask only when the user must act. A question an earlier run left open no longer holds the runs back (Deskbar task
+    // 91dbb922), so this run may meet one: it is the user's to answer, and asking it again would only move it. It is the line that is
     // kept whole, so it stays well under the 1000-character cap with any schedule's label.
     //
     // Two more things it says (final review, item 2). `task join` replies without the text of settled comments
@@ -182,13 +183,21 @@ public static class ClaudeStart
     // comment of Petre's started (CommentWake) reads the whole thread with `task show` first and answers anything posted
     // since the last run, before the description's job. And it leaves no background job or monitor running when it finishes: Claude Code
     // lists a session with one busy, and SessionKeeper.Stops only stops an idle run, so it would stay alive, and every
-    // later occurrence skips while a session of the task is listed (RecurringRuns.Plan, rule 3).
+    // later occurrence would have to end it first, or skip while it looks at work (RecurringRuns.PresenceOf).
+    const string ScheduledRunWords = "This is a scheduled run of a recurring task (";
+
+    /// <summary>
+    /// Whether a prompt is the first message of a recurring task's run. Nobody typed it, so it is no answer to a question
+    /// an earlier run left open (Deskbar task 91dbb922, RemoteControl.TheUserTyped).
+    /// </summary>
+    public static bool IsScheduledRun(string prompt) => IsStartPrompt(prompt) && prompt.Contains(ScheduledRunWords, StringComparison.Ordinal);
+
     static string ScheduledRun(Guid id, TaskRepeat repeat) =>
-        $"This is a scheduled run of a recurring task ({repeat.Schedule.Label}). Join it (deskbar task join {id}{ShimWhere}), "
+        $"{ScheduledRunWords}{repeat.Schedule.Label}). Join it (deskbar task join {id}{ShimWhere}), "
         + $"then read its thread (deskbar task show {id}) and answer any comment posted since the last run before "
         + "doing what its description says. Comment once with the result only if there is something to say, and finish "
-        + "with deskbar task done. Do not leave a background job or monitor running when you finish: a run still busy "
-        + "makes every later run skip. Use deskbar task ask only when the user must act.";
+        + "with deskbar task done. Do not leave a background job or monitor running when you finish: it can hold up the "
+        + "next run. Use deskbar task ask only when the user must act; leave an earlier run's open question as it is.";
 
     // THE MODEL A TASK SESSION RUNS ON (design docs/superpowers/specs/2026-11-25-session-model-pick-design.md). Deskbar
     // names it on every start, so a task session never runs on whatever `~/.claude/settings.json` holds that day:

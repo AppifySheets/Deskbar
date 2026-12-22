@@ -15,14 +15,18 @@ public static class RecurringRuns
     /// <summary>Asked when a run could not be started; the thread carries what Claude Code said.</summary>
     // Only setting the repeat again answers it (final review, item 3): "Wake now" does nothing on a task that is waiting
     // on Petre, so the question no longer offers it.
-    public const string StartFailedQuestion = "This task repeats, but its last run could not start; what Claude Code said is in the thread. Set the repeat again once it can run.";
+    // Each next time tries again by itself (Deskbar task 91dbb922), so nothing has to be done once the cause is gone.
+    public const string StartFailedQuestion = "This task repeats, but its last run could not start; what Claude Code said is in the thread. Deskbar tries again at the next time. Set the repeat again once it can run to clear this sooner.";
+
+    // The question as builds before task 91dbb922 asked it: a task may still wait on it after an update.
+    const string OldStartFailedQuestion = "This task repeats, but its last run could not start; what Claude Code said is in the thread. Set the repeat again once it can run.";
 
     /// <summary>
     /// Whether a question is one of the two above. SetRepeat uses it: setting the repeat again is the answer to either, so
     /// a task waiting on one goes back to Backlog. Any other question is Petre's to answer and stays.
     /// </summary>
     public static bool IsRepeatQuestion(Maybe<string> question) =>
-        question.HasValue && question.Value is FolderGoneQuestion or StartFailedQuestion;
+        question.HasValue && question.Value is FolderGoneQuestion or StartFailedQuestion or OldStartFailedQuestion;
 
     /// <summary>
     /// Whether a recurring task's run is over although the task still says In progress: no session of it is live, and its
@@ -49,7 +53,7 @@ public static class RecurringRuns
     // was skipped and how long the run has gone on, and the FIRST skip of a run also wakes the parent task's session, if
     // the task has an open parent: the parent is the one that oversees the repeat and can decide whether a run that long
     // is a problem. Later skips of the same run only add their line, so a run stuck overnight costs the parent one turn,
-    // not one an hour. Which skip is the first is read from the thread itself (OverrunPrefix after the run began), so it
+    // not one an hour. Since task 91dbb922 only a run that is really working skips one, and the user gets an alert too. Which skip is the first is read from the thread itself (OverrunPrefix after the run began), so it
     // needs no state of its own and survives a restart.
 
     /// <summary>How every overrun note begins; <see cref="Decide"/> finds the earlier skips of a run by it.</summary>
@@ -117,49 +121,181 @@ public static class RecurringRuns
     static Maybe<TaskItem> OpenParent(TaskBoard board, TaskItem task) =>
         task.ParentId.Bind(id => board.Tasks.TryFirst(t => t.Id == id && t.IsOpen));
 
-    // THE SWEEP'S DECISION (task 0b78269e, plan task 4). Pure: the keeper (a later task) asks the machine the two
-    // questions it passes in, applies what comes back and never decides anything itself, so every rule below is testable
-    // without a disk, a process or a clock.
+    // --- a run that holds the next one up (Deskbar task 91dbb922) -------------------------------------------------------
+    //
+    // THE USER: "we need hourly checks even if previous ones had a question or didn't end", "and i need to be alerted". An
+    // hourly check finished at 20:29, its session stayed listed, and the next eight checks were dropped, each with a folded
+    // line nobody opened (Deskbar-reports #190; #148 is the same with a run left In progress for weeks). So a run that is
+    // due now STARTS, and what is left of the last run makes way for it:
+    //   * the last run is not working (finished, gone quiet, waiting on an answer, or silent for StuckAfter in the middle of
+    //     a turn): Deskbar ends its session and starts the new run (TakeOver). Two sessions cannot share a task
+    //     (TaskBoard.Holder makes the second one stand down), so ending the old one is the only way the new one can work;
+    //   * it asked the user something: the question stays open in front of them through the new run (TaskBoard.Join,
+    //     MarkDone), it only no longer holds the schedule;
+    //   * it is really working: it is left alone, since ending it would throw its work away and a job that takes longer
+    //     than its interval would never finish once. That is the one ordinary skip left, and it is an alert.
+    // AN ALERT is a question of Deskbar's on the task, because a question is what already reaches the user everywhere: the
+    // bar, the Inbox, the chime, and the project's assistant (AssistantWakes), which passes it on. It asks for no answer and
+    // goes by itself with the run it is about (WithoutAlert: the next session's join, the run's done, its session's end).
+    // One alert stands at a time: later skips add their folded line only. It never replaces a question of the task's own.
+
+    /// <summary>How long a run may show no sign of life in the middle of a turn before the next run takes over.</summary>
+    // As long as BackgroundWork.StaleAfter gives a silent helper: a command in the foreground may run ten minutes.
+    public static readonly TimeSpan StuckAfter = TimeSpan.FromMinutes(30);
+
+    /// <summary>How lately a session open in a window must have shown a sign of life to count as in use by the user.</summary>
+    public static readonly TimeSpan InUseWithin = TimeSpan.FromMinutes(10);
+
+    /// <summary>How lately an In progress run wrote its transcript to count as working though its turn reads as over.</summary>
+    // Another program's Stop hook that blocks the stop leaves a running turn counted as ended (ClaudeRunning's header).
+    public static readonly TimeSpan WroteWithin = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    /// What the last run is doing, from what the App reads off the machine. <paramref name="held"/>: a session of the task
+    /// still runs or is listed. <paramref name="working"/>: one is in a turn, helpers of its own included.
+    /// <paramref name="waitsOnOwnJob"/>: one waits on a command or a watch it started; that is work only while the run is
+    /// not finished. <paramref name="lastSign"/>: its transcript's last write, none when it cannot be read here (a session
+    /// on a server), and then nothing is called stuck.
+    /// </summary>
+    public static RunPresence PresenceOf(TaskItem task, bool held, bool working, bool waitsOnOwnJob, bool windowOpen,
+        Maybe<DateTimeOffset> lastSign, DateTimeOffset now) =>
+        !held ? RunPresence.None
+        : working || waitsOnOwnJob && !task.IsBetweenRuns
+            ? lastSign.Map(at => now - at >= StuckAfter).GetValueOrDefault(false) ? RunPresence.Idle : RunPresence.Working
+        // The user may be talking to a finished run in its window: not closed under them while they do.
+        : windowOpen && lastSign.Map(at => now - at < InUseWithin).GetValueOrDefault(false) ? RunPresence.Working
+        : task.Status is TaskStatus.InProgress && lastSign.Map(at => now - at < WroteWithin).GetValueOrDefault(false) ? RunPresence.Working
+        : RunPresence.Idle;
+
+    // Deskbar itself paused the run in the middle of its work, for the usage limits or a busy machine, and carries it on.
+    // A new run would only wait behind the same hold, with the paused conversation given up for it. Only the lines that
+    // say it still waits: one already told to carry on is judged by what it does.
+    static bool Paused(TaskItem task) =>
+        task.Status is TaskStatus.InProgress or TaskStatus.WaitingOnYou && !task.IsBetweenRuns
+        && (ReserveStop.StoppedForLimits(task.StatusLine) || task.StatusLine.StartsWith(BusyPause.Line, StringComparison.Ordinal)
+            || task.StatusLine.StartsWith(BusyPause.ReapLine, StringComparison.Ordinal));
+
+    /// <summary>
+    /// Whether something of the last run must be ended before a new one can start: a session still there, or an In progress
+    /// run whose latest session merely ended, which the keeper would otherwise resume beside the new one.
+    /// </summary>
+    public static bool RunToEnd(TaskItem task, RunPresence presence) =>
+        presence != RunPresence.None
+        || task.Status is TaskStatus.InProgress && task.Sessions.MaxBy(s => s.Joined) is { } latest && StillTheTasks(latest);
+
+    /// <summary>The sessions a takeover ends: every live one, the listed ones, and the latest, which the keeper resumes.</summary>
+    public static IReadOnlyList<TaskSession> SessionsToEnd(TaskItem task, Func<TaskSession, bool> listed)
+    {
+        var latest = task.Sessions.MaxBy(s => s.Joined);
+        return task.Sessions.Where(s => StillTheTasks(s) && (s.IsLive || s == latest || listed(s))).ToList();
+    }
+
+    /// <summary>Not ended by the user (or by a takeover), replaced by /clear or moved: a session that can still act here.</summary>
+    public static bool StillTheTasks(TaskSession session) => !session.EndedByUser && !session.Replaced && !session.Moved;
+
+    /// <summary>How every alert begins (<see cref="IsAlert"/> knows one by it).</summary>
+    public const string SkippedPrefix = "A scheduled run was skipped. ";
+    public const string WaitsPrefix = "A scheduled run has not started. ";
+
+    /// <summary>Whether a question is one of Deskbar's alerts about a held up run (above), which nobody has to answer.</summary>
+    public static bool IsAlert(Maybe<string> question) =>
+        question.HasValue && (question.Value.StartsWith(SkippedPrefix, StringComparison.Ordinal)
+            || question.Value.StartsWith(WaitsPrefix, StringComparison.Ordinal));
+
+    /// <summary>The alert for a time skipped because the last run is still working.</summary>
+    public static string OverrunAlert(DateTimeOffset due, Maybe<DateTimeOffset> since, DateTimeOffset now, TimeZoneInfo zone) =>
+        $"{SkippedPrefix}The {Clock(due, now, zone)} run did not start: "
+        + since.Map(s => $"the run that began at {Clock(s, now, zone)} is still working, {Took(now - s)} so far.")
+            .GetValueOrDefault("the last run is still working.")
+        + " Deskbar tries again at the next time, and this goes once that run finishes. To start over now, end its session and press Wake now.";
+
+    /// <summary>The alert for a time skipped because the last run's session could not be ended.</summary>
+    public static string NotEndedAlert(DateTimeOffset due, string why, DateTimeOffset now, TimeZoneInfo zone) =>
+        $"{SkippedPrefix}The {Clock(due, now, zone)} run did not start: Deskbar could not end the last run's session ({why.Trim().TrimEnd('.')})."
+        + " Deskbar tries again at the next time. To start one sooner, end that session and press Wake now.";
+
+    /// <summary>The alert for a run still waiting for its turn, or paused by Deskbar, when the next one is due; <paramref name="line"/> is its status line.</summary>
+    public static string StartWaitsAlert(DateTimeOffset due, string line, DateTimeOffset now, TimeZoneInfo zone) =>
+        $"{WaitsPrefix}The {Clock(due, now, zone)} run is due and the one before it still waits: {line.Trim().TrimEnd('.')}."
+        + " That one goes on by itself once it can. To start a run now, press Wake now.";
+
+    /// <summary>The folded line for a run that took over from the last one.</summary>
+    public static string TakeOverNote(DateTimeOffset due, Maybe<DateTimeOffset> since, DateTimeOffset now, TimeZoneInfo zone) =>
+        since.Map(s => $"Deskbar ended the session of the run that began at {Clock(s, now, zone)}, which was no longer working,")
+            .GetValueOrDefault("Deskbar ended the last run's session, which was no longer working,")
+        + $" so the {Clock(due, now, zone)} run could start.";
+
+    /// <summary>
+    /// The task without Deskbar's alert, when it waits on one: back where the run it was about left it (In progress while a
+    /// session is live, else between runs), Claude's again, the alert folded in the thread. Any other task as it is.
+    /// </summary>
+    public static TaskItem WithoutAlert(TaskItem task, DateTimeOffset now) =>
+        task.Status is TaskStatus.WaitingOnYou && IsAlert(task.Question)
+            ? task with
+            {
+                Status = task.Sessions.Any(s => s.IsLive) ? TaskStatus.InProgress : TaskStatus.Backlog,
+                Question = Maybe<string>.None, Assignee = Assignee.Claude,
+                Comments = task.Comments.Select(c => c.Asks && c.ByDeskbar && c.Settled.HasNoValue ? c with { Settled = now } : c).ToArray(),
+            }
+            : task;
+
+    /// <summary>
+    /// Whether the open question was asked before the run that now finishes and nobody has answered it: that run's done must
+    /// not take it from the user (TaskBoard.MarkDone). A question the run itself asked goes with its done, as before.
+    /// </summary>
+    public static bool QuestionOutlivesRun(TaskItem task) =>
+        task.Status is TaskStatus.WaitingOnYou && task.Question.HasValue && !IsAlert(task.Question) && !IsRepeatQuestion(task.Question)
+        && RepliedTasks.AskedAt(task) is var asked
+        && task.Sessions.MaxBy(s => s.Joined) is { } latest && latest.FirstJoined.GetValueOrDefault(latest.Joined) > asked
+        && !task.Comments.Any(c => MemoryStops.IsUsersReply(c) && c.At > asked);
+
+    // THE SWEEP'S DECISION (task 0b78269e, plan task 4). Pure: the runner asks the machine the two questions it passes in,
+    // applies what comes back and never decides anything itself, so every rule below is testable without a disk, a process
+    // or a clock.
     //
     // Rules, in this order, for each OPEN task that has a repeat (a closed task gets nothing, however late):
-    //   1. No NextRun yet            -> Schedule (the keeper works the next occurrence out from now and stores it).
+    //   1. No NextRun yet            -> Schedule (the next occurrence worked out from now and stored).
     //   2. NextRun still ahead       -> nothing.
-    //   3. Waiting                   -> Skip, without a word: a question Petre has to answer, already in front of him.
-    //      This also covers a task already waiting with either repeat question, so a folder that stays gone says so once
-    //      and not on every sweep. It is checked before rules 4 and 5, so a waiting task's listed session tells no one.
-    //   4. A session of it is listed, or it is In progress -> Overrun. At most one run per task: an occurrence that finds
-    //      the last one alive or in flight (the keeper looks after an In progress run) is dropped, never queued, because a
-    //      queue would answer a long run with a burst of runs behind it. It is dropped out loud, though (OverrunNote,
-    //      Deskbar-reports #118): a folded line on the thread, and the open parent's session told on the run's first skip.
-    //      EXCEPT an In progress run that is over (RunIsOver: every session of it ended by the user, cleared or moved to
-    //      another task). Nothing resumes such a session, so the run can never end by itself, and skipping it would skip
-    //      every later occurrence too, silently and for good (Deskbar task cc981378, 2026-12-15: the hourly overseer's
-    //      session was ended by hand at 13:50, the task stayed In progress, came back as "No Claude session of this task
-    //      can be reached", and the 14:48 run was skipped as "a run is already in progress"). Such a task goes on to rule 5
-    //      and starts a fresh run, which reads the thread when it joins. TaskBoard.EndedByUser now also ends the run at
-    //      once, so this branch mostly catches a task that was ended before that rule existed, or by /clear or a move.
-    //   5. The folder is missing     -> FolderGone (the keeper asks the question and leaves a note on the thread).
-    //   6. Otherwise                 -> Start, carrying the repeat so the keeper starts exactly what was scheduled.
-    // A Done task between runs reaches rule 6: a recurring task's done ends a run, it does not end the task.
+    //   3. The user holds the task   -> Skip, without a word: they said "not now" (ReserveStop.HeldByHand).
+    //      This rule and rule 5 are not asked for a run the user wants now (`byUser`: Wake now, their comment): it goes.
+    //   4. The last run is working   -> Overrun: skipped, never queued (a queue would answer a long run with a burst of runs
+    //      behind it), said on the thread, alerted, and the open parent's session told on the run's first skip.
+    //   5. The run before still waits for its turn (UsagePace.StartQueuedLine), or Deskbar paused it (Paused) -> StartWaits: an alert, and that start stays
+    //      the one that goes.
+    //   6. The folder is missing     -> FolderGone; once asked, Skip while it stays missing.
+    //   7. Something of the last run is left (RunToEnd) -> TakeOver: end it, then start.
+    //   8. Otherwise                 -> Start, carrying the repeat so exactly what was scheduled starts.
+    // A question, the user's to answer or one of the two above, is no reason to skip: a start that failed is tried again at
+    // every time, and a folder that came back runs again by itself. A Done task between runs reaches rule 8: a recurring
+    // task's done ends a run, it does not end the task.
     //
-    // Every skip is a skip, not a queue, and none of them moves NextRun here: the keeper re-schedules from now after a
-    // skip (spec: no catch-up, ever), which is also why six missed hours make ONE Start and not six.
+    // No skip moves NextRun here: the runner re-schedules from now (spec: no catch-up, ever), which is also why six missed
+    // hours make ONE Start and not six.
     public static IReadOnlyList<RunDecision> Plan(
-        TaskBoard board, DateTimeOffset now, Func<TaskItem, bool> running, Func<string, bool> folderExists) =>
+        TaskBoard board, DateTimeOffset now, Func<TaskItem, RunPresence> presence, Func<string, bool> folderExists,
+        Func<Guid, bool>? byUser = null) =>
         board.Tasks
             .Where(t => t.IsOpen && t.Repeat.HasValue)
-            .Select(t => Decide(board, t, now, running, folderExists))
+            .Select(t => Decide(board, t, now, presence, folderExists, byUser?.Invoke(t.Id) == true))
             .OfType<RunDecision>()
             .ToList();
 
-    static RunDecision? Decide(TaskBoard board, TaskItem task, DateTimeOffset now, Func<TaskItem, bool> running, Func<string, bool> folderExists) =>
+    static RunDecision? Decide(TaskBoard board, TaskItem task, DateTimeOffset now, Func<TaskItem, RunPresence> presence, Func<string, bool> folderExists, bool byUser) =>
         task.NextRun.HasNoValue ? new RunDecision.Schedule(task.Id)
         : task.NextRun.Value > now ? null
-        // Waiting comes before the overrun rules: a task waiting on its user stays as quiet as it was, whether or not its
-        // session is still listed, since the question already in front of the user says more than a skipped time would.
-        : task.Status is TaskStatus.WaitingOnYou ? new RunDecision.Skip(task.Id, "the task is waiting on a question")
-        : running(task) || task.Status is TaskStatus.InProgress && !RunIsOver(task) ? Overrun(board, task)
-        : !folderExists(task.Repeat.Value.Folder) ? new RunDecision.FolderGone(task.Id, task.Repeat.Value.Folder)
+        : !byUser && ReserveStop.HeldByHand(task.StatusLine) ? new RunDecision.Skip(task.Id, "the user holds the task")
+        // Asked once, and only for a task that is due: the App looks at transcripts for it.
+        : DecideDue(board, task, presence(task), folderExists, byUser);
+
+    static RunDecision DecideDue(TaskBoard board, TaskItem task, RunPresence found, Func<string, bool> folderExists, bool byUser) =>
+        found == RunPresence.Working ? Overrun(board, task)
+        : !byUser && (Paused(task) || found == RunPresence.None && task.StatusLine.StartsWith(UsagePace.StartQueuedLine, StringComparison.Ordinal))
+            ? new RunDecision.StartWaits(task.Id, task.NextRun.Value, task.StatusLine)
+        : !folderExists(task.Repeat.Value.Folder)
+            ? task.Status is TaskStatus.WaitingOnYou && task.Question == FolderGoneQuestion
+                ? new RunDecision.Skip(task.Id, "its folder is still gone")
+                : new RunDecision.FolderGone(task.Id, task.Repeat.Value.Folder)
+        : RunToEnd(task, found) ? new RunDecision.TakeOver(task.Id, task.Repeat.Value, task.NextRun.Value, RunSince(task))
         : new RunDecision.Start(task.Id, task.Repeat.Value);
 
     static RunDecision.Overrun Overrun(TaskBoard board, TaskItem task)
@@ -177,11 +313,30 @@ public static class RecurringRuns
     }
 }
 
+/// <summary>What the last run of a recurring task is doing (RecurringRuns.PresenceOf).</summary>
+public enum RunPresence
+{
+    /// <summary>No session of it is there.</summary>
+    None,
+
+    /// <summary>A session is there and does nothing, or has been silent too long: the next run may take over.</summary>
+    Idle,
+
+    /// <summary>It is working, or the user is using its session: left alone.</summary>
+    Working,
+}
+
 /// <summary>What the sweep decided for one recurring task (RecurringRuns.Plan).</summary>
 public abstract record RunDecision(Guid TaskId)
 {
     /// <summary>Start a run now with this repeat's model and folder.</summary>
     public sealed record Start(Guid TaskId, TaskRepeat Repeat) : RunDecision(TaskId);
+
+    /// <summary>End what is left of the last run (since <paramref name="Since"/>, when known), then start this one.</summary>
+    public sealed record TakeOver(Guid TaskId, TaskRepeat Repeat, DateTimeOffset Due, Maybe<DateTimeOffset> Since) : RunDecision(TaskId);
+
+    /// <summary>The run before still waits for its turn (<paramref name="Line"/>, its status line): alert, start nothing more.</summary>
+    public sealed record StartWaits(Guid TaskId, DateTimeOffset Due, string Line) : RunDecision(TaskId);
 
     /// <summary>The occurrence is dropped for this reason; the keeper schedules the next one from now.</summary>
     public sealed record Skip(Guid TaskId, string Why) : RunDecision(TaskId);

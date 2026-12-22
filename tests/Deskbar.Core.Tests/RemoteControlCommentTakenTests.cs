@@ -69,6 +69,21 @@ public sealed class RemoteControlCommentTakenTests : IDisposable
         "<task-notification>\n<summary>Deskbar woke this session</summary>\n</task-notification>\n"
         + SessionBriefing.Commented(task, "do we still have to say anything about it?");
 
+    // Deskbar task 91dbb922: a recurring task's run starts by itself. Its first message counted as the user's reply set the
+    // last run's open question aside, and the run's done then dropped it.
+    [Fact]
+    public void A_scheduled_runs_first_message_is_no_reply_to_an_open_question()
+    {
+        var task = Waiting();
+        Assert.True(tasks.SetRepeat(task.Id, new TaskRepeat(TaskRepeats.Parse("every 1h").Value, TaskRepeat.DefaultModel, Repo)).IsSuccess);
+
+        Hooked("UserPromptSubmit", PromptField(ClaudeStart.FirstMessage(tasks.Board.Tasks.Single())));
+        Assert.False(tasks.PromptTimes.ContainsKey("s1"));
+
+        Hooked("UserPromptSubmit", PromptField("the second one"));
+        Assert.True(tasks.PromptTimes.ContainsKey("s1"));
+    }
+
     bool LastWordIsYours(TaskItem task, System.Collections.Immutable.ImmutableDictionary<string, DateTimeOffset> prompted) =>
         RepliedTasks.LastWordIsYours(tasks.Board.Tasks.Single(t => t.Id == task.Id), prompted, tasks.TurnsStarted, tasks.TurnsEnded);
 

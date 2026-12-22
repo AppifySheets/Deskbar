@@ -468,7 +468,8 @@ public static class ControlUsage
                 + "      only known one, or --folder; a worktree is kept as its repo) on a model (Sonnet unless --model). A\n"
                 + "      schedule is every <n>m or every <n>h (15 minutes to 24 hours, optionally then a window such as\n"
                 + "      09:00-19:00), daily HH:MM, weekdays HH:MM or weekly <day> HH:MM, in this machine's time. A time\n"
-                + "      that comes while a session of the task is still on it is skipped, not queued. off ends it. A session\n"
+                + "      that comes while the last run still works is skipped, with an alert; a finished, idle or silent one is\n"
+                + "      ended so the new run starts, and an open question holds nothing back. off ends it. A session\n"
                 + "      sets its own with task repeat <schedule>|off [--model <model>] [--folder <path>] --session <id>\n"
                 + "      (the folder defaults to its repo); task list shows repeat and nextRun"),
             // Task 3dd07539: the twin of a line's Reevaluate button and menu item (TaskService.Reevaluate).

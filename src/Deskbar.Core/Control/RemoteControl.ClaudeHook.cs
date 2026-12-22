@@ -965,6 +965,9 @@ public sealed partial class RemoteControl
     bool TheUserTyped(ClaudeHookEvent hook) =>
         !hook.FromSubagent
         && hook.Prompt.Map(SessionBriefing.FromTheUser).GetValueOrDefault(true)
+        // A recurring task's run starts on its own: taken as a reply, its first message set the last run's open question
+        // aside and the run's done then dropped it (Deskbar task 91dbb922).
+        && !hook.Prompt.Map(ClaudeStart.IsScheduledRun).GetValueOrDefault(false)
         && !Scheduled(hook);
 
     // Whether this prompt is one the session's last Stop named among its scheduled wake-ups (ScheduledPrompts.Fired).

@@ -1423,11 +1423,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
 
     /// <summary>
     /// What the recurring-task sweep should do now (RecurringRuns.Plan; task 0b78269e). Read only: the caller supplies the
-    /// two machine questions (is a session of the task listed, does the folder exist) and applies what comes back, so this
+    /// two machine questions (what the last run is doing, does the folder exist) and applies what comes back, so this
     /// saves and pulses nothing.
     /// </summary>
-    public IReadOnlyList<RunDecision> DueRuns(Func<TaskItem, bool> running, Func<string, bool> folderExists) =>
-        RecurringRuns.Plan(Board, now(), running, folderExists);
+    public IReadOnlyList<RunDecision> DueRuns(Func<TaskItem, RunPresence> presence, Func<string, bool> folderExists,
+        Func<Guid, bool>? byUser = null) =>
+        RecurringRuns.Plan(Board, now(), presence, folderExists, byUser);
 
     /// <summary>The clock this service stamps changes with, for a caller that works out a snooze's end from it.</summary>
     public DateTimeOffset Now => now();

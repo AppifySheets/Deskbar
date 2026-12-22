@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Reactive.Linq;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 
@@ -12,17 +13,21 @@ namespace Deskbar.App;
 //   Start      -> TaskService.RunStarted (the snooze ends, NextRun moves on), then `start`: the App's quiet start
 //                 (ClaudeTaskActions.Start(..., quiet: true)) in the repeat's folder with the repeat's model. No window,
 //                 no focus, no workspace switch: nobody asked for this run at this moment. A start that fails, at once
-//                 or once `claude` has answered, leaves Claude's words in the thread and asks StartFailedQuestion, so
-//                 the task waits on Petre and the following occurrences skip until he sets the repeat again or wakes it.
+//                 or once `claude` has answered, leaves Claude's words in the thread and asks StartFailedQuestion; the
+//                 next occurrence tries again.
+//   TakeOver   -> Rescheduled, then `end` (ClaudeSessions.EndRun) for what is left of the last run, and only after it
+//                 answered the Start above, with a folded line saying so. A session that could not be ended is an alert.
 //   Skip       -> TaskService.Rescheduled (the next occurrence, worked out from now: no queue, no catch-up) and a trace
 //                 line saying why.
 //   Overrun    -> Rescheduled as Skip, and said out loud (Deskbar-reports #118): a folded Deskbar line on the thread naming
-//                 the time skipped and how long the run has gone on (RecurringRuns.OverrunNote), and, on the run's first
-//                 skip, a message to the open parent task's session (RecurringRuns.OverrunNudge), which goes through the
-//                 comment waker like the watch's nudges, so it waits its turn under the usage pace. A parent that repeats
-//                 and sleeps between its runs gets the words as a folded line on its thread instead (ParentBetweenRuns).
-//   FolderGone -> Rescheduled, a note naming the folder and FolderGoneQuestion. Once: the task then waits on the
-//                 question, and Plan skips a waiting task without a word.
+//                 the time skipped and how long the run has gone on (RecurringRuns.OverrunNote), an alert for the user
+//                 (Deskbar task 91dbb922, Alert), and, on the run's first skip, a message to the open parent task's session
+//                 (RecurringRuns.OverrunNudge), which goes through the comment waker like the watch's nudges, so it waits
+//                 its turn under the usage pace. A parent that repeats and sleeps between its runs gets the words as a
+//                 folded line on its thread instead (ParentBetweenRuns).
+//   StartWaits -> Rescheduled and an alert: the run before still waits for its turn and stays the one that goes.
+//   FolderGone -> Rescheduled, a note naming the folder and FolderGoneQuestion. Once: Plan then skips the task without a
+//                 word while the folder stays gone, and starts it again by itself when it is back.
 //   Schedule   -> Rescheduled (a repeat with no NextRun yet gets one).
 //
 // When it runs: on the App's 30-second snooze sweep, before TaskService.WakeDue (so a task whose run is due is started
@@ -42,7 +47,8 @@ namespace Deskbar.App;
 sealed class RecurringRunner(
     TaskService tasks,
     Func<bool> enabled,
-    Func<TaskItem, bool> running,
+    Func<TaskItem, RunPresence> presence,
+    Func<TaskItem, IObservable<Result>> end,
     Func<string, bool> folderExists,
     Func<TaskItem, string, Maybe<string>, Action<string>, bool, Result> start,
     Action<string>? trace = null)
@@ -61,12 +67,16 @@ sealed class RecurringRunner(
     // The starts in flight: task id to when its start was sent, by TaskService's clock.
     ImmutableDictionary<Guid, DateTimeOffset> starting = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
 
+    // The tasks whose last run is being ended right now (TakeOver). They count as running, like a start in flight: a comment
+    // in those seconds must not start a run of its own beside the one about to go.
+    ImmutableHashSet<Guid> ending = ImmutableHashSet<Guid>.Empty;
+
     /// <summary>Starts every run that is due and carries out the sweep's other decisions (see the header).</summary>
     public void RunDue()
     {
         if (!enabled()) return;
         Forget();
-        tasks.DueRuns(Busy, folderExists).ToList().ForEach(Apply);
+        tasks.DueRuns(Presence, folderExists, asked.Contains).ToList().ForEach(Apply);
     }
 
     /// <summary>
@@ -80,7 +90,8 @@ sealed class RecurringRunner(
         if (!enabled()) return Result.Failure(ClaudeTaskActions.FeatureOff);
         Forget();
         return tasks.Board.Tasks.TryFirst(t => t.Id == id).ToResult($"No task {id}")
-            .Bind(task => Busy(task)
+            // An idle session left of the last run does not stop it: the run takes over from it (RunDecision.TakeOver).
+            .Bind(task => Presence(task) == RunPresence.Working
                 ? Result.Success().Tap(() => trace?.Invoke($"recurring: {id} not started again, a run of it is starting or running"))
                 : tasks.Wake(id).Tap(() =>
                 {
@@ -90,14 +101,16 @@ sealed class RecurringRunner(
                 }));
     }
 
-    // A session of the task is listed, or its start is in flight (see the header).
-    bool Busy(TaskItem task) => starting.ContainsKey(task.Id) || running(task);
+    // What the last run is doing, a start in flight and a takeover under way included (see the header).
+    RunPresence Presence(TaskItem task) => InFlight(task) ? RunPresence.Working : presence(task);
+
+    bool InFlight(TaskItem task) => starting.ContainsKey(task.Id) || ending.Contains(task.Id);
 
     // The starts that no longer need holding: the run is listed, the task is gone or closed, or StartingFor has passed.
     void Forget() =>
         starting = starting
             .Where(pair => tasks.Now - pair.Value < StartingFor
-                && tasks.Board.Tasks.TryFirst(t => t.Id == pair.Key) is { HasValue: true } task && task.Value.IsOpen && !running(task.Value))
+                && tasks.Board.Tasks.TryFirst(t => t.Id == pair.Key) is { HasValue: true } task && task.Value.IsOpen && presence(task.Value) == RunPresence.None)
             .ToImmutableDictionary();
 
     void Apply(RunDecision decision)
@@ -105,7 +118,14 @@ sealed class RecurringRunner(
         switch (decision)
         {
             case RunDecision.Start(var id, var repeat):
-                Start(id, repeat);
+                Start(id, repeat, asked.Contains(id));
+                break;
+            case RunDecision.TakeOver(var id, var repeat, var due, var since):
+                TakeOver(id, repeat, due, since, asked.Contains(id));
+                break;
+            case RunDecision.StartWaits(var id, var due, var line):
+                Rescheduled(id);
+                Alert(id, RecurringRuns.StartWaitsAlert(due, line, tasks.Now, tasks.Zone));
                 break;
             case RunDecision.Skip(var id, var why):
                 Rescheduled(id);
@@ -116,6 +136,7 @@ sealed class RecurringRunner(
                 trace?.Invoke($"recurring: {id} skipped the {due:u} occurrence, its last run is still going");
                 tasks.FoldedNote(id, RecurringRuns.OverrunNote(due, since, tasks.Now, tasks.Zone))
                     .TapError(e => trace?.Invoke($"recurring: no comment on {id}: {e}"));
+                Alert(id, RecurringRuns.OverrunAlert(due, since, tasks.Now, tasks.Zone));
                 // The parent is named only on the run's first skip (RecurringRuns.Plan works that out from the thread).
                 // A parent between its own runs gets the words folded on its thread instead (Overrun.ParentBetweenRuns).
                 parent.Tap(parentId => tasks.Board.Tasks.TryFirst(t => t.Id == id).Tap(task =>
@@ -130,8 +151,7 @@ sealed class RecurringRunner(
                 break;
             case RunDecision.FolderGone(var id, var folder):
                 Rescheduled(id);
-                Say(id, RecurringRuns.FolderGoneNote(folder));
-                tasks.Ask(id, RecurringRuns.FolderGoneQuestion).TapError(e => trace?.Invoke($"recurring: {id} not asked about its folder: {e}"));
+                AskAbout(id, RecurringRuns.FolderGoneNote(folder), RecurringRuns.FolderGoneQuestion);
                 break;
             case RunDecision.Schedule(var id):
                 Rescheduled(id);
@@ -139,21 +159,70 @@ sealed class RecurringRunner(
         }
     }
 
+    // Rescheduled first, so the sweeps meanwhile find nothing due; the start works NextRun out again. The task as the board
+    // has it when the end answers decides: closed, or its repeat gone or changed meanwhile, starts what holds then.
+    void TakeOver(Guid id, TaskRepeat repeat, DateTimeOffset due, Maybe<DateTimeOffset> since, bool byUser)
+    {
+        if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == id) is not { } task) return;
+        Rescheduled(id);
+        ending = ending.Add(id);
+        trace?.Invoke($"recurring: ending the last run of {id} so the {due:u} one can start");
+        end(task).Catch((Exception e) => Observable.Return(Result.Failure(e.Message))).Subscribe(ended =>
+        {
+            ending = ending.Remove(id);
+            if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == id) is not { IsOpen: true, Repeat: { HasValue: true } now }) return;
+            ended.Match(
+                () =>
+                {
+                    tasks.FoldedNote(id, RecurringRuns.TakeOverNote(due, since, tasks.Now, tasks.Zone))
+                        .TapError(e => trace?.Invoke($"recurring: no comment on {id}: {e}"));
+                    Start(id, now.Value, byUser);
+                },
+                why => Alert(id, RecurringRuns.NotEndedAlert(due, why, tasks.Now, tasks.Zone)));
+        });
+    }
+
+    // AN ALERT (RecurringRuns, "An alert is a question of Deskbar's on the task"). Not over a question that already stands:
+    // one of the task's own is the user's to answer, and an alert already up says the same thing. Nor over one set aside
+    // while the session works on the user's reply, which asking would drop (TaskBoard.SetAsideKept).
+    void Alert(Guid id, string alert)
+    {
+        trace?.Invoke($"recurring: {id}: {alert}");
+        if (tasks.Board.Tasks.Any(t => t.Id == id && t.Question.HasNoValue && t.QuestionSetAside.HasNoValue))
+            tasks.Ask(id, alert, TaskComment.DeskbarAuthor).TapError(e => trace?.Invoke($"recurring: {id} not alerted: {e}"));
+        // The task's own question, set aside or not, already keeps it in front of the user, so the alert goes under it on the thread, unfolded,
+        // once: the next ones while that question stands would only repeat it.
+        else if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == id) is { } task && !RecurringRuns.IsAlert(task.Question)
+                 && !task.Comments.Any(c => c.ByDeskbar && RecurringRuns.IsAlert(c.Markdown) && c.At > RepliedTasks.AskedAt(task)))
+            Say(id, alert);
+    }
+
+    // One of the runner's own two questions, with a note saying what happened. Said once while it stands, since a start that
+    // fails is tried again at every time. A question of the task's own is not replaced: the note alone says it.
+    void AskAbout(Guid id, string note, string question)
+    {
+        if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == id) is not { } task) return;
+        if (task.Question == question || (task.Question.HasValue && task.Comments.LastOrDefault(c => c.ByDeskbar)?.Markdown == note)) return;
+        Say(id, note);
+        if (task.Question.HasNoValue || RecurringRuns.IsRepeatQuestion(task.Question) || RecurringRuns.IsAlert(task.Question))
+            tasks.Ask(id, question).TapError(e => trace?.Invoke($"recurring: {id} not asked: {e}"));
+    }
+
     // RunStarted first, so the board has moved NextRun on before anything else can look at it; then the start, on the
     // task as RunStarted left it. A start refused at once (the task closed meanwhile) goes the way of one that fails later.
-    void Start(Guid id, TaskRepeat repeat) =>
+    void Start(Guid id, TaskRepeat repeat, bool byUser) =>
         tasks.RunStarted(id)
             .Bind(() => tasks.Board.Tasks.TryFirst(t => t.Id == id).ToResult($"No task {id}"))
             .Tap(task =>
             {
                 starting = starting.SetItem(id, tasks.Now);
                 trace?.Invoke($"recurring: starting a run of {id} in {repeat.Folder} on {repeat.Model}");
-                start(task, repeat.Folder, Maybe.From(repeat.Model), error => Failed(id, repeat.Folder, error), asked.Contains(id))
+                start(task, repeat.Folder, Maybe.From(repeat.Model), error => Failed(id, repeat.Folder, error), byUser)
                     .TapError(error => Failed(id, repeat.Folder, error));
             })
             .TapError(e => trace?.Invoke($"recurring: {id} not started: {e}"));
 
-    // Claude's own words in the thread, then the question, which keeps the next occurrences from trying again on their own.
+    // Claude's own words in the thread, then the question. The next occurrences try again (Deskbar task 91dbb922).
     void Failed(Guid id, string folder, string error)
     {
         // The run DID start; Claude Code only listed its session late (LateListing), and the claim joins it to the task when
@@ -165,8 +234,7 @@ sealed class RecurringRunner(
             return;
         }
         starting = starting.Remove(id);
-        Say(id, $"Could not start a scheduled run in {folder}:\n\n{error}");
-        tasks.Ask(id, RecurringRuns.StartFailedQuestion).TapError(e => trace?.Invoke($"recurring: {id} not asked after a failed start: {e}"));
+        AskAbout(id, $"Could not start a scheduled run in {folder}:\n\n{error}", RecurringRuns.StartFailedQuestion);
     }
 
     void Rescheduled(Guid id) => tasks.Rescheduled(id).TapError(e => trace?.Invoke($"recurring: {id} not rescheduled: {e}"));

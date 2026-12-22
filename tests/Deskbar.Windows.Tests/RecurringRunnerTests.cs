@@ -1,4 +1,5 @@
 using System.IO;
+using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using CSharpFunctionalExtensions;
 using Deskbar.App;
@@ -20,7 +21,11 @@ public sealed class RecurringRunnerTests : IDisposable
     readonly TaskService tasks;
     readonly List<(Guid Task, string Folder, Maybe<string> Model)> starts = [];
     readonly List<Action<string>> failures = [];
-    readonly HashSet<Guid> listed = [];
+    // Tasks whose last run works, tasks with an idle session left of it, and what ending that one answers.
+    readonly HashSet<Guid> working = [];
+    readonly HashSet<Guid> idle = [];
+    readonly List<Guid> ended = [];
+    IObservable<Result> endAnswer = Observable.Return(Result.Success());
     readonly HashSet<string> goneFolders = [];
     DateTimeOffset now = At;
     bool enabled = true;
@@ -36,7 +41,12 @@ public sealed class RecurringRunnerTests : IDisposable
         public Result Save(TaskBoard board) => Result.Success();
     }
 
-    RecurringRunner Runner() => new(tasks, () => enabled, task => listed.Contains(task.Id), folder => !goneFolders.Contains(folder),
+    RecurringRunner Runner() => new(tasks, () => enabled, task => working.Contains(task.Id) ? RunPresence.Working : idle.Contains(task.Id) ? RunPresence.Idle : RunPresence.None,
+        task =>
+        {
+            ended.Add(task.Id);
+            return endAnswer.Do(_ => idle.Remove(task.Id));
+        }, folder => !goneFolders.Contains(folder),
         (task, folder, model, failed, clicked) =>
         {
             starts.Add((task.Id, folder, model));
@@ -105,14 +115,83 @@ public sealed class RecurringRunnerTests : IDisposable
     public void RunDue_skips_a_task_with_a_running_session_and_reschedules_it()
     {
         var id = Hourly();
-        listed.Add(id);
+        working.Add(id);
         var runner = Runner();
 
         Pass(PastTheHour);
         runner.RunDue();
 
         Assert.Empty(starts);
+        Assert.Empty(ended);
         Assert.True(Task(id).NextRun.Value > now);
+        // Deskbar task 91dbb922: and the user is alerted.
+        Assert.True(RecurringRuns.IsAlert(Task(id).Question));
+    }
+
+    // Deskbar task 91dbb922, Deskbar-reports #190: a finished run's session that never closed is ended and the run starts on
+    // time, with one folded line. Nothing starts before the end has answered, and a comment meanwhile starts no second run.
+    [Fact]
+    public void RunDue_ends_an_idle_last_run_and_then_starts()
+    {
+        var id = Hourly();
+        idle.Add(id);
+        var answer = new Subject<Result>();
+        endAnswer = answer;
+        var runner = Runner();
+        Pass(PastTheHour);
+
+        runner.RunDue();
+        Assert.Equal([id], ended);
+        Assert.Empty(starts);
+        Assert.True(runner.RunNow(id).IsSuccess);
+        Assert.Empty(starts);
+
+        answer.OnNext(Result.Success());
+
+        Assert.Equal(id, Assert.Single(starts).Task);
+        Assert.True(Assert.Single(Task(id).Comments, c => c.ByDeskbar).Settled.HasValue);
+        Assert.False(Task(id).Question.HasValue);
+    }
+
+    [Fact]
+    public void A_last_run_that_cannot_be_ended_alerts_and_the_next_time_tries_again()
+    {
+        var id = Hourly();
+        idle.Add(id);
+        endAnswer = Observable.Return(Result.Failure("the other PC is not connected"));
+        var runner = Runner();
+        Pass(PastTheHour);
+
+        runner.RunDue();
+
+        Assert.Empty(starts);
+        Assert.Contains("the other PC is not connected", Task(id).Question.GetValueOrDefault());
+        idle.Add(id);
+        endAnswer = Observable.Return(Result.Success());
+        Pass(PastTheHour);
+        runner.RunDue();
+        Assert.Single(starts);
+    }
+
+    // The task's own question is never replaced by an alert, and it holds no run back.
+    [Fact]
+    public void An_open_question_stays_while_the_runs_go_on()
+    {
+        var id = Hourly();
+        Assert.True(tasks.Ask(id, "which branch?").IsSuccess);
+        var runner = Runner();
+        Pass(PastTheHour);
+        runner.RunDue();
+        Assert.Single(starts);
+
+        working.Add(id);
+        Pass(PastTheHour);
+        runner.RunDue();
+        Pass(PastTheHour);
+        runner.RunDue();
+
+        Assert.Equal("which branch?", Task(id).Question.GetValueOrDefault());
+        Assert.Single(Task(id).Comments, c => RecurringRuns.IsAlert(c.Markdown));
     }
 
     // Deskbar-reports #118: an hourly subtask whose run is still working at the next two hours. Each skipped time leaves a
@@ -124,7 +203,7 @@ public sealed class RecurringRunnerTests : IDisposable
         var id = Hourly();
         Assert.True(tasks.SetParent(id, parent).IsSuccess);
         Assert.True(tasks.Join(id, new TaskSession("s1", Folder, now, Maybe<DateTimeOffset>.None)).IsSuccess);
-        listed.Add(id);
+        working.Add(id);
         var nudges = new List<WatchNudge>();
         using var watching = tasks.WatchNudges.Subscribe(nudges.Add);
         var runner = Runner();
@@ -135,7 +214,9 @@ public sealed class RecurringRunnerTests : IDisposable
         runner.RunDue();
 
         Assert.Empty(starts);
-        var lines = Task(id).Comments.Where(c => c.ByDeskbar).ToList();
+        // One alert for the two skips (Deskbar task 91dbb922), besides the line each leaves.
+        Assert.Single(Task(id).Comments, c => RecurringRuns.IsAlert(c.Markdown));
+        var lines = Task(id).Comments.Where(c => c.ByDeskbar && !RecurringRuns.IsAlert(c.Markdown)).ToList();
         Assert.Equal(2, lines.Count);
         Assert.All(lines, line => Assert.StartsWith(RecurringRuns.OverrunPrefix, line.Markdown));
         Assert.All(lines, line => Assert.True(line.Settled.HasValue));
@@ -170,9 +251,9 @@ public sealed class RecurringRunnerTests : IDisposable
     }
 
     // A start that fails after it was sent (an untrusted folder, no Claude Code) says Claude's words in the thread and asks
-    // the question, and the task waits on it: the next occurrence starts nothing until Petre answers.
+    // the question. The next occurrence tries again (Deskbar task 91dbb922), and one that fails the same way says nothing new.
     [Fact]
-    public void A_start_that_fails_later_asks_and_the_runs_wait()
+    public void A_start_that_fails_later_asks_once_and_the_next_time_tries_again()
     {
         var id = Hourly();
         var runner = Runner();
@@ -188,7 +269,10 @@ public sealed class RecurringRunnerTests : IDisposable
         Pass(PastTheHour);
         runner.RunDue();
 
-        Assert.Single(starts);
+        Assert.Equal(2, starts.Count);
+        var said = Task(id).Comments.Count;
+        failures[1]("Workspace not trusted.");
+        Assert.Equal(said, Task(id).Comments.Count);
     }
 
     // A run whose session Claude Code listed late (LateListing) DID start, and its claim joins it when it shows up. So its
@@ -241,6 +325,23 @@ public sealed class RecurringRunnerTests : IDisposable
         Assert.True(runner.RunNow(id).IsSuccess);
 
         Assert.Equal([(id, Folder, Maybe.From("haiku"))], starts);
+    }
+
+    // Review of the branch: a held task's own times pass in silence, but the user's Wake now is them asking for the run.
+    [Fact]
+    public void Wake_now_starts_a_held_task_that_its_schedule_leaves_alone()
+    {
+        var id = Hourly();
+        Assert.True(tasks.SetStatusLine(id, ReserveStop.LimitsHeldLine).IsSuccess);
+        var runner = Runner();
+        Pass(PastTheHour);
+        runner.RunDue();
+        Assert.Empty(starts);
+        Assert.False(Task(id).Question.HasValue);
+
+        Assert.True(runner.RunNow(id, byUser: true).IsSuccess);
+
+        Assert.Single(starts);
     }
 
     // A START IN FLIGHT COUNTS AS RUNNING. Between the start and the new session's `task join` the task is still Backlog with

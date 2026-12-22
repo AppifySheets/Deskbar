@@ -696,6 +696,13 @@ public static class ManagerSession
         $"- A task that went quiet or stalls: one comment ({shim} task comment <id> -) to wake its session. If its next move is the user's, "
             + "tell it to run task ask with that move; otherwise to finish (task done once merged and deployed) or carry on. "
             + "One nudge per task a day: one that stalls again goes on the do-next list for the user instead.",
+        // Deskbar task 91dbb922: the user, of an hourly check that stopped, "if that happens, can you step up?", and on the
+        // check itself "Always end finished ones, and run now". Deskbar ends a finished or silent run by itself, so what
+        // reaches the assistant is a run that still works or a start that cannot go. This is the one case where it may end a
+        // session without being asked again, and only when the work is done or plainly stuck.
+        $"- A scheduled run that did not start: read the task ({shim} task show <id>). Deskbar already ends a finished or silent run by itself, so the last one still works or could not be ended. "
+            + $"If its result is already in the thread, or it plainly loops, end it and start the next: {shim} task end-sessions <id>, then {shim} task wake <id>, and say so in one comment there. "
+            + "If it does real work, leave it. If you cannot fix it, tell the user what blocks it.",
         "- A step that is a colleague's, not the user's: file it to their Claude with gh issue create --repo <owner/repo> --assignee <login> --label claude, "
             + "the body complete enough to act on without asking back and ending with the line <!-- deskbar:business -->. The user's own steps go on the do-next list.",
         "- Run the overview only if the wake does not tell you enough.",
@@ -752,7 +759,7 @@ public static class ManagerSession
             // Deskbar-reports #32: End and End all sessions' twin. It ends Claude processes and marks the sessions ended by
             // the user, so nothing wakes them again; only the user's word, never a tidy-up of the manager's own. Joined onto
             // this line, under the 40 line cap.
-            + "Only when the user asks for it: task end-sessions <id> [<session>] ends a task's sessions and their Claude processes, and nothing wakes them again until the user opens one.",
+            + $"Only when the user asks for it{(project is null ? "" : ", or for a scheduled run that did not start (below)")}: task end-sessions <id> [<session>] ends a task's sessions and their Claude processes, and nothing wakes them again until the user opens one.",
         // Task 56b76f4a: "when asked to do the work, manager session should create a new task for it". "You do not do the
         // tasks" (the first line) told the manager what not to do, never what to do instead, so asked-for work stalled:
         // on 2026-11-25 the user's "manager doesn't have to tell me each merge" went into the manager's memory folder,

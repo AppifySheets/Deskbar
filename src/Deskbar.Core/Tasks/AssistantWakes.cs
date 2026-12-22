@@ -95,6 +95,8 @@ public static class AssistantWakes
     static string WaitKind(TaskItem task) =>
         AskedPullRequests.AsksMerge(task) ? "asks you to merge"
         : task.QuestionIsDeploy ? "waits for a deploy"
+        // Deskbar's alert (Deskbar task 91dbb922): the briefing's own line says what the assistant may do about it.
+        : RecurringRuns.IsAlert(task.Question) || RecurringRuns.IsRepeatQuestion(task.Question) ? "a scheduled run did not start"
         : "asks a question";
 
     // The task a key is about: every key starts with the task's id in N format.
