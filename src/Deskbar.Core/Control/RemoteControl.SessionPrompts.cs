@@ -18,7 +18,8 @@ namespace Deskbar.Core.Control;
 //                    `claude-permission` notes the same detail while the Allow / Deny card is on (Registered).
 //   PreToolUse       AskUserQuestion's own question (DialogAsked) is placed the same way, with the same watch.
 //   Stop, the user's prompt, SessionEnd
-//                    the session went on, so whatever dialog question it left is settled (PromptsSettledBy).
+//                    the session went on, so whatever dialog question it left is settled (PromptsSettledBy), except an
+//                    agent's, whose dialog can wait on after the main thread's turn (Deskbar task b6865c5d).
 //
 // And one road out that is not a hook: SettlePrompts, which the app calls every five seconds, settles a question once the
 // session's transcript has moved past it (SessionPrompts.Moved, TranscriptMark): the dialog was answered, refused or
@@ -125,9 +126,12 @@ public sealed partial class RemoteControl
         // second question for the same prompt would only say it again. A plan on its card (task 8dbbaa0b) is not one of
         // those: approving a plan is a decision, so its task waits on the user with the plan's question, as it did
         // before the card, and the card is where it is answered.
-        if (type == "permission_prompt" && permissions?.Of(hook.SessionId).Any(p => !p.Request.IsPlan) == true) return blinked;
-
+        // The latest detail says which dialog this is: an agent's card can be on show beside the main thread's plan (one
+        // card per asker, PermissionDesk), and the plan's question must still go on the task.
         var detail = prompts.Detail(hook.SessionId);
+        var aboutPlan = detail.Map(d => d.Tool == SessionPrompt.PlanTool).GetValueOrDefault(false);
+        if (type == "permission_prompt" && !aboutPlan && permissions?.Of(hook.SessionId).Any(p => !p.Request.IsPlan) == true) return blinked;
+
         // Claude's multiple-choice dialog is a permission dialog in Claude Code's registry too ("Claude needs your
         // permission", measured in the 2.1.332 binary by the branch's review): its question is DialogAsked's, worded from
         // the dialog itself and settled by PostToolUse, so its Notification must not replace it (finding 1).
@@ -140,7 +144,8 @@ public sealed partial class RemoteControl
         var planOnCard = permissions?.Of(hook.SessionId).Any(q => q.Request.IsPlan) == true;
         SessionPrompt.Text(type, message, detail, planOnCard)
             .Bind(text => service.Board.TaskOf(hook.SessionId).Where(TakesDialogQuestion).Map(t => (Task: t, Text: text)))
-            .Tap(found => PlaceQuestion(service, found.Task, found.Text, hook, agent));
+            .Tap(found => PlaceQuestion(service, found.Task, found.Text, hook, agent,
+                agent.Bind(_ => prompts.DetailMark(hook.SessionId))));
         return blinked;
     }
 
@@ -157,12 +162,17 @@ public sealed partial class RemoteControl
     // too soon). The text stored is the task's own after the ask, so the later comparison is exact. AskUserQuestion's
     // PreToolUse fires before Claude Code writes the asking line, so its mark names the tool and that line does not
     // settle it (TranscriptMark's header, task 0978f3f4); a Notification's hook names no tool and its mark none.
-    void PlaceQuestion(TaskService service, TaskItem task, string text, ClaudeHookEvent hook, Maybe<string> detailAgent = default) =>
+    // An agent's dialog known from its detail keeps the detail's mark (detailMark), which names the asking call.
+    void PlaceQuestion(TaskService service, TaskItem task, string text, ClaudeHookEvent hook, Maybe<string> detailAgent = default,
+        Maybe<TranscriptMark> detailMark = default)
+    {
+        var agent = hook.AgentId.Or(detailAgent);
         service.Ask(task.Id, text, hook.SessionId)
             .Tap(() => prompts.Placed(hook.SessionId, task.Id,
                 service.Board.TaskOf(hook.SessionId).Bind(t => t.Question).GetValueOrDefault(text),
-                TranscriptMark.Take(TranscriptMark.For(hook.Transcript, hook.AgentId.Or(detailAgent)),
-                    hook.ToolName.Where(tool => tool == DialogQuestion.Tool))));
+                detailMark.Or(() => TranscriptMark.Take(TranscriptMark.For(hook.Transcript, agent),
+                    hook.ToolName.Where(tool => tool == DialogQuestion.Tool))), agent));
+    }
 
     // Whether the task's waiting question is one this session's dialog put there and has not been settled yet.
     bool PlacedOn(TaskItem task) =>
@@ -184,34 +194,31 @@ public sealed partial class RemoteControl
     // six seconds on would no longer know the dialog and would put a permission question over the dialog's own.
     void NotePermission(PermissionRequest asked, Maybe<string> transcript) =>
         prompts.Note(asked.SessionId, PromptDetail.Of(asked, tasks?.Now ?? DateTimeOffset.UtcNow),
-            TranscriptMark.Take(TranscriptMark.For(transcript, asked.AgentId), asked.IsDialog ? Maybe.From(asked.Tool) : Maybe<string>.None));
+            TranscriptMark.Of(asked, transcript));
 
-    // The session went on: its turn ended (Stop, which cannot come while a dialog waits), the user typed to it (a prompt
-    // Claude Code or Deskbar delivered does not count, SessionBriefing.FromTheUser: it may arrive while the dialog still
-    // waits), it ended, or its MCP server's request was answered. Whatever dialog question it left goes.
+    // The session went on: its turn ended (Stop, which cannot come while the main thread's own dialog waits), the user
+    // typed to it (a prompt Claude Code or Deskbar delivered does not count, SessionBriefing.FromTheUser: it may arrive
+    // while the dialog still waits), it ended, or its MCP server's request was answered. The dialog question it left goes.
+    // An agent's dialog can wait on after the main thread's turn (Deskbar task b6865c5d, QuestionsSettledBy), so an agent's
+    // question stays through a Stop, an interrupt or a prompt while its own transcript can settle it.
     void PromptsSettledBy(ClaudeHookEvent hook)
     {
         if (tasks is not { } service) return;
-        var wentOn = hook.Event switch
-        {
-            "Stop" or "SessionEnd" => true,
-            // An interrupt ended the turn as a Stop does (task 5dd21d5c, TurnInterrupted), so no dialog of it still waits.
-            // Not a subagent's own (agent_id set): stopping one subagent leaves another's dialog waiting, and the settle
-            // takes every question of the session id, whichever agent asked it.
-            "Interrupt" => !hook.FromSubagent,
-            // A subagent's prompt hook (agent_id set) is not the user typing to the session either (Deskbar-reports #34),
-            // the same rule RemoteControl.Prompted applies.
-            "UserPromptSubmit" => TheUserTyped(hook),
-            "Notification" => SessionPrompt.Settles(hook.NotificationType.GetValueOrDefault("")),
-            _ => false,
-        };
-        if (wentOn) Settle(service, prompts.Take(hook.SessionId));
+        var ended = hook.Event == "SessionEnd"
+            || hook.Event == "Notification" && SessionPrompt.Settles(hook.NotificationType.GetValueOrDefault(""));
+        if (ended) Settle(service, prompts.Take(hook.SessionId));
+        // Resumed in a new process: the old one's agents are gone and their transcripts never go on, so nothing else would
+        // settle their questions. The main thread's stays until the user's prompt or the next Stop: nobody answered it.
+        else if (AskersGone(hook)) Settle(service, prompts.AgentsGone(hook.SessionId));
+        else if (MainThreadWentOn(hook)) Settle(service, prompts.TurnWentOn(hook.SessionId));
     }
 
     // Each placement's task goes back to In progress, as `task answered` takes it, only while it still waits on that very
-    // question.
+    // question, or has it set aside (the user typed to the session while an agent's allowed command still ran): left there,
+    // the next Stop would ask about a dialog that was answered.
     void Settle(TaskService service, IReadOnlyList<SessionPrompts.Placement> placements) =>
         placements.ToList().ForEach(p => service.Board.TaskOf(p.Session)
-            .Where(t => t.Id == p.Task && t.Status == TaskStatus.WaitingOnYou && t.Question == p.Question)
+            .Where(t => t.Id == p.Task && (t.Status == TaskStatus.WaitingOnYou && t.Question == p.Question
+                || t.Status == TaskStatus.InProgress && t.QuestionSetAside == p.Question))
             .Tap(t => Resolve(service, t, p.Session)));
 }

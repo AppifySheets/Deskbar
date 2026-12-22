@@ -14,7 +14,9 @@ public sealed class RemoteControlSessionPromptTests : IDisposable
     static readonly DateTimeOffset Clock = new(2026, 11, 27, 18, 0, 0, TimeSpan.Zero);
     const string Repo = @"C:\repos\TaskSpaces";
     readonly string folder = Path.Combine(Path.GetTempPath(), "deskbar-prompt-rc-" + Guid.NewGuid().ToString("N"));
-    readonly TaskService tasks = new(new MemoryTaskStore(), () => Clock);
+    // How far the clock has moved on, for the test whose reply comes after the question.
+    TimeSpan later;
+    readonly TaskService tasks;
     readonly RemoteControl control;
     readonly string transcript;
 
@@ -27,6 +29,7 @@ public sealed class RemoteControlSessionPromptTests : IDisposable
 
     public RemoteControlSessionPromptTests()
     {
+        tasks = new(new MemoryTaskStore(), () => Clock + later);
         Directory.CreateDirectory(folder);
         transcript = Path.Combine(folder, "s1.jsonl");
         File.WriteAllText(transcript, """{"type":"user"}""" + "\n");
@@ -104,6 +107,97 @@ public sealed class RemoteControlSessionPromptTests : IDisposable
         Event(name, name == "UserPromptSubmit" ? "carry on" : null);
 
         Assert.Equal(TaskStatus.InProgress, Task().Status);
+    }
+
+    // Deskbar task b6865c5d: the main thread's Stop came half a second after an agent's PermissionRequest while the agent's
+    // dialog still waited (measured 2026-12-22). Neither the noted command nor the placed question goes with it; the
+    // agent's own transcript settles the question. Without that file only the Stop can, so it still does.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_main_threads_stop_leaves_an_agents_dialog_question(bool agentFile)
+    {
+        var agent = Path.Combine(folder, "s1", "subagents", "agent-a1.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(agent)!);
+        if (agentFile) File.WriteAllText(agent, """{"type":"assistant"}""" + "\n");
+        Hook(new
+        {
+            session_id = "s1", transcript_path = transcript, cwd = Repo, hook_event_name = "PermissionRequest", agent_id = "a1",
+            tool_name = "Bash", tool_input = new { command = "git push origin x" },
+        });
+        if (agentFile) Event("Stop");
+        Notified();
+        Assert.Equal("Allow Bash in the session: git push origin x", Task().Question.Value);
+
+        Event("Stop");
+        control.SettlePrompts();
+        Assert.Equal(agentFile ? TaskStatus.WaitingOnYou : TaskStatus.InProgress, Task().Status);
+
+        if (agentFile) File.AppendAllText(agent, """{"type":"user"}""" + "\n");
+        control.SettlePrompts();
+        Assert.Equal(TaskStatus.InProgress, Task().Status);
+    }
+
+    // An agent's dialog question on the task, its file and the hooks that placed it.
+    string AgentAsked()
+    {
+        var agent = Path.Combine(folder, "s1", "subagents", "agent-a1.jsonl");
+        Directory.CreateDirectory(Path.GetDirectoryName(agent)!);
+        File.WriteAllText(agent, """{"type":"assistant"}""" + "\n");
+        Hook(new
+        {
+            session_id = "s1", transcript_path = transcript, cwd = Repo, hook_event_name = "PermissionRequest", agent_id = "a1",
+            tool_name = "Bash", tool_input = new { command = "git push origin x" },
+        });
+        Notified();
+        Assert.Equal(TaskStatus.WaitingOnYou, Task().Status);
+        return agent;
+    }
+
+    // The terminal was closed without a SessionEnd: the resumed process has none of the old one's agents. The main
+    // thread's own question was not answered by that, so it stays for the user to see.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_resume_settles_only_the_question_of_an_agent_that_is_gone(bool ofAgent)
+    {
+        if (ofAgent) AgentAsked();
+        else Notified();
+
+        Hook(new { session_id = "s1", transcript_path = transcript, cwd = Repo, hook_event_name = "SessionStart", source = "resume" });
+
+        Assert.Equal(ofAgent ? TaskStatus.InProgress : TaskStatus.WaitingOnYou, Task().Status);
+    }
+
+    // The main thread's multiple-choice dialog returning answers nothing an agent asked.
+    [Fact]
+    public void The_main_threads_answered_dialog_leaves_an_agents_question()
+    {
+        AgentAsked();
+
+        Hook(new
+        {
+            session_id = "s1", transcript_path = transcript, cwd = Repo, hook_event_name = "PostToolUse", tool_name = "AskUserQuestion",
+            tool_input = new { questions = Array.Empty<object>() },
+        });
+
+        Assert.Equal(TaskStatus.WaitingOnYou, Task().Status);
+    }
+
+    // Set aside while the user's prompt has the session working, the question still goes once the agent's dialog is over.
+    [Fact]
+    public void An_agents_question_set_aside_goes_when_its_dialog_is_answered()
+    {
+        var agent = AgentAsked();
+        later = TimeSpan.FromMinutes(1);
+        Event("UserPromptSubmit", "carry on");
+        tasks.Stalled(new HashSet<string> { "s1" }, new HashSet<string> { "s1" });
+        Assert.True(Task().QuestionSetAside.HasValue);
+
+        File.AppendAllText(agent, """{"type":"user"}""" + "\n");
+        control.SettlePrompts();
+
+        Assert.True(Task().QuestionSetAside.HasNoValue);
     }
 
     // Review focus 4: a prompt Claude Code delivered itself (a background task finishing) may arrive while the dialog

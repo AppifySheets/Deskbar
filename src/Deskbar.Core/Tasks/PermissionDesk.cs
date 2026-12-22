@@ -31,20 +31,27 @@ namespace Deskbar.Core.Tasks;
 // says where the code is and is not). A code answers once: Answer takes the request out of the desk, so a second click,
 // or a click after the request expired or ended, finds nothing and writes nothing.
 //
-// ONE CARD PER SESSION (the review's L5). A session's newer question means its older one is settled: answered in the
-// terminal, or given up. So a registration first takes every older question of the same session off and deletes its
-// slot (Register; RemoteControl.Permission does it for a question it does not show, too), and a click can never reach a
-// hook that no longer waits on it.
+// ONE CARD PER ASKER (the review's L5, narrowed by Deskbar task b6865c5d). An asker is a session's main thread or one of
+// its agents (PermissionRequest.AgentId): each waits on one dialog at a time, so its newer question means its older one is
+// settled: answered in the terminal, or given up. So a registration first takes the asker's older question off and deletes
+// its slot (Register; RemoteControl.Permission does it for a question it does not show, too), and a click can never reach
+// a hook that no longer waits on it. It says nothing of the session's OTHER askers. Measured on 2026-12-22 with Claude
+// Code 2.1.355, in a terminal and in a background session with two agents: the second agent's PermissionRequest came
+// while the first one's dialog was still up, and the main thread's Stop came 0.2 to 0.5 s after an agent's
+// PermissionRequest with that dialog still waiting.
 //
 // EVERY WAY A QUESTION ENDS WITHOUT A CLICK deletes its slot, and a script whose slot is gone exits printing nothing:
 //   * Expire: the question has been held for HeldFor (the script's own wait less a margin, so a card never offers a
 //     click the script would no longer read), or for a dialog nothing can watch the shorter UnwatchedHeldFor;
-//   * Forget: the session ended, or the next event shows the question was settled elsewhere (in the terminal);
-//   * Register: a newer question of the same session arrived, so the older one was settled (one card per session);
+//   * Forget: the session ended, or was resumed in a new process;
+//   * TurnWentOn: the main thread's turn ended or the user typed to it, so its own question was settled elsewhere (in the
+//     terminal); an agent's question stays while its transcript can say when it is answered;
+//   * Register, AskedAgain: a newer question of the same asker arrived, so the older one was settled (one card per asker);
 //   * Keep: the session list says the session no longer waits on a permission prompt (a BACKGROUND session's question
 //     only: `claude agents` lists nothing else, see TranscriptMark);
 //   * Settle: the transcript of a session in a terminal or VS Code shows the conversation went on past the question
-//     (TranscriptMark: the tool ran or was refused, measured 2026-11-27);
+//     (TranscriptMark: the tool ran or was refused, measured 2026-11-27), and so does a background session's
+//     where the list cannot tell (several questions on show, or an agent's);
 //   * Quiet: the hook script stopped touching its heartbeat file, killed on its timeout or gone with its session's
 //     console (task ca73633d);
 //   * ReleaseAll: Deskbar exits, or the setting is turned off;
@@ -132,9 +139,9 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     /// <summary>
     /// One question on show: its slot, the request, when it arrived and until when it is offered. <c>Listed</c>: the
     /// session is a background one, which `claude agents` lists, so the list says when it stops waiting (Keep).
-    /// <c>Mark</c>: where a terminal or VS Code session's transcript stood when it asked, which says when it moved on
-    /// (Settle); null for a background session, and for one whose transcript could not be found, whose question then goes
-    /// only with its session's next event, a newer question or its expiry.
+    /// <c>Mark</c>: where the asker's transcript stood when it asked, which says when it moved on (Settle); null when that
+    /// transcript could not be found, and the question then goes only with its session's next event, a newer question of
+    /// the same asker or its expiry (a background session's by the list, too).
     /// <c>Manager</c>: the question is the manager session's (task 1e8c8b98). The manager has no task, so its card goes on
     /// the manager's page instead of a task's (OfManager); its answers are a task's answers, auto mode included (task 01e576f8).
     /// <c>RelayId</c> and <c>Host</c>: a hosted session's question (plan docs/superpowers/plans/2026-12-11-hosted-permission-
@@ -147,6 +154,13 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     {
         /// <summary>A client's copy of a question the paired server holds (no slot, no code here).</summary>
         public bool IsCopy => Host.HasValue;
+
+        /// <summary>
+        /// Whether <paramref name="request"/> comes from the asker of this question: the same session, and in it the same
+        /// agent, or the main thread for both (one card per asker, the header).
+        /// </summary>
+        public bool SameAsker(PermissionRequest request) =>
+            Request.SessionId == request.SessionId && Request.AgentId == request.AgentId;
     }
 
     readonly List<(Pending Pending, string Code)> held = [];
@@ -176,8 +190,8 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     /// <summary>
     /// A question registered under the script's slot, and the code the script must see in its answer. Refused for a
     /// slot name the script would not make, a slot that is not a folder in the desk's folder, one already registered, or
-    /// one holding anything at all (a file planted before the question was asked). Every older question of the same
-    /// session is taken off first and its slot deleted (one card per session, the header's L5). <paramref name="listed"/>
+    /// one holding anything at all (a file planted before the question was asked). The asker's older question is taken
+    /// off first and its slot deleted (one card per asker, the header's L5). <paramref name="listed"/>
     /// and <paramref name="mark"/> say how the question is watched (Pending).
     /// </summary>
     public Result<string> Register(string slot, PermissionRequest request, bool listed = true, TranscriptMark? mark = null,
@@ -189,13 +203,13 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
             .Ensure(usable => usable, $"The slot {slot} is not a fresh, empty folder of the permission box")
             .Map(_ =>
             {
-                Drop(h => !h.IsCopy && h.Request.SessionId == request.SessionId);
+                AskedAgain(request);
                 var code = RandomNumberGenerator.GetHexString(32, lowercase: true);
                 var at = now();
                 // A day when the list or a transcript can say the question was answered elsewhere, an hour for a dialog
                 // when nothing can (UnwatchedHeldFor, task 9c9dcdb0).
                 var shortened = !listed && mark is null && request.IsDialog;
-                held.Add((new Pending(slot!, request, at, at + (shortened ? UnwatchedHeldFor : HeldFor), listed, listed ? null : mark, manager, relayId), code));
+                held.Add((new Pending(slot!, request, at, at + (shortened ? UnwatchedHeldFor : HeldFor), listed, mark, manager, relayId), code));
                 Changed?.Invoke();
                 return code;
             });
@@ -389,7 +403,10 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
         Result.Try(() => new DateTimeOffset(File.GetLastWriteTimeUtc(Path.Combine(SlotPath(slot), AliveFile)), TimeSpan.Zero))
             .GetValueOrDefault(DateTimeOffset.MinValue);
 
-    /// <summary>A session's questions taken off, their slots deleted: it ended, or settled them elsewhere. True when any went.</summary>
+    /// <summary>
+    /// Every question of a session taken off, its agents' included, their slots deleted: the process that asked is gone.
+    /// True when any went.
+    /// </summary>
     /// <remarks>
     /// A client's copies are passed by (plan 2026-12-11-hosted-permission-cards, R2): the server sees the same hooks first
     /// (RemoteControl.ClaudeHook settles a hosted session's questions there before carrying the hook), ends its question,
@@ -397,6 +414,21 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     /// lived on, since a set that did not change is not sent again until the server's resend.
     /// </remarks>
     public bool Forget(string sessionId) => Drop(h => !h.IsCopy && h.Request.SessionId == sessionId);
+
+    /// <summary>
+    /// The older question of <paramref name="newer"/>'s asker taken off, its slot deleted: it asks again, so it no longer
+    /// waits on that one. The session's other askers may still wait on theirs (the header). True when it went.
+    /// </summary>
+    public bool AskedAgain(PermissionRequest newer) => Drop(h => !h.IsCopy && h.SameAsker(newer));
+
+    /// <summary>
+    /// The session's main thread went on (its turn ended, or the user typed to it): its own question is settled. An
+    /// agent's dialog can wait on through that (measured, the header), so an agent's question goes only when no transcript
+    /// mark watches it and the session list does not either (Pending.Listed): nothing else would then take it off.
+    /// True when any went.
+    /// </summary>
+    public bool TurnWentOn(string sessionId) =>
+        Drop(h => !h.IsCopy && h.Request.SessionId == sessionId && (h.Request.AgentId.HasNoValue || h.Mark is null && !h.Listed));
 
     /// <summary>
     /// After a read of the session list: the questions of sessions that no longer wait on a permission prompt taken off
@@ -407,10 +439,24 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
         Drop(h => h.Listed && h.Arrived < seenBefore && !stillAsking(h.Request.SessionId));
 
     /// <summary>
-    /// The questions of terminal and VS Code sessions whose transcript went on past the question taken off: the user
-    /// answered in the session's own dialog (TranscriptMark). True when any went.
+    /// The questions whose asker's transcript went on past them taken off: the user answered in the session's own dialog
+    /// (TranscriptMark). A terminal or VS Code session's, and a background session's where the list cannot tell (below).
+    /// True when any went.
     /// </summary>
-    public bool Settle() => Drop(h => h.Mark is { } mark && mark.MovedOn());
+    /// <remarks>
+    /// A BACKGROUND session's question is the list's to judge (Keep), but the list says "blocked" of the whole session for
+    /// as long as any of its dialogs waits (measured 2026-12-22: it still said so after one of two agents was answered),
+    /// and also after a turn that ended with a question (ClaudeAgents). So with several on show their marks judge them,
+    /// and an agent's lone question is judged by its mark too when that names the asking call. A lone question whose mark
+    /// names no call stays the list's: another call's result could pass for its answer (TranscriptMark's header).
+    /// </remarks>
+    public bool Settle()
+    {
+        // Counted before any goes, so two answered between two ticks leave together.
+        var several = held.Where(h => !h.Pending.IsCopy).GroupBy(h => h.Pending.Request.SessionId, StringComparer.Ordinal)
+            .Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet(StringComparer.Ordinal);
+        return Drop(h => h.Mark is { } mark && (!h.Listed || mark.Call.HasValue || several.Contains(h.Request.SessionId)) && mark.MovedOn());
+    }
 
     /// <summary>Every question taken off and its slot deleted: Deskbar exits, or the setting went off.</summary>
     public bool ReleaseAll()
@@ -458,7 +504,7 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     /// A starting Deskbar putting back the questions the copy before it handed over (<see cref="HandOver"/>), then sweeping
     /// every other slot (<see cref="Sweep"/>). An entry is put back only while it is still offered, its slot is a folder
     /// of the box with no answer written in it, its code is well formed, its hook's JSON reads again, and no question
-    /// already holds the slot; one per session, the newest (one card per session, the header's L5). The count put back.
+    /// already holds the slot; one per asker, the newest (one card per asker, the header's L5). The count put back.
     /// </summary>
     public int Resume(IEnumerable<PermissionHandover.Entry> entries)
     {
@@ -468,7 +514,7 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
             .Select(e => e.ToPending().Map(p => (Pending: p, e.Code)))
             .Where(h => h.HasValue && held.All(k => k.Pending.Slot != h.Value.Pending.Slot))
             .Select(h => h.Value)
-            .GroupBy(h => h.Pending.Request.SessionId, StringComparer.Ordinal)
+            .GroupBy(h => (h.Pending.Request.SessionId, h.Pending.Request.AgentId))
             .Select(g => g.MaxBy(h => h.Pending.Arrived))
             .ToList();
         held.AddRange(back);
@@ -550,14 +596,14 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
 
     /// <summary>
     /// On the client: the copies of <paramref name="host"/>'s questions made to match its set. A new one is added (one card
-    /// per session: it takes the place of the session's older question of either kind), one no longer in the set goes, and
+    /// per asker: it takes the place of that asker's older question of either kind), one no longer in the set goes, and
     /// one already held stays as it is. <paramref name="stillPaired"/> says which other hosts are still paired: their
     /// copies are theirs to change; a copy of any other host goes. Left out, every other host's copies go. True when
     /// anything changed.
     /// </summary>
     public bool Mirror(Guid host, IReadOnlyList<Copy> copies, Func<Guid, bool>? stillPaired = null)
     {
-        var wanted = copies.GroupBy(c => c.Request.SessionId, StringComparer.Ordinal).Select(g => g.Last()).ToList();
+        var wanted = copies.GroupBy(c => (c.Request.SessionId, c.Request.AgentId)).Select(g => g.Last()).ToList();
         var slots = wanted.Select(c => CopySlot(c.Id)).ToHashSet(StringComparer.Ordinal);
         // A copy of a host no longer paired goes too: it would otherwise wait out its hold, and nothing could send its
         // click. With several servers paired (docs/superpowers/specs/2026-12-12-server-first-placement-design.md), a copy of
@@ -568,7 +614,7 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
         var added = wanted.Where(c => held.All(h => h.Pending.Slot != CopySlot(c.Id))).ToList();
         added.ForEach(c =>
         {
-            Drop(h => h.Request.SessionId == c.Request.SessionId);
+            Drop(h => h.SameAsker(c.Request));
             held.Add((new Pending(CopySlot(c.Id), c.Request, at, at + c.Held, Listed: false, Mark: null, Manager: false, RelayId: c.Id, Host: host), ""));
         });
         if (added.Count > 0) Changed?.Invoke();
@@ -603,12 +649,12 @@ public sealed class PermissionDesk(string folder, Func<DateTimeOffset> now)
     }
 
     /// <summary>
-    /// On the client: a copy put back after its answer could not be sent, unless the session has another question on show
+    /// On the client: a copy put back after its answer could not be sent, unless its asker has another question on show
     /// by now or the copy's hold has run out.
     /// </summary>
     public void PutBack(Pending copy)
     {
-        if (!copy.IsCopy || now() >= copy.Until || held.Any(h => h.Pending.Request.SessionId == copy.Request.SessionId)) return;
+        if (!copy.IsCopy || now() >= copy.Until || held.Any(h => h.Pending.SameAsker(copy.Request))) return;
         held.Add((copy, ""));
         Changed?.Invoke();
     }

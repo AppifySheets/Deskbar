@@ -144,7 +144,7 @@ public partial class TasksBoardTests
         var stepping = true;
         using var r = PermissionPage(clickClock: () => stepping ? now = now.AddSeconds(1) : now);
         stepping = false;
-        // The session asks again: its newer question takes the first card's place (one card per session).
+        // The session asks again: its newer question takes the first card's place (one card per asker).
         var slot = Ask(r, "a new question");
 
         now += TimeSpan.FromMilliseconds(200);
