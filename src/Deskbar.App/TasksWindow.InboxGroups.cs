@@ -66,7 +66,7 @@ public partial class TasksWindow
         var name = place.Map(p => p.Name).GetValueOrDefault("Group");
         var head = new StackPanel { Orientation = Orientation.Horizontal };
         head.Children.Add(new Border { Child = InboxMarks.Icon(folded ? "chevR" : "chevD", 10, InboxLook.Ink3), Width = 14, VerticalAlignment = VerticalAlignment.Center });
-        head.Children.Add(Text(name.ToUpperInvariant(), 12, place.Map(p => p.Colour).GetValueOrDefault(null) ?? InboxLook.Ink2, FontWeights.Bold));
+        head.Children.Add(Text(name.ToUpperInvariant(), 12, place.Map(p => p.Colour).GetValueOrDefault(null) is { } own ? Theme.Ink(own) : InboxLook.Ink2, FontWeights.Bold));
         head.Children.Add(Text($"{run.Count}", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(7, 0, 0, 0)));
         var line = new DockPanel { LastChildFill = true };
         DockPanel.SetDock(head, Dock.Left);

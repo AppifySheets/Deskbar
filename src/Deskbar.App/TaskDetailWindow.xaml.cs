@@ -539,7 +539,7 @@ public partial class TaskDetailWindow : Window
     UIElement PlaceChip(TaskRowView row)
     {
         var fill = row.Place.Colour ?? ButtonFill;
-        var ink = row.Place.Colour is null ? DimInk : Ink;
+        var ink = row.Place.Colour is null ? DimInk : Theme.InkOn(row.Place.Colour, Ink);
         if (row.Closing) return Chip(row.Place.Name, fill, ink);
         var text = new TextBlock { Text = row.Place.Name, FontSize = 11.5, Foreground = ink };
         Button? button = null;

@@ -38,15 +38,22 @@ public class ThemePaletteTests
         Assert.Equal((0, 0xFF, 0xFF, 0xFF), ThemePalette.Paper(0, 0xFF, 0xFF, 0xFF));
     }
 
+    // Hues already dark enough to be read on white stay dark, rather than turning into a pale tint.
+    [Theory]
+    [InlineData(0x0F7B0F)] [InlineData(0x7A5C96)]
+    public void A_dark_hue_that_is_an_ink_stays_one(int ink) =>
+        Assert.True(ThemePalette.Contrast(Paper(ink), (0xFF, 0xFF, 0xFF)) >= 4.5);
+
     [Theory]
     [InlineData("""{ "Theme": "paper" }""", DeskbarTheme.Paper)]
     [InlineData("""{ "Theme": "midnight" }""", DeskbarTheme.Midnight)]
     [InlineData("""{ "Theme": "dusk" }""", DeskbarTheme.Midnight)]
     [InlineData("""{ "Theme": 3 }""", DeskbarTheme.Midnight)]
     [InlineData("{ }", DeskbarTheme.Midnight)]
-    [InlineData("not json", DeskbarTheme.Midnight)]
-    [InlineData("", DeskbarTheme.Midnight)]
-    public void The_theme_is_read_from_a_state_file_or_is_midnight(string json, DeskbarTheme expected) =>
+    [InlineData("not json", null)]
+    [InlineData("", null)]
+    [InlineData("[]", null)]
+    public void The_theme_is_read_from_a_state_file(string json, DeskbarTheme? expected) =>
         Assert.Equal(expected, ThemePalette.Peek(json));
 
     // What the app stores is what the next start reads.

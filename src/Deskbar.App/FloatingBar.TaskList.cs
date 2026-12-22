@@ -549,7 +549,8 @@ public partial class FloatingBar
     static readonly TimeSpan RepaintGrace = TimeSpan.FromMilliseconds(500);
 
     // How long a closed line stays, struck through with its "Undo" (Ruling 10).
-    internal static readonly TimeSpan UndoWindow = TimeSpan.FromSeconds(6);
+    // Worked out when asked: App's own statics read it, and a field would make this class's brushes before the theme is set.
+    internal static TimeSpan UndoWindow => TimeSpan.FromSeconds(6);
     const string NoLiveSession = "no live session";
     const string TaskDetailSeparator = " · ";
 

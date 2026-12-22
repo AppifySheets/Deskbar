@@ -352,7 +352,7 @@ internal static class WorkspaceChipMenu
                 Text = caption.Name,
                 FontSize = 10,
                 FontWeight = FontWeights.Bold,
-                Foreground = caption.Colour ?? NoneInk,
+                Foreground = caption.Colour is { } own ? Theme.Ink(own) : NoneInk,
                 Margin = new Thickness(1, atTop ? 0 : 6, 0, 2),
                 IsHitTestVisible = false,
                 Focusable = false,

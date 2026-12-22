@@ -288,6 +288,7 @@ public sealed class ScreenStrip : Window
     {
         nameText.Text = name;
         NameTag.Background = colour ?? NeutralTag;
+        nameText.Foreground = Theme.InkOn(NameTag.Background, Theme.Bright);
         this.breakOut = breakOut;
         // The tag stays; everything after it is replaced, the break-out button first when there is one.
         Row.Children.RemoveRange(1, Row.Children.Count - 1);
