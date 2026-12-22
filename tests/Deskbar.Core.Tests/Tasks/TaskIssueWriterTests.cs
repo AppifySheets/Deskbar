@@ -542,7 +542,7 @@ public sealed class TaskIssueWriterTests
         rig.Next(3);
         Assert.Equal(3, rig.GitHub.Of("edit").Count);
 
-        Assert.Equal(["Could not update the GitHub issue [shop#1](https://github.com/octo-me/shop/issues/1): HTTP 502"], rig.Lines(ids[0]));
+        Assert.Equal(["Could not update [shop issue #1](https://github.com/octo-me/shop/issues/1) on GitHub: HTTP 502"], rig.Lines(ids[0]));
         Assert.Equal("Task 1", rig.Task(ids[0]).BriefingSync.Value.Title);
     }
 
@@ -729,7 +729,7 @@ public sealed class TaskIssueWriterTests
         Assert.Equal(2, rig.GitHub.Of("state").Count);
         Assert.True(rig.Task(ids[0]).BriefingSync.Value.Finished);
         // Said once, folded: it asks nothing of the user.
-        Assert.Equal(["Could not close the GitHub issue [shop#1](https://github.com/octo-me/shop/issues/1): HTTP 502"], rig.Lines(ids[0]));
+        Assert.Equal(["Could not close [shop issue #1](https://github.com/octo-me/shop/issues/1) on GitHub: HTTP 502"], rig.Lines(ids[0]));
         Assert.All(rig.Task(ids[0]).Comments.Where(c => c.ByDeskbar), c => Assert.True(c.Settled.HasValue));
     }
 

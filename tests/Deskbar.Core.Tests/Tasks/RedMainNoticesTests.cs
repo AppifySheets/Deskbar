@@ -50,7 +50,7 @@ public sealed class RedMainNoticesTests
         var text = SessionBriefing.RedMains(notices);
         Assert.Contains("Main of appifysheets/deskbar is red (Release failed, first seen 2026-12-14 19:12 UTC: https://github.com/AppifySheets/Deskbar/actions/runs/1).", text);
         Assert.Contains($"Task {Owner.Id.ToString()[..8]} \"One main Deskbar takes labelled threads\"", text);
-        Assert.Contains("owns the fix, with [Deskbar #1312](https://github.com/AppifySheets/Deskbar/pull/1312) (CI green) open; it waits only on the user's merge.", text);
+        Assert.Contains("owns the fix, with [Deskbar PR #1312](https://github.com/AppifySheets/Deskbar/pull/1312) (CI green) open; it waits only on the user's merge.", text);
         Assert.Contains($"Do not fix that main yourself, even when your task asks why it is red: read that task (deskbar.cmd task show {Owner.Id.ToString()[..8]})", text);
         Assert.DoesNotContain(Dashes, d => text.Contains(d));
     }

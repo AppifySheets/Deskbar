@@ -459,12 +459,12 @@ public class ClaudeStartTests
         Assert.True(message.IndexOf("rename", StringComparison.Ordinal) > message.IndexOf("deskbar task join", StringComparison.Ordinal));
     }
 
-    // Deskbar task a642523f: a task made from a GitHub thread carries the thread's title behind "GH-<number>"; it is a
+    // Deskbar task a642523f: a task made from a GitHub thread carries the thread's title behind the thread's name; it is a
     // colleague's name for the work, and a rename to a few words would drop the mark, so it is never asked to shorten.
     [Fact]
     public void A_task_made_from_a_github_thread_is_not_asked_to_be_shortened()
     {
-        var title = "GH-4 Please look at why the tasks panel jumps when I open a long chat, and then fix it, and the tray too";
+        var title = "tools issue #4 Please look at why the tasks panel jumps when I open a long chat, and then fix it, and the tray too";
         var picked = new TaskIssue(new IssueLink("octo-org", "briefs", 4), IssueSide.Picked, null, false);
         var task = Task(taskId, title, Maybe<Guid>.None) with { Issues = [picked] };
 

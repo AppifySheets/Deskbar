@@ -53,7 +53,7 @@ public sealed class RedMainWaitsTests
         Assert.Equal(Css, wait.Value.Pull);
         Assert.True(wait.Value.WaitsOnMerge);
         var words = RedMainWaits.WordsOf(wait.Value);
-        Assert.Equal("Red with main · fix personalized-health #1994 waits for your merge", words);
+        Assert.Equal("Red with main · fix personalized-health PR #1994 waits for your merge", words);
         Assert.DoesNotContain(Dashes, d => words.Contains(d));
     }
 
@@ -61,7 +61,7 @@ public sealed class RedMainWaitsTests
     public void A_fix_still_running_is_named_as_open_not_as_waiting_for_the_merge()
     {
         var wait = RedMainWaits.Of(Waiter, Watch(fixChecks: HeadChecks.Pending), Board).Value;
-        Assert.Equal("Red with main · fix personalized-health #1994 is open", RedMainWaits.WordsOf(wait));
+        Assert.Equal("Red with main · fix personalized-health PR #1994 is open", RedMainWaits.WordsOf(wait));
     }
 
     [Fact]
@@ -88,7 +88,7 @@ public sealed class RedMainWaitsTests
         var wait = RedMainWaits.Of(Waiter, watch, Board);
 
         Assert.True(wait.HasValue && wait.Value.Merged);
-        Assert.Equal("Release waits on red main · fix personalized-health #1994 waits for your merge", RedMainWaits.WordsOf(wait.Value));
+        Assert.Equal("Release waits on red main · fix personalized-health PR #1994 waits for your merge", RedMainWaits.WordsOf(wait.Value));
         var done = Waiter with { Status = TaskStatus.Done };
         Assert.True(RedMainWaits.Of(done, watch, new TaskBoard([Owner, done])).HasNoValue);
         // Being marked merged repaints the board.
@@ -186,7 +186,7 @@ public sealed class RedMainWaitsTests
         };
         var wait = RedMainWaits.Of(Waiter, watch, new TaskBoard([owner, Waiter])).Value;
         Assert.False(wait.WaitsOnMerge);
-        Assert.Equal("Red with main · fix personalized-health #1994 is open", RedMainWaits.WordsOf(wait));
+        Assert.Equal("Red with main · fix personalized-health PR #1994 is open", RedMainWaits.WordsOf(wait));
     }
 
     [Fact]

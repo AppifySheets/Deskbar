@@ -298,7 +298,7 @@ public class InboxProjectsTests
         Assert.Equal("gh pr merge 792 --repo AppifySheets/stock --rebase", MergeCommands.Command(ready[0].Link));
         var text = MergeCommands.Text("AppifySheets/stock", ready, _ => Maybe<string>.None);
         Assert.StartsWith("AppifySheets/stock: 1 pull request ready to merge", text);
-        Assert.Contains("stock #792: Stock fix", text);
+        Assert.Contains("stock PR #792: Stock fix", text);
         Assert.Contains("https://github.com/AppifySheets/stock/pull/792", text);
         Assert.EndsWith("gh pr merge 792 --repo AppifySheets/stock --rebase", text);
     }

@@ -487,7 +487,7 @@ public sealed class SessionBriefingTests
         var closed = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, true)] }, Maybe<TaskItem>.None);
 
         Assert.Single(open.Trim().Split('\n'));
-        Assert.Contains("Deskbar watches briefs#3", open);
+        Assert.Contains("Deskbar watches briefs issue #3", open);
         Assert.Contains("do not poll it yourself", open);
         // Deskbar task 7137cf83: a single timed look did not read as polling to a session, so it is named.
         Assert.Contains("not even with one sleep or background command to look again later", open);
@@ -504,7 +504,7 @@ public sealed class SessionBriefingTests
         var picked = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
         var filed = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link, IssueSide.Filed, 5, false)] }, Maybe<TaskItem>.None);
 
-        Assert.Contains("briefs#3 is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging.", picked);
+        Assert.Contains("briefs issue #3 is a colleague's request, not your user's: answer it on the thread from the code and history, and ask your user with task ask before changing code, pushing, closing or merging.", picked);
         Assert.Single(picked.Trim().Split('\n'));
         Assert.DoesNotContain("colleague's request", filed);
     }
@@ -545,11 +545,11 @@ public sealed class SessionBriefingTests
         var announced = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false, Announced: true)] }, Maybe<TaskItem>.None);
         var pull = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(link with { Kind = IssueKind.PullRequest }, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
 
-        Assert.Contains($"Before anything else, comment on briefs#3 that you have started and what you understood the request to be", fresh);
+        Assert.Contains($"Before anything else, comment on briefs issue #3 that you have started and what you understood the request to be", fresh);
         Assert.Contains($"ending with the line `{TaskIssues.ExecutorMarker}`", fresh);
-        Assert.Contains("Then keep briefs#3 told where the work stands", fresh);
+        Assert.Contains("Then keep briefs issue #3 told where the work stands", fresh);
         Assert.DoesNotContain("Before anything else", announced);
-        Assert.Contains("Then keep briefs#3 told where the work stands", announced);
+        Assert.Contains("Then keep briefs issue #3 told where the work stands", announced);
         Assert.DoesNotContain("told where the work stands", pull);
         Assert.Single(fresh.Trim().Split('\n'));
     }
@@ -561,7 +561,7 @@ public sealed class SessionBriefingTests
         var issue = new IssueLink("octo-org", "briefs", 3);
         var opened = new PullRequestLink("o", "r", 7);
 
-        Assert.Contains("tell briefs#3 that the change is up for review", SessionBriefing.Opened([opened], [], null, [issue]));
+        Assert.Contains("tell briefs issue #3 that the change is up for review", SessionBriefing.Opened([opened], [], null, [issue]));
         Assert.DoesNotContain("up for review", SessionBriefing.Opened([opened], []));
         Assert.DoesNotContain("up for review", SessionBriefing.Opened([], [], [issue], [issue]));
     }
@@ -575,7 +575,7 @@ public sealed class SessionBriefingTests
         var prompt = SessionBriefing.Prompt(Sid, Task("Shop task") with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false, Withdrawn: true)] }, Maybe<TaskItem>.None);
 
         Assert.DoesNotContain("is a pull request assigned to your user", prompt);
-        Assert.Contains("briefs#3 is a pull request that was assigned to your user, but it is back in draft or no longer assigned to them", prompt);
+        Assert.Contains("briefs PR #3 is a pull request that was assigned to your user, but it is back in draft or no longer assigned to them", prompt);
         Assert.Contains("task answered", prompt);
     }
 
@@ -588,7 +588,7 @@ public sealed class SessionBriefingTests
         var link = new IssueLink("octo-org", "briefs", 3, IssueKind.PullRequest);
         var picked = SessionBriefing.Prompt(Sid, Task("Shop task") with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
 
-        Assert.Contains("briefs#3 is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise have a subagent on the strongest model you can use review its diff at high effort, and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons;", picked);
+        Assert.Contains("briefs PR #3 is a pull request assigned to your user: if the request asks a question, answer it on the thread from the code and history; otherwise have a subagent on the strongest model you can use review its diff at high effort, and tell your user with task ask what to do next (approve, ask for changes, or what to check first), with buttons;", picked);
         Assert.Contains("approving, requesting changes, changing code, pushing, closing or merging waits for their answer.", picked);
         Assert.DoesNotContain("colleague's", picked);
         Assert.Single(picked.Trim().Split('\n'));
@@ -606,10 +606,10 @@ public sealed class SessionBriefingTests
         var clickedPull = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(pull, IssueSide.Picked, 5, false, Clicked: true)] }, Maybe<TaskItem>.None);
         var clickedIssue = SessionBriefing.Prompt(Sid, task with { Issues = [new TaskIssue(issue, IssueSide.Picked, 5, false, Clicked: true)] }, Maybe<TaskItem>.None);
 
-        Assert.Contains("briefs#3 is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging.", clickedPull);
+        Assert.Contains("briefs PR #3 is a pull request your user clicked to ask its owner about: put your questions on the thread, and ask your user with task ask before changing code, pushing, closing or merging.", clickedPull);
         Assert.Contains($"end your comments with the line `{TaskIssues.AskerMarker}`", clickedPull);
         Assert.DoesNotContain("colleague's request", clickedPull);
-        Assert.Contains("briefs#4 is a colleague's request, not your user's", clickedIssue);
+        Assert.Contains("briefs issue #4 is a colleague's request, not your user's", clickedIssue);
     }
 
     // Deskbar task 6fa3e0a8: GitHub is the transport between people's Deskbars, read by Claude on each side. A prompt line
@@ -639,11 +639,11 @@ public sealed class SessionBriefingTests
         var withMarker = SessionBriefing.Prompt(Sid, made with { Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
         var plain = SessionBriefing.Prompt(Sid, Task("Shop task") with { Description = "Plain words", Issues = [new TaskIssue(link, IssueSide.Picked, 5, false)] }, Maybe<TaskItem>.None);
 
-        Assert.Contains("briefs-tasks#9 is the briefing of a colleague's Deskbar task", withMarker);
+        Assert.Contains("briefs-tasks issue #9 is the briefing of a colleague's Deskbar task", withMarker);
         Assert.Contains($"end them with the line `{TaskIssues.ExecutorMarker}`", withMarker);
         Assert.Contains("owner's session", withMarker);
         Assert.DoesNotContain("briefing of a colleague's Deskbar task", plain);
-        Assert.Contains("briefs-tasks#9 is a colleague's request", plain);
+        Assert.Contains("briefs-tasks issue #9 is a colleague's request", plain);
     }
 
     // PR comment watch (Task 5): each watched thread is named with the marker its side starts comments with. Since task
@@ -666,10 +666,10 @@ public sealed class SessionBriefingTests
         var text = SessionBriefing.Prompt(Sid, task, Maybe<TaskItem>.None);
 
         Assert.Single(text.Trim().Split('\n'));
-        Assert.Contains("Deskbar watches stock#724 (end your comments with the line `<!-- deskbar:asker -->`)", text);
-        Assert.Contains("shop#11 (end your comments with the line `<!-- deskbar:author -->`)", text);
-        Assert.Contains("shop#9 (end your comments with the line `<!-- deskbar:author -->`)", text);
-        Assert.Contains("shop#10 (end your comments with the line `<!-- deskbar:author -->`)", text);
+        Assert.Contains("Deskbar watches stock PR #724 (end your comments with the line `<!-- deskbar:asker -->`)", text);
+        Assert.Contains("shop PR #11 (end your comments with the line `<!-- deskbar:author -->`)", text);
+        Assert.Contains("shop PR #9 (end your comments with the line `<!-- deskbar:author -->`)", text);
+        Assert.Contains("shop PR #10 (end your comments with the line `<!-- deskbar:author -->`)", text);
     }
 
     // Task 384cf3ad: a task whose only thread is its own pull request, with no comment yet, is told its marker, and still
@@ -684,8 +684,8 @@ public sealed class SessionBriefingTests
         var merged = open with { Issues = [open.Issues[0] with { Closed = true }] };
         var askedClosed = open with { Issues = [open.Issues[0] with { Side = IssueSide.Asked, Closed = true }] };
 
-        Assert.Contains("shop#9 (end your comments with the line `<!-- deskbar:author -->`)", SessionBriefing.Prompt(Sid, open, Maybe<TaskItem>.None));
-        Assert.Contains("shop#9 (end your comments with the line `<!-- deskbar:author -->`)", SessionBriefing.Prompt(Sid, merged, Maybe<TaskItem>.None));
+        Assert.Contains("shop PR #9 (end your comments with the line `<!-- deskbar:author -->`)", SessionBriefing.Prompt(Sid, open, Maybe<TaskItem>.None));
+        Assert.Contains("shop PR #9 (end your comments with the line `<!-- deskbar:author -->`)", SessionBriefing.Prompt(Sid, merged, Maybe<TaskItem>.None));
         Assert.DoesNotContain("wakes you with", SessionBriefing.Prompt(Sid, askedClosed, Maybe<TaskItem>.None));
     }
 

@@ -50,13 +50,13 @@ public sealed class RepoWatchStackedTests
         var step = Waiting(board);
 
         var text = Assert.Single(step.Nudges).Text;
-        Assert.Contains("stock #826 merged into dev-web-625, not into main, so it has not shipped", text);
-        Assert.Contains("stock #819 (https://github.com/gepha-geo/stock/pull/819) takes dev-web-625 to main", text);
+        Assert.Contains("stock PR #826 merged into dev-web-625, not into main, so it has not shipped", text);
+        Assert.Contains("stock PR #819 (https://github.com/gepha-geo/stock/pull/819) takes dev-web-625 to main", text);
         Assert.DoesNotContain("follows the runs", text);
         var wait = Assert.Single(step.State.Following);
         Assert.True(wait.Waiting);
         Assert.Equal([Carrier], RepoWatch.CarriersIn(step.State, Repository));
-        Assert.Equal("Waits for stock #819 to merge", RepoWatch.RunWaitOf(step.State, id).Value.Words);
+        Assert.Equal("Waits for stock PR #819 to merge", RepoWatch.RunWaitOf(step.State, id).Value.Words);
         // Watched all the while, and no three-hour limit: the base pull request may stay open for days.
         Assert.True(RepoWatch.Watched(step.State, board.Tasks.Single(), Now));
         Assert.Same(step.State, RepoWatch.GiveUp(step.State, wait, Now.AddDays(3)).State);
@@ -75,12 +75,12 @@ public sealed class RepoWatchStackedTests
         var (board, id) = Board(Stacked);
         var step = Poll(Waiting(board).State, board, Merged(Stacked, Branch), Merged(Carrier, "main"));
 
-        Assert.Contains("merged into main and took your stock #826 with it. Deskbar follows the runs", Assert.Single(step.Nudges).Text);
+        Assert.Contains("merged into main and took your stock PR #826 with it. Deskbar follows the runs", Assert.Single(step.Nudges).Text);
         var follow = Assert.Single(step.State.Following);
         Assert.Equal(("merge819", "main", false, Stacked), (follow.MergeCommit, follow.Base, follow.Waiting, follow.Link));
 
         var done = RepoWatch.Follow(step.State, follow, [new RunFacts("Release", "https://x/1", true, "success")], Now);
-        Assert.Contains("The runs on the merge commit of stock #819 finished", Assert.Single(done.Nudges).Text);
+        Assert.Contains("The runs on the merge commit of stock PR #819 finished", Assert.Single(done.Nudges).Text);
         Assert.Empty(done.State.Following);
     }
 
@@ -90,7 +90,7 @@ public sealed class RepoWatchStackedTests
         var (board, _) = Board(Stacked);
         var step = Poll(Waiting(board).State, board, Merged(Stacked, Branch), Facts(Carrier, PullRequestState.Closed, "main"));
 
-        Assert.Contains("stock #819 (https://github.com/gepha-geo/stock/pull/819) was closed without merging", Assert.Single(step.Nudges).Text);
+        Assert.Contains("stock PR #819 (https://github.com/gepha-geo/stock/pull/819) was closed without merging", Assert.Single(step.Nudges).Text);
         Assert.Empty(step.State.Following);
     }
 
@@ -101,7 +101,7 @@ public sealed class RepoWatchStackedTests
         var (board, _) = Board(Stacked);
         var step = Poll(Waiting(board).State, board, Merged(Stacked, Branch), Merged(Carrier, "dev-web-600", OpenTaker(700)));
 
-        Assert.Contains("That is not main yet. stock #700", Assert.Single(step.Nudges).Text);
+        Assert.Contains("That is not main yet. stock PR #700", Assert.Single(step.Nudges).Text);
         Assert.Equal([Next], RepoWatch.CarriersIn(step.State, Repository));
 
         var landed = Poll(step.State, board, Merged(Stacked, Branch), Merged(Next, "main"));
@@ -118,7 +118,7 @@ public sealed class RepoWatchStackedTests
         Assert.Empty(first.Nudges);
 
         var second = Poll(first.State, board, Merged(Stacked, Branch), Merged(Carrier, "main"));
-        Assert.Contains("took your stock #826 with it", Assert.Single(second.Nudges).Text);
+        Assert.Contains("took your stock PR #826 with it", Assert.Single(second.Nudges).Text);
         Assert.Equal("merge819", Assert.Single(second.State.Following).MergeCommit);
     }
 
@@ -138,12 +138,12 @@ public sealed class RepoWatchStackedTests
         RepoWatchState Early()
         {
             var early = Poll(open, board, Merged(Stacked, Branch, OpenTaker(819)), Open(Carrier, "main"));
-            Assert.Contains("ships with stock #819, your task's own pull request", Assert.Single(early.Nudges).Text);
+            Assert.Contains("ships with stock PR #819, your task's own pull request", Assert.Single(early.Nudges).Text);
             Assert.Empty(early.State.Following);
             return early.State;
         }
 
-        Assert.Contains("stock #819 merged. Deskbar follows the runs", Assert.Single(step.Nudges).Text);
+        Assert.Contains("stock PR #819 merged. Deskbar follows the runs", Assert.Single(step.Nudges).Text);
         Assert.Equal(Carrier, Assert.Single(step.State.Following).Link);
     }
 
@@ -155,7 +155,7 @@ public sealed class RepoWatchStackedTests
         var step = Poll(Poll(RepoWatchState.Empty, board, Open(Stacked, "release")).State, board, Merged(Stacked, "release"));
 
         var text = Assert.Single(step.Nudges).Text;
-        Assert.Contains("stock #826 merged into release. Deskbar follows the runs on its merge commit", text);
+        Assert.Contains("stock PR #826 merged into release. Deskbar follows the runs on its merge commit", text);
         Assert.Contains("release is not the default branch (main)", text);
         var follow = Assert.Single(step.State.Following);
         Assert.Equal(("merge826", false), (follow.MergeCommit, follow.Waiting));
@@ -178,7 +178,7 @@ public sealed class RepoWatchStackedTests
 
         var step = Poll(waiting, board, Merged(Stacked, Branch), Merged(second, Branch), Merged(Carrier, "main"));
 
-        Assert.Contains("took your stock #826 and stock #827 with it", Assert.Single(step.Nudges).Text);
+        Assert.Contains("took your stock PR #826 and stock PR #827 with it", Assert.Single(step.Nudges).Text);
         Assert.Equal("merge819", Assert.Single(step.State.Following).MergeCommit);
     }
 

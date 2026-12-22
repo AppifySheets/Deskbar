@@ -81,7 +81,7 @@ public sealed class StuckOnTopTests
     [Fact]
     public void A_task_with_others_comes_to_the_top_and_alerts_only_while_it_waits_on_you()
     {
-        var id = Claudes("GH-4 Add the car's number", "s1");
+        var id = Claudes("tools issue #4 Add the car's number", "s1");
         Change(b => b.AddIssue(id, new IssueLink("octo-org", "briefs", 4), IssueSide.Picked, clock));
 
         var idle = Inbox().Lines.Single();

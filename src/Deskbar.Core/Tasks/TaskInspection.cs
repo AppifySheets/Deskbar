@@ -221,11 +221,11 @@ public static class TaskInspection
                 $"{Name(x.Task)}: {string.Join(", ", x.Picked.Select(i => i.Link.Label))} closed, and the task has been quiet for {Took(facts.Now - x.Task.UpdatedAt)}"));
 
     // Whether a task holds a thread: one of its issues, its own or deploy pull requests, or the thread's link or label
-    // ("repo#12", "repo #12") in its own words. Words are a hint the manager checks; the links are certain.
+    // ("repo#12", "repo #12", "repo PR #12", "repo issue #12") in its own words. Words are a hint the manager checks; the links are certain.
     static bool Holds(TaskItem task, IssueLink link) =>
         HoldsByLink(task, link)
         || Regex.IsMatch(string.Join("\n", new[] { task.Title, task.StatusLine, task.Description }),
-            $@"github\.com/{Regex.Escape(link.Owner)}/{Regex.Escape(link.Repo)}/(issues|pull)/{link.Number}(?!\d)|(?<![\w./-]){Regex.Escape(link.Repo)}\s?#{link.Number}(?!\d)",
+            $@"github\.com/{Regex.Escape(link.Owner)}/{Regex.Escape(link.Repo)}/(issues|pull)/{link.Number}(?!\d)|(?<![\w./-]){Regex.Escape(link.Repo)}\s?(?:(?:PR|issue) )?#{link.Number}(?!\d)",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     // HeldWake: one line per task (a task can have several messages held), its longest wait, a closed task's left out

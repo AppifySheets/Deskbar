@@ -433,6 +433,12 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// </summary>
     public void SeedOwnPullThreads() => CommitIfChanged(Board.SeedOwnPullThreads());
 
+    /// <summary>
+    /// Titles from before Deskbar task d7fe85a5 ("GH-12 ...") get the thread's full name (TaskBoard.NameThreadTitles). Called
+    /// once at start, right after <see cref="Load"/>; a board with none left saves nothing.
+    /// </summary>
+    public void NameThreadTitles() => CommitIfChanged(Board.NameThreadTitles());
+
     // An issue on the task (Deskbar task 4c1efc97, TaskIssues): filed by its session or picked up; one it already lists
     // saves and pulses nothing.
     // `since` is TaskBoard.AddIssue's: for a Briefing issue TaskIssueWriter adopted (final review F4) it starts the issue
@@ -515,7 +521,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         Func<string, Maybe<string>>? nameOf = null, bool reviews = false, Maybe<Guid> sharedId = default, Maybe<string> me = default) =>
         Take(thread, InboxRules.ClickedDescription(thread, nameOf), place.Workspace, Assignee.Me,
             relatedTo, Maybe<DateTimeOffset>.None, unclaimed, clicked: !unclaimed,
-            $"Made from a click on [{thread.Link.Repo} #{thread.Link.Number}]({thread.Link.Url}); press Start to start Claude on it.", reviews: unclaimed && reviews, sharedId,
+            $"Made from a click on [{thread.Link.Label}]({thread.Link.Url}); press Start to start Claude on it.", reviews: unclaimed && reviews, sharedId,
             // Deskbar task 6808d744: the thread's author is the task's person (TaskItem.People), unless it is this login.
             TaskPeople.OfTake(thread.Author, Maybe<string>.None, me, nameOf));
 
@@ -564,8 +570,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     {
         var at = now();
         var id = sharedId.Where(shared => Board.Tasks.All(t => t.Id != shared)).GetValueOrDefault(makeId);
-        // "GH-<number> " and the thread's title (InboxRules.TaskTitle, Deskbar task a642523f), so the board shows which
-        // tasks came in from GitHub. A thread with no title still gets a task: its label ("briefs#3") stands in.
+        // The thread's name and its title ("stock PR #812 Prepared downloads", InboxRules.TaskTitle), so the board shows which
+        // tasks came in from GitHub. A thread with no title still gets a task: its name alone ("briefs issue #3") stands in.
         var title = InboxRules.TaskTitle(thread);
         return Board.AddNote(title, workspace, at, id)
             .Bind(made => made.Board.Describe(made.Task.Id, description, at).Map(board => (Board: board, Id: made.Task.Id)))

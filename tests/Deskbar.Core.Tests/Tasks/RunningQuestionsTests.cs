@@ -66,11 +66,11 @@ public sealed class RunningQuestionsTests
         var task = Task(s, id);
         Assert.Equal(TaskStatus.InProgress, task.Status);
         Assert.False(task.Question.HasValue);
-        Assert.Equal("Question settled: this Deskbar runs 2.6.77, which carries [Deskbar #697](https://github.com/AppifySheets/Deskbar/pull/697).",
+        Assert.Equal("Question settled: this Deskbar runs 2.6.77, which carries [Deskbar PR #697](https://github.com/AppifySheets/Deskbar/pull/697).",
             task.Comments.Last().Markdown);
         var nudge = Assert.Single(nudges);
         Assert.Equal(id, nudge.TaskId);
-        Assert.Contains("the running Deskbar is now 2.6.77+7eadd69079, which carries Deskbar #697 (https://github.com/AppifySheets/Deskbar/pull/697)", nudge.Text);
+        Assert.Contains("the running Deskbar is now 2.6.77+7eadd69079, which carries Deskbar PR #697 (https://github.com/AppifySheets/Deskbar/pull/697)", nudge.Text);
         Assert.Contains("task deployed", nudge.Text);
     }
 
@@ -399,7 +399,7 @@ public sealed class RunningQuestionsTests
 
         Assert.Equal(TaskStatus.InProgress, Task(s, id).Status);
         var text = Assert.Single(nudges).Text;
-        Assert.Contains("That is Deskbar's part only: portal #301 (https://github.com/AppifySheets/portal/pull/301) is not reported deployed.", text);
+        Assert.Contains("That is Deskbar's part only: portal PR #301 (https://github.com/AppifySheets/portal/pull/301) is not reported deployed.", text);
         Assert.DoesNotContain("That is the deploy", text);
     }
 
@@ -465,7 +465,7 @@ public sealed class RunningQuestionsTests
         s.Arrived(Build, Facts((Pr697, Running), (Pr698, Running), (Portal, MergedNotHere)));
 
         Assert.Single(nudges);
-        Assert.Contains("carries [Deskbar #697](https://github.com/AppifySheets/Deskbar/pull/697) and [Deskbar #698](https://github.com/AppifySheets/Deskbar/pull/698).",
+        Assert.Contains("carries [Deskbar PR #697](https://github.com/AppifySheets/Deskbar/pull/697) and [Deskbar PR #698](https://github.com/AppifySheets/Deskbar/pull/698).",
             Task(s, id).Comments.Last().Markdown);
     }
 

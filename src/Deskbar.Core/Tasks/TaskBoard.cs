@@ -334,6 +334,17 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             .Aggregate(this, (board, x) => board.Replaced(x.Task with { Issues = [.. x.Task.Issues, .. x.Unwatched.Select(p => OwnThread(p, null))] }));
 
     /// <summary>
+    /// Every title that still opens with the old mark of a thread on its task ("GH-12 Role for the registry") opens with the
+    /// thread's name instead ("db-scripts issue #12 Role for the registry"; InboxRules.Renamed). Only a mark whose number is
+    /// a thread on that task counts, since only the thread knows the repository and the kind. UpdatedAt and FirstWords are
+    /// left alone: Deskbar's mark changed, not the task. Nothing to rename returns this same board.
+    /// </summary>
+    public TaskBoard NameThreadTitles() =>
+        Tasks.Select(t => (Task: t, Title: t.Issues.Select(i => InboxRules.Renamed(i.Link, t.Title)).FirstOrDefault(title => title.HasValue)))
+            .Where(x => x.Title.HasValue)
+            .Aggregate(this, (board, x) => board.Replaced(x.Task with { Title = x.Title.Value }));
+
+    /// <summary>
     /// An issue on this task (Deskbar task 4c1efc97, TaskItem.Issues): appended once, so the same issue again (in any
     /// spelling) returns this same board. Filed by the task's session, it starts at comment 0: it is new, and everything
     /// said on it from now on is news. Picked up, it starts unlooked-at: what was said before is in the description, so

@@ -72,7 +72,7 @@ public sealed class FiledIssueDoneTests
         var step = TaskIssues.Step(new TaskIssue(Issue5, IssueSide.Filed, 10, false), new IssueFacts(false, "", [Comment(11, "petre", DoneBody)]), "lika");
         Assert.True(step.Finished);
         Assert.Equal(11, step.DoneComment.Value.Id);
-        Assert.StartsWith("Done on briefs#5: Done from our side.", TaskIssues.OutcomeLine(Issue5, step));
+        Assert.StartsWith("Done on briefs issue #5: Done from our side.", TaskIssues.OutcomeLine(Issue5, step));
     }
 
     [Fact]
@@ -126,7 +126,7 @@ public sealed class FiledIssueDoneTests
 
         var nudge = Assert.Single(nudges);
         Assert.True(nudge.StartsNew);
-        Assert.StartsWith("Done on briefs#5:", nudge.Outcome);
+        Assert.StartsWith("Done on briefs issue #5:", nudge.Outcome);
         Assert.Contains("task done", nudge.Text);
         Assert.Contains("gh issue close", nudge.Text);
         Assert.Contains(TaskIssues.BusinessMarker, nudge.Text);
@@ -169,7 +169,7 @@ public sealed class FiledIssueDoneTests
 
         var nudge = Assert.Single(nudges);
         Assert.True(nudge.StartsNew);
-        Assert.Equal("briefs#5 was closed as completed by the other side", nudge.Outcome);
+        Assert.Equal("briefs issue #5 was closed as completed by the other side", nudge.Outcome);
         // The session is not told to close what is already closed.
         Assert.DoesNotContain("gh issue close", nudge.Text);
     }

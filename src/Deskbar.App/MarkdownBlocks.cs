@@ -569,7 +569,7 @@ internal static class MarkdownBlocks
         foreach (Match match in Inline.Matches(text))
         {
             if (match.Index > at) foreach (var plain in Plain(text[at..match.Index], open)) yield return plain;
-            yield return Construct(match, open);
+            yield return Construct(match, text[..match.Index], open);
             at = match.Index + match.Length;
         }
         if (at < text.Length) foreach (var plain in Plain(text[at..], open)) yield return plain;
@@ -629,7 +629,8 @@ internal static class MarkdownBlocks
         return link;
     }
 
-    static Inline Construct(Match match, Reading open)
+    // `before` is the text in front of the match, which a link's words are read against (GitHubNames.LinkText).
+    static Inline Construct(Match match, string before, Reading open)
     {
         if (match.Groups["code"].Success)
         {
@@ -663,7 +664,8 @@ internal static class MarkdownBlocks
         // holds no ], but a bare address can, and it stays the text it is, underlined by the link around it.
         if (match.Groups["link"].Success)
             return Address(match.Groups["linkUrl"].Value) is { } uri && !open.InLink
-                ? Link(Inlines(match.Groups["linkText"].Value, open.InsideLink), uri, open)
+                // A link to a GitHub thread always says whether that is an issue or a PR (Deskbar task d7fe85a5).
+                ? Link(Inlines(GitHubNames.LinkText(match.Groups["linkText"].Value, match.Groups["linkUrl"].Value, before), open.InsideLink), uri, open)
                 : new Run(match.Value);
         return Address(match.Value) is { } bare && !open.InLink ? Link([new Run(match.Value)], bare, open) : new Run(match.Value);
     }

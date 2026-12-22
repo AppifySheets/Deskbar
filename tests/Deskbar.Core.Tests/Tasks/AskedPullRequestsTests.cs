@@ -44,7 +44,7 @@ public sealed class AskedPullRequestsTests
         var link = Assert.Single(links);
         Assert.Equal(("AppifySheets", "Deskbar", 504), (link.Owner, link.Repo, link.Number));
         Assert.Equal(Url504, link.Url);
-        Assert.Equal("Deskbar #504", link.Label);
+        Assert.Equal("Deskbar PR #504", link.Label);
     }
 
     [Fact]
@@ -282,8 +282,8 @@ public sealed class AskedPullRequestsTests
 
         var note = AskedPullRequests.Note(links, facts);
 
-        Assert.Equal($"Question settled: [Deskbar #504]({Url504}) was merged and "
-            + $"[Deskbar #505]({Url505}) was closed without merging.", note);
+        Assert.Equal($"Question settled: [Deskbar PR #504]({Url504}) was merged and "
+            + $"[Deskbar PR #505]({Url505}) was closed without merging.", note);
     }
 
     // --- what gh prints (measured 2026-11-25) --------------------------------------------------------------------------
@@ -400,7 +400,7 @@ public sealed class AskedPullRequestsTests
 
         var task = watch.Tasks.Board.Tasks.Single(t => t.Id == id);
         Assert.Equal(TaskStatus.InProgress, task.Status);
-        Assert.Contains("[Deskbar #504]", task.Comments.Last().Markdown);
+        Assert.Contains("[Deskbar PR #504]", task.Comments.Last().Markdown);
     }
 
     // --- a settled question wakes its session (task ede8dbe8) -------------------------------------------------------------
@@ -423,7 +423,7 @@ public sealed class AskedPullRequestsTests
         Assert.Equal([Key504], task.PullRequests.Select(p => p.Key));
         var nudge = Assert.Single(heard);
         Assert.Equal(id, nudge.TaskId);
-        Assert.Contains("Deskbar #504", nudge.Text);
+        Assert.Contains("Deskbar PR #504", nudge.Text);
         Assert.Contains("merged", nudge.Text);
 
         // The next look finds no waiting question: nothing more is said.
@@ -447,7 +447,7 @@ public sealed class AskedPullRequestsTests
         var task = watch.Tasks.Board.Tasks.Single(t => t.Id == id);
         Assert.Equal(TaskStatus.InProgress, task.Status);
         Assert.Equal([Key504], task.PullRequests.Select(p => p.Key));
-        Assert.Contains("Deskbar #504", Assert.Single(heard).Text);
+        Assert.Contains("Deskbar PR #504", Assert.Single(heard).Text);
     }
 
     // The fallback is for merge-only questions: one that opens with merge but also asks something ("?") still waits.

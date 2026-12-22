@@ -4280,7 +4280,7 @@ public partial class TasksBoardTests
         Assert.Equal(
             ["https://github.com/AppifySheets/Deskbar/pull/490", "https://claude.ai/code/artifact/abc"],
             Links().Select(l => l.NavigateUri.AbsoluteUri));
-        Assert.Equal("Merge Deskbar #490, see https://claude.ai/code/artifact/abc. Not [this](file://server/share/x.html).",
+        Assert.Equal("Merge Deskbar PR #490, see https://claude.ai/code/artifact/abc. Not [this](file://server/share/x.html).",
             new TextRange(Detail().ContentStart, Detail().ContentEnd).Text);
 
         t.Controller.ToggleThread(id);
