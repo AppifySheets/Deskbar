@@ -1009,6 +1009,30 @@ public static partial class RepoWatch
     // the pull requests. detailsUrl / targetUrl is the page of the failed job, which the texts link.
     const string MainQuery = "defaultBranchRef { name target { oid ... on Commit { " + MainChecksFragment + " " + RecentFragment + " } } }";
 
+    // A PULL REQUEST'S OWN RUN IS NOT MAIN'S (Deskbar-reports #192, 2026-12-22). A commit's checks are those of every run
+    // on that sha, whatever started it. personalized-health's #2142 merged while its "Pull request tests" run (51036103873)
+    // still went, and its merge commit was the pull request's own head, 7035fc8f, so that run's checks sat on main's
+    // history. It failed at 10:59Z, three minutes after main's Build on the commit above, 33d75222, had passed. Its job
+    // "Tests passed" exists in the pull request workflow alone, so the head's Build did not cover it, MainOf borrowed the
+    // failure from below, and the session was told that main was red and that it owned the fix.
+    // So each check also says which event its workflow run came from, and ChecksOn leaves out those of a pull request
+    // (OfPullRequest): main is judged by the runs on main. A pass there does not count either: it is no proof that main
+    // is green. A merge queue's run (merge_group) tests the very commit main gets, so it counts, and a check no
+    // workflow made (workflowRun null: another app's) says nothing of its event and counts as before. The merge follow
+    // leaves the same runs out (RepoWatch.MainsOwn).
+    // The cost, measured 2026-12-23 on personalized-health with 20 merged pull requests: 2 points with it and without.
+    const string RunEventFragment = "checkSuite { workflowRun { event } }";
+
+    // Whether a run's event is a pull request's: pull_request, pull_request_target, pull_request_review(_comment).
+    static bool OfPullRequest(string runEvent) => runEvent.StartsWith("pull_request", StringComparison.Ordinal);
+
+    // The event of the workflow run a check belongs to; "" for a commit status or a check no workflow made.
+    static string RunEventOf(JsonElement check) =>
+        check.TryGetProperty("checkSuite", out var suite) && suite.ValueKind == JsonValueKind.Object
+        && suite.TryGetProperty("workflowRun", out var run) && run.ValueKind == JsonValueKind.Object
+            ? Text(run, "event")
+            : "";
+
     // A HEAD THAT DID NOT RUN THE BUILD (Deskbar task b2b6e226, 2026-12-18). personalized-health's Build runs only on a
     // push that touches src/ or its workflows. At 08:37:57Z the owner's red-main fix (#1749, 48b489f6) merged, and two
     // seconds later a rules-only merge (#1752, 6d89721f, .claude/skills/.../rules.md) landed on top of it. The Build on
@@ -1030,7 +1054,7 @@ public static partial class RepoWatch
     // looked through, which is accepted (it was one commit on 12-18).
     const string RecentFragment =
         "history(first: 4) { nodes { oid statusCheckRollup { contexts(first: 15) { nodes { __typename "
-        + "... on CheckRun { name status conclusion detailsUrl steps(first: 50) { nodes { conclusion } } } "
+        + "... on CheckRun { name status conclusion detailsUrl " + RunEventFragment + " steps(first: 50) { nodes { conclusion } } } "
         + "... on StatusContext { context state targetUrl } } } } } }";
 
     // A RUN THAT ABORTS ITSELF (Deskbar task 3a29edc2, problem report #85). personalized-health's Build ends a failing
@@ -1048,14 +1072,14 @@ public static partial class RepoWatch
     // checks for free, and Breaking still finds it.
     const string MainChecksFragment =
         "statusCheckRollup { contexts(first: 50) { nodes { __typename "
-        + "... on CheckRun { name status conclusion detailsUrl steps(first: 50) { nodes { conclusion } } } "
+        + "... on CheckRun { name status conclusion detailsUrl " + RunEventFragment + " steps(first: 50) { nodes { conclusion } } } "
         + "... on StatusContext { context state targetUrl } } } }";
 
     // A commit's check runs and statuses, as ChecksOn reads them: main's head above, and each merged pull request's merge
     // commit in RepoWatch.Query (report #70, Breaking).
     const string ChecksFragment =
         "statusCheckRollup { contexts(first: 50) { nodes { __typename "
-        + "... on CheckRun { name status conclusion detailsUrl } ... on StatusContext { context state targetUrl } } } }";
+        + "... on CheckRun { name status conclusion detailsUrl " + RunEventFragment + " } ... on StatusContext { context state targetUrl } } } }";
 
     /// <summary>
     /// The default branch from the repository object of the GraphQL answer (Deskbar task fdf06e82); None when the answer
@@ -1101,7 +1125,9 @@ public static partial class RepoWatch
                 .ToArray()
             : [];
 
-    static ValueList<MainCheck> ChecksOn(JsonElement commit) => CheckNodes(commit).Select(CheckOf).ToValueList();
+    // A commit's checks but a pull request's own (RunEventFragment, report #192).
+    static ValueList<MainCheck> ChecksOn(JsonElement commit) =>
+        CheckNodes(commit).Where(n => !OfPullRequest(RunEventOf(n))).Select(CheckOf).ToValueList();
 
     // The check runs and statuses in a commit's rollup, as the answer has them; none without a rollup.
     static IReadOnlyList<JsonElement> CheckNodes(JsonElement commit) =>

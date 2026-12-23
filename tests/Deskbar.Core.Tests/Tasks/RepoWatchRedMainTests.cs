@@ -1028,10 +1028,10 @@ public sealed class RepoWatchRedMainTests
     {
         var query = RepoWatch.Query([Pr1]);
         Assert.Contains("defaultBranchRef { name target { oid ... on Commit { statusCheckRollup { contexts(first: 50) { nodes { __typename "
-            + "... on CheckRun { name status conclusion detailsUrl steps(first: 50) { nodes { conclusion } } }", query);
+            + "... on CheckRun { name status conclusion detailsUrl checkSuite { workflowRun { event } } steps(first: 50) { nodes { conclusion } } }", query);
         // The commits below the head (task b2b6e226), at the size measured to keep the query at 1 point.
         Assert.Contains("history(first: 4) { nodes { oid statusCheckRollup { contexts(first: 15) { nodes { __typename "
-            + "... on CheckRun { name status conclusion detailsUrl steps(first: 50) { nodes { conclusion } } }", query);
+            + "... on CheckRun { name status conclusion detailsUrl checkSuite { workflowRun { event } } steps(first: 50) { nodes { conclusion } } }", query);
         // Two steps connections only, main's head and its history: the merge commits' checks do not ask for steps (GraphQL
         // cost 1 to 8, measured).
         Assert.Equal(2, query.Split("steps(").Length - 1);
@@ -1078,6 +1078,61 @@ public sealed class RepoWatchRedMainTests
 
         Assert.Equal([new MainCheck("tests / Tests", "https://x/tests", CheckState.Failed)], facts[0].MergeChecks);
         Assert.Equal([new MainCheck("tests / Tests", "https://x/old", CheckState.Passed)], facts[1].MergeChecks);
+    }
+
+    // --- A PULL REQUEST'S OWN RUN IS NOT MAIN'S (Deskbar-reports #192) ----------------------------------------------------
+
+    // personalized-health on 2026-12-22 at 10:59Z: #2142 merged while its "Pull request tests" run still went, and its merge
+    // commit was its own head, 7035fc8f, so the run's checks sit on main's history. The run failed after main's Build on
+    // 33d75222, the commit above, was green. "Tests passed" is a job of the pull request workflow alone, so no Build of
+    // main ever covers it. The push run's own checks on 7035fc8f were cancelled by the newer merge.
+    const string FailedPullRequestRunBelowAGreenBuild = """
+        {"data":{"repository":{
+        "p1":{"state":"MERGED","mergeable":"UNKNOWN","baseRefName":"main","baseRef":{"target":{"oid":"33d75222"}},
+        "createdAt":"2026-12-22T10:30:00Z","mergedAt":"2026-12-22T10:43:00Z","mergeCommit":{"oid":"7035fc8f","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"Tests passed","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://x/pr-gate","checkSuite":{"workflowRun":{"event":"pull_request"}}}]}}}},
+        "defaultBranchRef":{"name":"main","target":{"oid":"33d75222",
+        "statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"tests / Tests (L6.2)","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/build","checkSuite":{"workflowRun":{"event":"push"}},"steps":{"nodes":[]}}]}},
+        "history":{"nodes":[
+        {"oid":"33d75222","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"tests / Tests (L6.2)","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/build","checkSuite":{"workflowRun":{"event":"push"}},"steps":{"nodes":[]}}]}}},
+        {"oid":"7035fc8f","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"Release","status":"COMPLETED","conclusion":"CANCELLED","detailsUrl":"https://x/release","checkSuite":{"workflowRun":{"event":"push"}},"steps":{"nodes":[]}},
+        {"__typename":"CheckRun","name":"tests / Tests (L6.2)","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://x/pr-tests","checkSuite":{"workflowRun":{"event":"pull_request"}},"steps":{"nodes":[{"conclusion":"FAILURE"}]}},
+        {"__typename":"CheckRun","name":"Tests passed","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://x/pr-gate","checkSuite":{"workflowRun":{"event":"pull_request"}},"steps":{"nodes":[{"conclusion":"FAILURE"}]}}]}}}]}}}}}}
+        """;
+
+    [Fact]
+    public void AFailedPullRequestRunOnAMergedCommitIsNotARedMain()
+    {
+        var (board, _) = Board(Pr1);
+        var facts = RepoWatch.ParseRepository([Pr1], FailedPullRequestRunBelowAGreenBuild).Value;
+
+        var step = RepoWatch.Poll(RepoWatchState.Empty, board, Repository, facts, new DateTimeOffset(2026, 12, 22, 11, 0, 0, TimeSpan.Zero));
+
+        // Neither main nor the merge itself carries the pull request's checks; main's own runs stay.
+        Assert.Equal(["tests / Tests (L6.2)", "Release"], facts[0].Main.Value.Checks.Select(c => c.Name));
+        Assert.DoesNotContain(facts[0].MergeChecks, c => c.State == CheckState.Failed);
+        Assert.False(step.State.RedMains.ContainsKey(Repository));
+        Assert.DoesNotContain(step.Nudges, n => n.Text.Contains("red"));
+    }
+
+    // The same failure from a run of main's own (a push), or from a check no workflow made (workflowRun null, a bot's),
+    // still counts: only the pull request's runs are left out.
+    [Theory]
+    [InlineData("""{"workflowRun":{"event":"push"}}""")]
+    [InlineData("""{"workflowRun":{"event":"merge_group"}}""")]
+    [InlineData("""{"workflowRun":null}""")]
+    public void AFailureNotFromAPullRequestRunStillMakesMainRed(string suite)
+    {
+        var (board, _) = Board(Pr1);
+        var facts = RepoWatch.ParseRepository([Pr1],
+            FailedPullRequestRunBelowAGreenBuild.Replace("""{"workflowRun":{"event":"pull_request"}}""", suite)).Value;
+
+        var step = RepoWatch.Poll(RepoWatchState.Empty, board, Repository, facts, new DateTimeOffset(2026, 12, 22, 11, 0, 0, TimeSpan.Zero));
+
+        Assert.Equal(["Tests passed"], step.State.RedMains[Repository].Checks);
     }
 
     // --- A HEAD THAT DID NOT RUN THE BUILD (task b2b6e226) -------------------------------------------------------------
