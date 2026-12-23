@@ -5034,6 +5034,13 @@ public sealed partial class WorkspaceManager(
             ? Result.Success()
             : Result.Success().Tap(() => Persist(State with { OpenTaskWindows = windows.ToList() }));
 
+    // The undocked assistants (AppState.AssistantWindows, Deskbar task 1aae707f), written by the app's task board as one is
+    // undocked, moved, closed or docked again. A no-op when the list is the same, entry by entry.
+    public Result SaveAssistantWindows(IReadOnlyList<AssistantWindow> windows) =>
+        State.AssistantWindows.SequenceEqual(windows)
+            ? Result.Success()
+            : Result.Success().Tap(() => Persist(State with { AssistantWindows = windows.ToList() }));
+
     // OBSOLETE (a comment, not [Obsolete], because warnaserror): the floating window it served is gone and Task 6
     // stops calling it; kept only so old files load. Where the tasks window was left (AppState.TasksWindow). A no-op
     // when unchanged, so a window closed where it already was writes nothing.

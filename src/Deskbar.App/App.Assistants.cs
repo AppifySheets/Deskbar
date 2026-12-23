@@ -13,7 +13,10 @@ namespace Deskbar.App;
 // if the group comes back). They sleep: each wakes itself only when its project's tasks newly need the user
 // (ManagerActions.AssistantTick), or when he writes to it from its page or the project line's actions.
 //
-// THE ONE SHOWN: the manager page and its dock show one assistant at a time, the one last opened from a project's line
+// UNDOCKED (Deskbar task 1aae707f): an assistant can have a window of its own beside the dock, any number at once
+// (TasksBoard.Assistants.cs). Those windows name their assistant in every call (AssistantSeams, SeamsForBoard).
+//
+// THE ONE SHOWN: the manager page and its dock show one assistant at a time, the one last opened there from a project's line
 // (shownAssistant). Every seam that used to name "the manager" (the page's send, Compact, Clear, Inspect and Claude
 // buttons, the pipe's `task manager`, the page's chat and messages) goes to that one. A project's line shows its own
 // assistant's question and answer whatever is shown (TasksBoard.Inbox).
@@ -60,7 +63,38 @@ public partial class App
         });
         ids.Where(id => !assistants.ContainsKey(id)).ToList().ForEach(id => assistants[id] = makeAssistant(id));
         if (shownAssistant.HasValue && !ids.Contains(shownAssistant.Value)) shownAssistant = Maybe<Guid>.None;
+        tasksBoard?.KeepAssistantWindows(ids);
     }
+
+    // One assistant by its project, or the refusal its page shows when there is none.
+    Result WithAssistant(Guid project, Func<ManagerActions, Result> act) =>
+        assistants.TryGetValue(project, out var assistant) ? act(assistant) : Result.Failure(ClaudeActionsNotReady);
+
+    // What the board's undocked windows reach their assistants through. Each is read when it is used, since the windows a
+    // start reopens can be there before the assistants are.
+    AssistantSeams SeamsForBoard(Core.WorkspaceManager owner) => new()
+    {
+        Shown = () => shownAssistant,
+        Show = project => shownAssistant = project,
+        Name = project => owner.State.Projects.FirstOrDefault(p => p.Id == project) is { } found ? $"{found.Name} assistant" : null,
+        Record = project => owner.State.Assistants?.GetValueOrDefault(project),
+        Pending = project => assistants.TryGetValue(project, out var assistant) ? assistant.PendingPosts : [],
+        Chat = AssistantChatSource,
+        Send = (project, text, task) => WithAssistant(project, a => a.Send(text, task)),
+        Terminal = project => WithAssistant(project, a => a.Open()),
+        Compact = project => WithAssistant(project, a => a.Compact()),
+        Clear = project => WithAssistant(project, a => a.Clear()),
+        Inspect = project => WithAssistant(project, a => a.Inspect()),
+        Run = RunOnAssistant,
+        // As a click that opens it does (ManagerActions.Open): what a wake brought and its answer are read; a question stays.
+        Seen = project =>
+        {
+            if (owner.State.Assistants?.GetValueOrDefault(project) is { Unread: true } unread)
+                owner.SetAssistant(project, unread with { Unread = false });
+            ManagerQuestion.Seen(Maybe.From(owner.State.Assistants?.GetValueOrDefault(project)))
+                .Tap(record => owner.SetAssistant(project, record));
+        },
+    };
 
     void DisposeAssistants()
     {
@@ -70,14 +104,25 @@ public partial class App
     }
 
     /// <summary>
-    /// A project's assistant opened from its line: its page in the manager's dock, and today's assistant made sure of
+    /// A project's assistant opened from its line: its page in the manager's dock, or its own window while it is undocked
+    /// (Deskbar task 1aae707f), and today's assistant made sure of
     /// without a window (Open with attach false: attached to, resumed, started or claimed, as the Manager button did).
     /// </summary>
     Result OpenAssistant(Guid project)
     {
         if (!assistants.TryGetValue(project, out var assistant)) return Result.Failure(ClaudeActionsNotReady);
-        shownAssistant = project;
-        tasksBoard?.ShowManager();
+        if (tasksBoard?.ShowUndocked(project) == true)
+        {
+            // The dock keeps the assistant it shows. With the dock closed, `task manager compact` and its like mean this one.
+            if (!tasksBoard.ManagerDockOpen) shownAssistant = project;
+        }
+        else
+        {
+            // The dock may hold a voice note recorded for the assistant it shows, which must not end up in this one's box.
+            if (tasksBoard?.DockIsFreeFor(project) is { IsFailure: true } busy) return busy;
+            shownAssistant = project;
+            tasksBoard?.ShowManager();
+        }
         return assistant.Open(attach: false);
     }
 
@@ -115,10 +160,14 @@ public partial class App
     /// shown at the click, even if another is shown by then), with MergeLoop.HandOff naming, for each pull request that
     /// failed, the task that owns it, so the assistant hands it there.
     /// </summary>
-    Result RunOnAssistant(Core.Tasks.CommandToRun run)
+    Result RunOnAssistant(Core.Tasks.CommandToRun run) =>
+        shownAssistant.HasValue ? RunOnAssistant(shownAssistant.Value, run) : Result.Failure(NoAssistantShown);
+
+    // The same for one assistant, its output under its project's id, where that assistant's page looks for it.
+    Result RunOnAssistant(Guid project, Core.Tasks.CommandToRun run)
     {
-        if (ShownAssistant is not { } assistant || claudeActions is not { } actions) return Result.Failure(NoAssistantShown);
-        actions.RunOnPage(ManagerSession.PageId, assistant.Folder, run)
+        if (!assistants.TryGetValue(project, out var assistant) || claudeActions is not { } actions) return Result.Failure(ClaudeActionsNotReady);
+        actions.RunOnPage(project, assistant.Folder, run)
             .ObserveOn(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher))
             .Subscribe(
                 reply =>

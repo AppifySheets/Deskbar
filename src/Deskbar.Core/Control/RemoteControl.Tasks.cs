@@ -494,6 +494,12 @@ public sealed partial class RemoteControl
             // The task inspector on demand (task 9a61011a, the manager page's Inspect): today's manager is woken with what
             // Deskbar finds wrong across the board. Answers at once; the findings go with the next poll.
             ["manager", "inspect"] => WithSessions(c => Reply(c.InspectManager(), () => new { inspecting = true })),
+            // An assistant's page out of the dock into a window of its own, and back (Deskbar task 1aae707f, the page's Undock
+            // and Dock). The project by name or id; none, the one the app picks (the shown one, or the only undocked one).
+            ["manager", "undock"] => WithSessions(c => Reply(c.UndockManager(Maybe<Guid>.None), () => new { undocked = true })),
+            ["manager", "undock", var project] => WithSessions(c => ForProject(project, id => c.UndockManager(id), name => new { undocked = name })),
+            ["manager", "dock"] => WithSessions(c => Reply(c.DockManager(Maybe<Guid>.None), () => new { docked = true })),
+            ["manager", "dock", var project] => WithSessions(c => ForProject(project, id => c.DockManager(id), name => new { docked = name })),
             // A session line's Compact and Clear (task 3cd6deba), named by the session's full or short id as open-session.
             ["compact-session", var id, var sessionId] => WithSessions(c => TaskSessionStep(service, id, sessionId, c.CompactSession)),
             ["clear-session", var id, var sessionId] => WithSessions(c => TaskSessionStep(service, id, sessionId, c.ClearSession)),
@@ -1819,6 +1825,15 @@ public sealed record TaskSessionCommands(
 
     /// <summary>`task manager inspect` (task 9a61011a), the manager page's Inspect (ManagerActions.Inspect). The default refuses.</summary>
     public Func<Result> InspectManager { get; init; } = () => Result.Failure("The manager is not available");
+
+    /// <summary>
+    /// `task manager undock [project]` (Deskbar task 1aae707f), the assistant page's Undock: the page in a window of its own
+    /// (TasksBoard.UndockAssistant). None: the assistant the dock shows. The default refuses.
+    /// </summary>
+    public Func<Maybe<Guid>, Result> UndockManager { get; init; } = _ => Result.Failure("The manager is not available");
+
+    /// <summary>`task manager dock [project]`, an undocked page's Dock (TasksBoard.DockAssistant). The default refuses.</summary>
+    public Func<Maybe<Guid>, Result> DockManager { get; init; } = _ => Result.Failure("The manager is not available");
 
     /// <summary>
     /// `task compact-session &lt;id&gt; &lt;session&gt;` (task 3cd6deba), a session line's Compact

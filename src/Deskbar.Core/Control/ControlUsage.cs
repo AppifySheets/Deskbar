@@ -259,6 +259,13 @@ public static class ControlUsage
                 "look over every open task for what is wrong (a message held for a slot, a session stuck in a turn, merged\n"
                 + "      work left unfinished, a red main nobody fixes) and wake today's manager with the findings to act on,\n"
                 + "      as the manager page's Inspect button does; the timed sweep carries the same findings"),
+            // Deskbar task 1aae707f: the assistant page's Undock and Dock.
+            new("task", "manager undock [project]",
+                "move a project's assistant out of the docked panel into a window of its own, as the page's Undock button\n"
+                + "      does, so several can be open at once; with no project named, the one the panel shows"),
+            new("task", "manager dock [project]",
+                "put an undocked assistant back in the docked panel, as its window's Dock button does; the project's name\n"
+                + "      is needed only when several are undocked"),
             // A Claude Code session's own forms (RemoteControl.ClaudeHook.cs). --session is the session's id, which the
             // hooks' briefing hands it; every form but join, new and later acts on that session's own task. `-` in a
             // text's place reads the text from stdin (ControlArguments.WithTextInput): free text on cmd's command line

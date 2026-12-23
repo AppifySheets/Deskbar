@@ -220,18 +220,8 @@ public partial class TaskDetailWindow : Window
     /// <summary>The window's handle, made if it is not yet.</summary>
     internal nint EnsureHandle() => new WindowInteropHelper(this).EnsureHandle();
 
-    // A TILE, NOT A FLOATING WINDOW (task 4c746a42, Petre: "detail window should not hover on top, but be docked as
-    // regular windows are"). The tiler keeps every window of this process out of the grid (TasksBoard.KeptFromTiling),
-    // which is right for the bar, Manage, the dialogs and the docked panel, but left a task window floating over the
-    // tiles of a tiled workspace. A task window is an ordinary window (title bar, taskbar, Alt+Tab), so it tiles like
-    // one. The tiler asks by handle, so each task window's handle is listed here from the moment it exists until it is
-    // gone. An immutable set swapped whole, so a reader on any thread sees one consistent set without a lock.
-    static System.Collections.Immutable.ImmutableHashSet<nint> openHandles = [];
-
-    /// <summary>Whether the handle is a task window's (TasksBoard.KeptFromTiling lets these tile).</summary>
-    internal static bool IsTaskWindow(nint hwnd) => openHandles.Contains(hwnd);
-
-    // This window's own entry in openHandles, kept so OnClosed removes exactly what OnSourceInitialized added.
+    // This window's own entry among the windows that tile (OrdinaryWindow), kept so OnClosed removes exactly what
+    // OnSourceInitialized added.
     nint listedHandle;
 
     /// <summary>
@@ -274,26 +264,12 @@ public partial class TaskDetailWindow : Window
         // Listed as a task window before it is first shown, so the tiler's first look at it already lets it tile; let go
         // of once the handle is destroyed (OnClosed), so a recycled handle is never mistaken for one.
         listedHandle = hwnd;
-        System.Collections.Immutable.ImmutableInterlocked.Update(ref openHandles, set => set.Add(hwnd));
-        // The title bar in the dark, to match the window (DWMWA_USE_IMMERSIVE_DARK_MODE, Windows 11 and late Windows 10).
-        var dark = Theme.IsPaper ? 0 : 1; // light under Paper
-        _ = NativeMethods.DwmSetWindowAttribute(hwnd, DwmUseImmersiveDarkMode, ref dark, sizeof(int));
+        OrdinaryWindow.Made(hwnd);
         HwndSource.FromHwnd(hwnd)?.AddHook(Hook);
         if (placeToApply is not { } place) return;
-        var offset = cascadeBy * CascadeStep;
-        var placement = new NativeMethods.WINDOWPLACEMENT
-        {
-            length = System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>(),
-            // Normal first, and maximized after, so a maximized window still remembers the rectangle it restores to. A
-            // cascaded one opens restored: two maximized windows exactly over each other hide the first.
-            showCmd = ShowNormal,
-            rcNormalPosition = new NativeMethods.RECT
-            {
-                Left = place.Left + offset, Top = place.Top + offset, Right = place.Right + offset, Bottom = place.Bottom + offset,
-            },
-        };
-        // SetWindowPlacement also pulls a rectangle no screen holds any more (a screen since unplugged) back onto one.
-        NativeMethods.SetWindowPlacement(hwnd, ref placement);
+        // Normal first, and maximized after, so a maximized window still remembers the rectangle it restores to. A
+        // cascaded one opens restored: two maximized windows exactly over each other hide the first.
+        OrdinaryWindow.PutAt(hwnd, place, cascadeBy * CascadeStep);
         // Not for a quiet open (ShowActivated off, Deskbar task 2d3ccb8d): WPF shows a maximized window with
         // SW_SHOWMAXIMIZED, which always activates ("The OS doesn't provide support for non-activated maximized
         // windows", WPF's Window.cs), and the keyboard would leave the add box. It opens at its normal place instead.
@@ -302,16 +278,11 @@ public partial class TaskDetailWindow : Window
         if (minimizedToApply) WindowState = WindowState.Minimized;
     }
 
-    const uint DwmUseImmersiveDarkMode = 20;
-    const int ShowNormal = 1;
-    const int ShowMaximized = 3;
-    const int WmExitSizeMove = 0x0232;
-
     // A move or resize by the title bar or an edge ends with WM_EXITSIZEMOVE: the place is saved then, once, rather than
     // on every step of the drag.
     nint Hook(nint hwnd, int message, nint wParam, nint lParam, ref bool handled)
     {
-        if (message == WmExitSizeMove) SavePlace();
+        if (message == OrdinaryWindow.WmExitSizeMove) SavePlace();
         return 0;
     }
 
@@ -324,25 +295,10 @@ public partial class TaskDetailWindow : Window
     }
 
     /// <summary>
-    /// Where the window is now, as WINDOWPLACEMENT keeps it, and whether it is minimized (Deskbar task de17bc89); null
-    /// before it has a handle or while Windows reports an empty rectangle. Maximized reads true for a window minimized
-    /// from maximized too (WPF_RESTORETOMAXIMIZED), since that is what it restores to.
+    /// Where the window is now, and whether it is minimized (Deskbar task de17bc89); null before it has a handle or while
+    /// Windows reports an empty rectangle (OrdinaryWindow.PlaceOf).
     /// </summary>
-    internal (TaskWindowState Place, bool Minimized)? Place()
-    {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        if (hwnd == 0) return null;
-        var placement = new NativeMethods.WINDOWPLACEMENT { length = System.Runtime.InteropServices.Marshal.SizeOf<NativeMethods.WINDOWPLACEMENT>() };
-        if (!NativeMethods.GetWindowPlacement(hwnd, ref placement)) return null;
-        var rect = placement.rcNormalPosition;
-        if (rect.Right <= rect.Left || rect.Bottom <= rect.Top) return null;
-        var minimized = placement.showCmd == ShowMinimized;
-        var maximized = placement.showCmd == ShowMaximized || (minimized && (placement.flags & RestoreToMaximized) != 0);
-        return (new TaskWindowState(rect.Left, rect.Top, rect.Right, rect.Bottom, maximized), minimized);
-    }
-
-    const int ShowMinimized = 2;
-    const int RestoreToMaximized = 2;
+    internal (TaskWindowState Place, bool Minimized)? Place() => OrdinaryWindow.PlaceOf(new WindowInteropHelper(this).Handle);
 
     /// <summary>Activates the window where it is (no seam: the tests, or a copy with no activator).</summary>
     internal void ActivateHere()
@@ -389,8 +345,7 @@ public partial class TaskDetailWindow : Window
         DropInboxPage();
         // No longer a task window: Windows may hand this handle to another window now. The handle as it was listed,
         // since the interop helper's may already read zero while the window is being destroyed.
-        var listed = listedHandle;
-        System.Collections.Immutable.ImmutableInterlocked.Update(ref openHandles, set => set.Remove(listed));
+        OrdinaryWindow.Gone(listedHandle);
         Leaving?.Invoke();
     }
 

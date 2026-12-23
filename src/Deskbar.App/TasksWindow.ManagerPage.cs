@@ -155,6 +155,8 @@ public partial class TasksWindow
     // The page opens with the keyboard in its empty box (TasksWindow.PageFocus.cs), and one Esc still goes back from there.
     bool ManagerBack()
     {
+        // An undocked assistant is an ordinary window: Esc leaves it open, as it does a task's own window.
+        if (Undocked) return false;
         if (ManagerOnly) return CloseDockOnEscape();
         if (!managerPage || latest?.Inbox is null) return false;
         if (PageBoxKeepsEscape()) return false;
@@ -188,7 +190,7 @@ public partial class TasksWindow
         : $"|manager|{Actions?.ManagerName?.Invoke()}|{managerFrom}|{transcript?.Source.Kind}|{transcript?.Source.SessionId}|"
           + (Actions?.ManagerMessages?.Invoke() is { } messages ? $"{messages.Count}{messages.LastOrDefault()?.Id}" : "")
           + PermissionSignature(ManagerSession.PageId)
-          + $"|room:{Actions?.ManagerMakesRoom?.Invoke()}";
+          + $"|room:{Actions?.ManagerMakesRoom?.Invoke()}|undocks:{Actions?.CanUndockManager?.Invoke()}";
 
     // The page, drawn in DrawInbox's place for a task's page.
     void DrawManagerPage()
@@ -230,14 +232,21 @@ public partial class TasksWindow
     UIElement ManagerPageTop()
     {
         var first = new DockPanel { LastChildFill = true };
+        // Undocked (Deskbar task 1aae707f): Windows' title bar has the ×, and Dock stands in its place on the page.
+        if (Undocked)
+        {
+            if (Actions?.DockManager is { } dockIt) AddRight(first, DockingButton("dock", DockManagerText, dockIt, DockManagerTip));
+        }
         // In the docked window (ManagerOnly) a close × at the far right instead: there is no list to go back to.
-        if (ManagerOnly)
+        else if (ManagerOnly)
         {
             // The tooltip names Esc as the back arrow's does ("Back (Esc)"): Esc closes the panel too (CloseDockOnEscape).
             var close = GlyphButton("x", CloseManagerText, () => CloseManagerDock?.Invoke(), CloseManagerText + " (Esc)");
             close.VerticalAlignment = VerticalAlignment.Top;
             DockPanel.SetDock(close, Dock.Right);
             first.Children.Add(close);
+            if (Actions is { UndockManager: { } undockIt } && Actions.CanUndockManager?.Invoke() == true)
+                AddRight(first, DockingButton("open", UndockManagerText, undockIt, UndockManagerTip));
         }
         else
         {
@@ -299,6 +308,23 @@ public partial class TasksWindow
             BorderThickness = new Thickness(0, 0, 0, 1),
             Child = new StackPanel { Children = { first, second } },
         };
+    }
+
+    internal const string UndockManagerText = "Undock";
+    internal const string DockManagerText = "Dock";
+
+    internal const string UndockManagerTip =
+        "Undock: move this assistant to a window of its own, so another project's can open beside it";
+
+    internal const string DockManagerTip =
+        "Dock: put this assistant back in the panel beside the tasks, in place of any other there";
+
+    // Undock and Dock, the same square button in the same corner of the page.
+    Button DockingButton(string icon, string name, Action press, string tip)
+    {
+        var button = GlyphButton(icon, name, press, tip);
+        button.VerticalAlignment = VerticalAlignment.Top;
+        return button;
     }
 
     internal const string MakeRoomText = "Make room";
@@ -443,7 +469,7 @@ public partial class TasksWindow
         if (PermissionCards(ManagerSession.PageId) is { } cards) area.Children.Add(cards);
         if (ProgressFor(ManagerSession.PageId) is { } progress) area.Children.Add(progress);
         // The merge loop's Run here run (Deskbar task e9aff00f), above the box as a task page's runs are (DockBottom).
-        if (PageRunsFor(ManagerSession.PageId) is { } pageRuns) area.Children.Add(pageRuns);
+        if (PageRunsFor(ManagerRunsPage) is { } pageRuns) area.Children.Add(pageRuns);
         if (Actions?.SendToManager is not null)
         {
             var box = WithClaudeButton(ManagerClaude(), CommentBox(ManagerSession.PageId));

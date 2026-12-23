@@ -216,6 +216,11 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
   session with Duet in its title ([reports 174](https://github.com/AppifySheets/Deskbar-reports/issues/174)
   and [175](https://github.com/AppifySheets/Deskbar-reports/issues/175)). With no address set, nothing is sent.
 
+- **An assistant undocks into an ordinary window; the dock stays one** (2026-12-23, "make it possible to undock the iam.ge
+  and other assistants so i can open multiple assistants as well"). Not several docks side by side: each strip would take
+  another 640 DIP from the screen. Undocked is remembered per assistant (`AppState.AssistantWindows`) until its Dock button
+  is pressed, and an unsent message stays with the assistant it was written to. The rules are in `TasksBoard.Assistants.cs`.
+
 - **A recurring task's next run takes over from the last one** (2026-12-22, "we need hourly checks even if previous ones
   had a question or didn't end", "and i need to be alerted"). A last run that is finished, idle or silent for 30 minutes
   is ended and the new one starts; an open question stays with the user and holds nothing back. A run that is really

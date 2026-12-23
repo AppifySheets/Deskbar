@@ -133,7 +133,9 @@ public partial class TasksBoardTests
         // The MCP servers' checkbox card (Deskbar task 8495fd3e): the servers a task's card offers, and its pick. None: no card.
         Func<Guid, IReadOnlyList<string>>? mcpServers = null, Func<Guid, IReadOnlyList<string>, Result>? mcpPick = null,
         // The coalesced redraw's queue (Deskbar task 2241c4ac, TasksBoard.Coalesce.cs). None: background pulses draw at once.
-        Action<Action>? redrawLater = null)
+        Action<Action>? redrawLater = null,
+        // The project assistants (Deskbar task 1aae707f, TasksBoard.Assistants.cs). None: no Undock anywhere.
+        AssistantSeams? assistants = null)
     {
         var harness = Harness.Build();
         var minutes = 0;
@@ -188,6 +190,8 @@ public partial class TasksBoardTests
             FolderExists = folderExists ?? Directory.Exists,
             GlowingWindowsChanged = glowingChanged,
             TypeInBar = typeInBar,
+            Assistants = assistants,
+            NewAssistantWindow = NewUndocked,
         };
         if (askRepeat is not null) window.AskRepeat = askRepeat;
         return new Board { Harness = harness, Window = window, Controller = controller, Panel = panel, Tasks = tasks, Timers = timers, WentTo = went };
@@ -1628,13 +1632,13 @@ public partial class TasksBoardTests
         var hwnd = shown.EnsureHandle();
         var surface = new Deskbar.Windows.Tiling.TileSurface(w => TasksBoard.KeptFromTiling(w.Value));
 
-        Assert.True(TaskDetailWindow.IsTaskWindow(hwnd));
+        Assert.True(OrdinaryWindow.Is(hwnd));
         Assert.False(TasksBoard.KeptFromTiling(hwnd));
         Assert.True(surface.CanTile(new Deskbar.Core.Domain.WindowHandle(hwnd)));
         Assert.True(TasksBoard.KeptFromTiling(panel));
 
         shown.CloseForGood();
-        Assert.False(TaskDetailWindow.IsTaskWindow(hwnd));
+        Assert.False(OrdinaryWindow.Is(hwnd));
     });
 
     // The average colour of a bitmap's opaque pixels.

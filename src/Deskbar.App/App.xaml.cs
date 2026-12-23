@@ -1477,10 +1477,13 @@ public partial class App : Application
     // The manager page's transcript (TasksBoard.ManagerChat): the stored manager's one session, in the manager's folder,
     // running or not by the latest list, its file found as a task session's is (worktree project folders included).
     Core.Tasks.ChatSource ManagerChatSource() =>
-        ShownAssistantRecord is { } record && record.Day == DateOnly.FromDateTime(DateTime.Now) && shownAssistant.HasValue
+        shownAssistant.HasValue ? AssistantChatSource(shownAssistant.Value) : Core.Tasks.ChatSource.Nothing;
+
+    Core.Tasks.ChatSource AssistantChatSource(Guid project) =>
+        manager?.State.Assistants?.GetValueOrDefault(project) is { } record && record.Day == DateOnly.FromDateTime(DateTime.Now)
         && claudeSessions is { } sessions && claudeActions is { } actions
             ? Core.Tasks.ClaudeChatSource.Choose(
-                [new Core.Tasks.TaskSession(record.SessionId, Core.Tasks.ManagerSession.AssistantFolderIn(AppPaths.NewStateDir, shownAssistant.Value), DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None)],
+                [new Core.Tasks.TaskSession(record.SessionId, Core.Tasks.ManagerSession.AssistantFolderIn(AppPaths.NewStateDir, project), DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None)],
                 session => actions.StateOf(session.Id), sessions.TranscriptOf)
             : Core.Tasks.ChatSource.Nothing;
 
@@ -2876,6 +2879,9 @@ public partial class App : Application
                 ClearManager = () => ShownAssistant?.Clear() ?? Result.Failure(NoAssistantShown),
                 // `task manager inspect` (task 9a61011a), the twin of the manager page's Inspect (ManagerActions.Inspect).
                 InspectManager = () => ShownAssistant?.Inspect() ?? Result.Failure(NoAssistantShown),
+                // `task manager undock|dock` (Deskbar task 1aae707f), the twins of the page's Undock and Dock.
+                UndockManager = project => tasksBoard?.UndockAssistant(project) ?? Result.Failure(ClaudeActionsNotReady),
+                DockManager = project => tasksBoard?.DockAssistant(project) ?? Result.Failure(ClaudeActionsNotReady),
                 CompactSession = (task, session) => claudeActions?.CompactSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 ClearSession = (task, session) => claudeActions?.ClearSession(task, session) ?? Result.Failure(ClaudeActionsNotReady),
                 // `task remote-control` (Deskbar task c1c2d155), the twin of a session line's Phone in the task window.
@@ -2895,7 +2901,10 @@ public partial class App : Application
                 // Per assistant (step 2): its own terminal in front, or its page showing in the dock.
                 ManagerInFront = project => AssistantInFront(project, NativeMethods.GetForegroundWindow())
                     // ...or its page shows in the open tasks panel (task 6c4c067f), where the user reads the answer arrive.
-                    || (project.HasValue && project == shownAssistant && tasksBoard?.ManagerPageInFront == true),
+                    || (project.HasValue && project == shownAssistant && tasksBoard?.ManagerPageInFront == true)
+                    // ...or the user is in its own window (Deskbar task 1aae707f). Active, not only open: an ordinary window
+                    // can lie behind others or on another desktop.
+                    || (project.HasValue && tasksBoard?.AssistantWindowInFront(project.Value) == true),
                 // "The current task" in the user's message to the manager is the task open in the Inbox (task fcdf47f1,
                 // ManagerSession.OpenTaskLine). Read on the UI thread when the prompt hook arrives, like ManagerInFront.
                 InboxPage = () => tasksBoard?.OpenInboxPage ?? Maybe<Guid>.None,
@@ -5033,6 +5042,8 @@ public partial class App : Application
                 AskAssistant = AskAssistant,
                 MergeLoop = MergeLoop,
                 RunOnAssistant = RunOnAssistant,
+                // The assistants by project, for the ones in windows of their own (Deskbar task 1aae707f).
+                Assistants = SeamsForBoard(manager),
                 // A task page whose session is on its way to a server says so, not that it ran there (Deskbar task 2c5aea16).
                 // Read at each choice, since the mover is made with the remote link, after the board.
                 // The restart's target, not SessionMover.Moving: that holds the task through a move AWAY from a server too, while
@@ -5068,7 +5079,8 @@ public partial class App : Application
             // return to their places after deskbar is restarted") open again, each at its place and on its workspace,
             // without the keyboard. The Tiler, held since it started, is let go once they are back, so a tiled workspace
             // keeps the shape it had (Tiler's HELD AT START, Deskbar task 848f34a0).
-            ReleaseTilingAfterRestore(tasksBoard.RestoreWindows());
+            // The undocked assistants' windows (AppState.AssistantWindows, Deskbar task 1aae707f) come back the same way.
+            ReleaseTilingAfterRestore(tasksBoard.RestoreWindows() + tasksBoard.RestoreAssistantWindows());
 
             hotkeys = new HotkeyService(direction => switcher.Step(direction), boundSwitcher,
                 () => quickFind.Show(), boundQuickFind);

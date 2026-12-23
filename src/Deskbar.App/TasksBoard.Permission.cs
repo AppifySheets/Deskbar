@@ -34,10 +34,13 @@ public sealed partial class TasksBoard
     // ManagerSession.PageId, which no task has, and its cards are the manager session's (PermissionDesk.OfManager).
     IReadOnlyList<PermissionDesk.Pending> PermissionsOf(Guid id) =>
         permissions is not { } desk ? []
-        // The shown assistant's own cards only (step 2 of the project assistant design, review finding): every assistant
-        // registers as "the manager", so they are told apart by the session that asked.
-        : id == ManagerSession.PageId ? desk.OfManager.Where(p => ShownRecord is { } shown && p.Request.SessionId == shown.SessionId).ToList()
+        : id == ManagerSession.PageId ? AssistantPermissions(ShownRecord)
         : desk.OfTask(tasks.Board, id);
+
+    // One assistant's own cards only (step 2 of the project assistant design, review finding): every assistant registers as
+    // "the manager", so they are told apart by the session that asked.
+    IReadOnlyList<PermissionDesk.Pending> AssistantPermissions(ManagerRecord? record) =>
+        permissions is { } desk && record is not null ? desk.OfManager.Where(p => p.Request.SessionId == record.SessionId).ToList() : [];
 
     /// <summary>
     /// The mirror of a paired server's questions (Remote.HostedQuestionMirror, plan

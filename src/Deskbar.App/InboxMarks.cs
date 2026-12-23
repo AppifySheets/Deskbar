@@ -132,6 +132,8 @@ internal static class InboxMarks
         // on the front one in place of the plus, so the two items beside each other are told apart.
         ["ownWorkspace"] = [S("M4.75 4.25V3a1.25 1.25 0 0 1 1.25-1.25h7A1.25 1.25 0 0 1 14.25 3v5.5a1.25 1.25 0 0 1-1.25 1.25H12"),
             Box(1.75, 4.25, 10.25, 9.5, 1.5), Box(3.6, 6.2, 2.6, 2.4, 0.5), Box(7.4, 6.2, 2.6, 2.4, 0.5), Box(3.6, 9.8, 6.4, 2.2, 0.5)],
+        // An undocked assistant's Dock button (Deskbar task 1aae707f): a screen with a column filled at its right side.
+        ["dock"] = [Box(1.75, 2.75, 12.5, 10.5, 2), S("M9.75 2.75v10.5M11.9 5.5v5")],
         ["terminal"] = [Box(1.75, 2.75, 12.5, 10.5, 2), S("M4.5 6.2l2 1.8-2 1.8M8.5 10h3")],
         ["play"] = [S("M5 3.2v9.6L12.8 8z")],
         // The Stop button (task e58a63c4): a media player's stop, a square the size of play's triangle, beside it in meaning.

@@ -1844,7 +1844,7 @@ public partial class RemoteControlTaskTests
              // Deskbar task c1c2d155: the session line's Phone in the task window.
              "remote-control <id> [session]",
              // The manager session: the bar's Manager button's twin.
-             "manager", "manager compact", "manager clear", "manager inspect",
+             "manager", "manager compact", "manager clear", "manager inspect", "manager undock [project]", "manager dock [project]",
              // A Claude session's own forms (plan Task 8, RemoteControl.ClaudeHook.cs); `-` reads the text from stdin.
              "join <id> --session <session>", "new <title>|- --session <session>", "status-line <text>|- --session <session>",
              // The task's brief for its GitHub issue (task-issue design spec), written by the session.
@@ -1941,6 +1941,8 @@ public partial class RemoteControlTaskTests
             ClearSession = (t, session) => Done($"clear:{t.Title}:{session}"),
             CompactManager = () => Done("manager-compact"),
             ClearManager = () => Done("manager-clear"),
+            UndockManager = project => Done($"undock:{project.Map(id => id.ToString()).GetValueOrDefault("shown")}"),
+            DockManager = project => Done($"dock:{project.Map(id => id.ToString()).GetValueOrDefault("shown")}"),
             // `task remote-control` (task c1c2d155): records the session named, or "latest" for none.
             RemoteControlOn = (t, session) => Done($"remote-control:{t.Title}:{session.GetValueOrDefault("latest")}"),
             // `task start <id> --anyway` and `task hold <id>` (task baf83d68): each records its call.
@@ -1997,6 +1999,25 @@ public partial class RemoteControlTaskTests
         // A copy without the commands refuses them.
         Assert.Equal(ControlReply.Failed, Run(manager, "task", "compact-session", prefix, "884c127f").ExitCode);
         Assert.Equal(ControlReply.Failed, Run(manager, "task", "manager", "clear").ExitCode);
+    }
+
+    // Deskbar task 1aae707f: `task manager undock|dock` reach the App, with the project's id when one is named; a name no
+    // project has is refused and calls nothing.
+    [Fact]
+    public void Task_manager_undock_and_dock_name_the_project_or_none()
+    {
+        var manager = Started();
+        var commands = new FakeSessionCommands();
+        var workspace = manager.State.Workspaces[0].Id;
+        Assert.True(manager.CreateGroup("iam.ge", workspace).IsSuccess);
+        var project = manager.State.Projects.Single();
+
+        Ok(RunWith(manager, commands, "task", "manager", "undock"));
+        Ok(RunWith(manager, commands, "task", "manager", "undock", project.Name));
+        Ok(RunWith(manager, commands, "task", "manager", "dock", project.Name.ToUpperInvariant()));
+        Assert.Equal(ControlReply.Failed, RunWith(manager, commands, "task", "manager", "dock", "nobody's").ExitCode);
+
+        Assert.Equal(["undock:shown", $"undock:{project.Id}", $"dock:{project.Id}"], commands.Calls);
     }
 
     // Deskbar task 52d178d2: `task remote-control` is the user's command. From outside a session (no --caller-session)
