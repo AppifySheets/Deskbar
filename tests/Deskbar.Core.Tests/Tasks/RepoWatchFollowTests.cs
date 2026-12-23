@@ -21,6 +21,41 @@ public sealed class RepoWatchFollowTests
     static FollowStep Follow(IReadOnlyList<RunFacts> runs, TimeSpan after) =>
         RepoWatch.Follow(Following, Merge, runs, Since + after);
 
+    // A PULL REQUEST'S OWN RUN IS NOT THE MERGE'S (Deskbar-reports #192): when the merge commit is the pull request's own
+    // head, gh lists the pull request's run on it too. Its failure says nothing of main, so the follow goes on with
+    // main's runs, and it is neither waited for nor taken for a run a newer merge cancelled.
+    [Theory]
+    [InlineData("pull_request")]
+    [InlineData("pull_request_target")]
+    public void ThePullRequestsOwnRunIsNotFollowed(string pullRequestEvent)
+    {
+        RunFacts Pull(string conclusion, bool finished = true) =>
+            new("Pull request tests", "https://x/pr", finished, conclusion) { Event = pullRequestEvent };
+        var build = Done("Build", "success") with { Event = "push" };
+
+        var goesOn = Follow([Pull("failure"), Running], TimeSpan.FromMinutes(5));
+        Assert.Single(goesOn.State.Following);
+        Assert.Empty(goesOn.Nudges);
+        Assert.Empty(goesOn.Red);
+        Assert.Empty(goesOn.State.Breakers);
+
+        // Failed or still running, it does not hold the end back, and the end does not name it.
+        Assert.All([Pull("failure"), Pull("", finished: false)], pull =>
+        {
+            var done = Follow([pull, build], TimeSpan.FromMinutes(5));
+            Assert.Empty(done.Red);
+            var text = Assert.Single(done.Nudges).Text;
+            Assert.Contains("Build (", text);
+            Assert.DoesNotContain("Pull request tests", text);
+        });
+
+        // Alone, main's own runs may just not have started: the ten minutes count as for no runs at all.
+        Assert.Single(Follow([Pull("success")], TimeSpan.FromMinutes(5)).State.Following);
+        Assert.Contains("no workflow runs started", Assert.Single(Follow([Pull("success")], TimeSpan.FromMinutes(10)).Nudges).Text);
+
+        Assert.Empty(RepoWatch.Superseded([Pull("cancelled"), build]));
+    }
+
     // Review finding on task c8e6967d: a follow whose runs look keeps failing still ends after three hours.
     [Fact]
     public void GiveUpEndsTheFollowAfterThreeHoursAndNotBefore()

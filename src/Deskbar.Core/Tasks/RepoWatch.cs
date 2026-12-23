@@ -482,9 +482,14 @@ public static partial class RepoWatch
     /// needs no second look.
     /// </summary>
     public static IReadOnlyList<RunFacts> Superseded(IReadOnlyList<RunFacts> runs) =>
-        runs.Count > 0 && runs.All(r => r.Finished) && !runs.Any(Red)
-            ? runs.Where(r => r.Conclusion == "cancelled").ToArray()
+        MainsOwn(runs) is { Count: > 0 } own && own.All(r => r.Finished) && !own.Any(Red)
+            ? own.Where(r => r.Conclusion == "cancelled").ToArray()
             : [];
+
+    // The runs on a merge commit without the pull request's own (Deskbar-reports #192, RepoWatch.RedMain.cs's
+    // RunEventFragment): when the merge commit is the pull request's own head, gh lists that run on it too, and it may
+    // still be going or fail after the merge. The follow is about what main's runs do with the merge.
+    static IReadOnlyList<RunFacts> MainsOwn(IReadOnlyList<RunFacts> runs) => runs.Where(r => !OfPullRequest(r.Event)).ToArray();
 
     // The run that carries a cancelled run's commit, among the later runs the poll found (see the block above): the oldest
     // run of the same workflow and event started after it that was not cancelled too. None while every later run so far
@@ -525,9 +530,11 @@ public static partial class RepoWatch
     /// <param name="board">
     /// The board, for the red main's owner by name in a red text (task fdf06e82). Without it the text says "another task".
     /// </param>
-    public static FollowStep Follow(RepoWatchState state, FollowedMerge merge, IReadOnlyList<RunFacts> runs, DateTimeOffset now,
+    public static FollowStep Follow(RepoWatchState state, FollowedMerge merge, IReadOnlyList<RunFacts> onCommit, DateTimeOffset now,
         IReadOnlyList<string>? usedBefore = null, IReadOnlyList<RunFacts>? later = null, TaskBoard? board = null, bool mergeIsEnough = false)
     {
+        // The pull request's own runs are not the merge's (report #192, MainsOwn).
+        var runs = MainsOwn(onCommit);
         // The pull request whose merge commit it is: the one that carried a stacked merge on, when there is one.
         var label = merge.Merged.Label;
         var repository = $"{merge.Link.Owner}/{merge.Link.Repo}";
