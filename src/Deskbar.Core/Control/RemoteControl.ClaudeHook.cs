@@ -27,7 +27,7 @@ namespace Deskbar.Core.Control;
 // THE REPLY'S OUTPUT IS WHAT THE SESSION READS: Claude Code adds a SessionStart or UserPromptSubmit hook's stdout to the
 // session's context. So it is plain text (SessionBriefing), not the JSON every other command answers, and it is EMPTY
 // unless there is something for the session to know. A PostToolUse hook's plain stdout reaches no model, so the one
-// PostToolUse answer (ToolRan: PullRequestsOpened, AskEndsTurn, PlanChoice) is Claude Code's hookSpecificOutput JSON instead (MailContext). Exit 0 always, except for JSON that is not a hook's (exit 1,
+// PostToolUse answer (ToolRan: PullRequestsOpened, AskEndsTurn, CommentAnswersOnce, PlanChoice) is Claude Code's hookSpecificOutput JSON instead (MailContext). Exit 0 always, except for JSON that is not a hook's (exit 1,
 // nothing on stdout): the script turns every exit into 0 anyway, because a Stop hook that exits 2 tells Claude to keep
 // going.
 //
@@ -45,13 +45,15 @@ namespace Deskbar.Core.Control;
 //                        runs `task join <id>` if the message gives it more work. Then one line reminding the session of
 //                        its task, its open question, that it is done, or that the user closed it (SessionBriefing.Prompt).
 //   SessionEnd           the session is marked ended; its task stays open ("no live session"). Nothing to read.
-//   PostToolUse          only for a Bash or PowerShell command matching `gh pr create*` or `*task ask*` (the entries' `if` filter,
+//   PostToolUse          only for a Bash or PowerShell command matching `gh pr create*`, `*task ask*` or `*task comment*` (the entries' `if` filter,
 //                        ClaudeHooks): the pull request it opened goes on the session's own task (task e7aa49b1,
 //                        TaskPullRequests). When that task is in flight, the hook's JSON additionalContext tells the
 //                        session Deskbar watches it (task 17239085, SessionBriefing.Opened); otherwise nothing to
 //                        read. `gh issue create` the same way, and `gh pr comment` puts the pull request on as asked
 //                        (PR comment watch, PullRequestsOpened). A command matching `*task ask*` that left the session's
-//                        task waiting on the user hears EndTurnText (task 283c3505, AskEndsTurn). Also for
+//                        task waiting on the user hears EndTurnText (task 283c3505, AskEndsTurn). One matching
+//                        `*task comment*` that left the session's comment on its task hears that an answer belongs in
+//                        the closing reply instead (CommentAnswersOnce). Also for
 //                        AskUserQuestion (DialogAnswered, below), and for the Skill tool (no `if`, matched to the tool):
 //                        loading writing-plans while AppState.ClaudePlanChoiceInEffect hears PlanExecution.Text, so the
 //                        session picks the plan's execution method itself (task 1d9b2ce5, PlanChoice).
@@ -581,8 +583,8 @@ public sealed partial class RemoteControl
         || task.DeployPullRequests.Any(p => p.Key == link.Key);
 
     // POSTTOOLUSE FOR A SHELL COMMAND OR A SKILL (the entries' `if` filters and the Skill matcher, ClaudeHooks): what a
-    // `gh pr create` or `gh issue create` opened (PullRequestsOpened), whether the command asked the user (AskEndsTurn),
-    // and for a writing-plans load that the session picks the plan's execution method itself (PlanChoice), said together
+    // `gh pr create` or `gh issue create` opened (PullRequestsOpened), whether the command asked the user (AskEndsTurn)
+    // or commented on the task (CommentAnswersOnce), and for a writing-plans load that the session picks the plan's execution method itself (PlanChoice), said together
     // as one additionalContext when more than one applies, and nothing at all when none does.
     // ONE ANSWER PER TOOL CALL (Deskbar-reports #62). Deskbar registers one PostToolUse entry per command it listens for
     // (ClaudeHooks.CreatingCommands, each with its own `if` filter), all running the same script. Claude Code runs every
@@ -620,13 +622,34 @@ public sealed partial class RemoteControl
         return IsHelper(hook) ? Quiet : reply;
     }
 
-    ControlReply ToolReply(TaskService service, ClaudeHookEvent hook, bool planChoice) =>
-        new[] { PullRequestsOpened(service, hook), AskEndsTurn(service, hook), PlanChoice(hook, planChoice) }
+    ControlReply ToolReply(TaskService service, ClaudeHookEvent hook, bool planChoice)
+    {
+        var opened = PullRequestsOpened(service, hook);
+        var ask = AskEndsTurn(service, hook);
+        // Never both: the ask wants no closing reply, and the comment's words ask for one.
+        var comment = ask.HasValue ? Maybe<string>.None : CommentAnswersOnce(service, hook);
+        return new[] { opened, ask, comment, PlanChoice(hook, planChoice) }
             .Where(text => text.HasValue)
             .Select(text => text.Value)
             .ToArray() is { Length: > 0 } texts
             ? Said(MailContext(hook.Event, string.Join("\n\n", texts)))
             : Quiet;
+    }
+
+    // THE ANSWER GOES ONCE, IN THE CLOSING REPLY. A session posted its answer with `task comment` and then wrote it again
+    // as its closing reply; the page draws both (ClaudeChatStream folds no reply, on purpose), so the user read it twice.
+    // The reply is the fuller copy, so it is the one that stays: right after the command, the session hears to settle the
+    // comment if it holds the answer. Only for a comment this session itself put on its own task just now (as AskEndsTurn
+    // asks for a fresh question, so a grep that merely mentions `task comment` says nothing), and never to a subagent,
+    // whose closing reply the user does not read.
+    static Maybe<string> CommentAnswersOnce(TaskService service, ClaudeHookEvent hook) =>
+        !hook.FromSubagent && CommentAnswers.In(hook.ToolCommand)
+            ? service.Board.TaskOf(hook.SessionId)
+                .Bind(t => CommentAnswers.JustWritten(t, hook.SessionId, service.Now))
+                .Map(c => $"Your replies show in this task's chat beside your comments. If comment {c.Id} holds your answer or result, "
+                    + $"the user should read that in your closing reply instead: run `{SessionBriefing.Shim} task comment-settle {c.Id} --session {hook.SessionId}` now, "
+                    + "then write the full answer as your closing reply. If it is only a note beside your work, leave it and do not say it again in your reply.")
+            : Maybe<string>.None;
 
     // A SESSION PICKS HOW ITS PLAN RUNS (task 1d9b2ce5, PlanExecution): the writing-plans skill just loaded and the
     // setting is in effect (AppState.ClaudePlanChoiceInEffect, passed in by TaskEvent), so the session hears that it must
