@@ -281,23 +281,32 @@ public sealed class InboxRulesTests
     [Fact]
     public void Assigner_is_the_person_who_assigned_and_never_a_bot()
     {
-        Assert.False(InboxRules.AssignerOf("""{"assignee":"p","actor":"some-app","type":"Bot"}""", "p").HasValue);
-        Assert.False(InboxRules.AssignerOf("""{"assignee":"p","actor":"x[bot]","type":"User"}""", "p").HasValue);
-        Assert.False(InboxRules.AssignerOf("""{"assignee":"p","actor":"","type":"User"}""", "p").HasValue);
-        Assert.Equal(Maybe.From("ann"), InboxRules.AssignerOf("""{"assignee":"p","actor":"ann","type":"User"}""", "p"));
-        Assert.False(InboxRules.AssignerOf("""{"assignee":"someone-else","actor":"ann","type":"User"}""", "p").HasValue);
+        Assert.False(InboxRules.AssignerOf("""{"assignee":"p","assigner":"some-app","type":"Bot"}""", "p").HasValue);
+        Assert.False(InboxRules.AssignerOf("""{"assignee":"p","assigner":"x[bot]","type":"User"}""", "p").HasValue);
+        Assert.False(InboxRules.AssignerOf("""{"assignee":"p","assigner":"","type":"User"}""", "p").HasValue);
+        Assert.Equal(Maybe.From("ann"), InboxRules.AssignerOf("""{"assignee":"p","assigner":"ann","type":"User"}""", "p"));
+        Assert.False(InboxRules.AssignerOf("""{"assignee":"someone-else","assigner":"ann","type":"User"}""", "p").HasValue);
         Assert.False(InboxRules.AssignerOf("", "p").HasValue);
         // The newest assignment of the login decides: a bot re-assigning after a person does not count.
         Assert.False(InboxRules.AssignerOf("""
-            {"assignee":"p","actor":"ann","type":"User"}
-            {"assignee":"P","actor":"x[bot]","type":"Bot"}
+            {"assignee":"p","assigner":"ann","type":"User"}
+            {"assignee":"P","assigner":"x[bot]","type":"Bot"}
             """, "p").HasValue);
         // And a person re-assigning after another person is the one named.
         Assert.Equal(Maybe.From("bob"), InboxRules.AssignerOf("""
-            {"assignee":"p","actor":"x[bot]","type":"Bot"}
-            {"assignee":"p","actor":"ann","type":"User"}
-            {"assignee":"p","actor":"bob","type":"User"}
+            {"assignee":"p","assigner":"x[bot]","type":"Bot"}
+            {"assignee":"p","assigner":"ann","type":"User"}
+            {"assignee":"p","assigner":"bob","type":"User"}
             """, "p"));
+    }
+
+    // Deskbar-reports #195: on an `assigned` event GitHub's `actor` is the assignee; who assigned is `assigner`. The query
+    // runs inside gh, so no test here can run it: this one holds it to the right field.
+    [Fact]
+    public void The_assignment_query_reads_the_assigner_and_not_the_actor()
+    {
+        Assert.Contains("assigner: .assigner.login, type: .assigner.type", InboxRules.AssignJq);
+        Assert.DoesNotContain(".actor", InboxRules.AssignJq);
     }
 
     // THE HEADING OF A TASK MADE FROM A THREAD (Deskbar task a9ade916): the tracker key beside the thread's number, and the
