@@ -217,6 +217,12 @@ public partial class TasksWindow : Window
         SourceInitialized += (_, _) =>
         {
             var hwnd = new WindowInteropHelper(this).Handle;
+            // An undocked assistant is an ordinary window, in Alt+Tab like any other (TasksWindow.Undocked.cs).
+            if (Undocked)
+            {
+                MadeUndocked(hwnd);
+                return;
+            }
             NativeMethods.SetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE,
                 NativeMethods.GetWindowLongPtr(hwnd, NativeMethods.GWL_EXSTYLE) | (nint)NativeMethods.WS_EX_TOOLWINDOW);
         };
@@ -459,6 +465,23 @@ public partial class TasksWindow : Window
     // state says closed, exactly as the toolbar's × does. The WPF window itself is closed only by CloseForGood.
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
+        // An undocked assistant's window really closes, on its × and Alt+F4 too (OnClosed tells the board).
+        // Not while its box has a voice note, which would be lost with the window; the words, pictures and files are kept.
+        if (Undocked && !closingForGood && HoldsVoiceNote(Core.Tasks.ManagerSession.PageId))
+        {
+            e.Cancel = true;
+            ShowProblem(TasksBoard.VoiceNoteStops);
+            base.OnClosing(e);
+            return;
+        }
+        if (Undocked && !closingForGood)
+        {
+            // Its place as it closes, for a move no drag of the user's ended (TaskDetailWindow does the same).
+            PlaceChanged?.Invoke();
+            closingForGood = true;
+            Dismiss();
+            ageWatch.Dispose();
+        }
         if (!closingForGood)
         {
             e.Cancel = true;
@@ -531,6 +554,7 @@ public partial class TasksWindow : Window
     internal void ActivateHere()
     {
         SelfActivations++;
+        if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
         if (!Quiet) Activate();
     }
 

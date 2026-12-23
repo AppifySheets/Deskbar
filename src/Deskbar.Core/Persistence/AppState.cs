@@ -1004,6 +1004,12 @@ public sealed record AppState(
     // before this key: nothing reopens.
     public IReadOnlyList<OpenTaskWindow> OpenTaskWindows { get; init; } = [];
 
+    // The project assistants taken out of the dock into windows of their own (Deskbar task 1aae707f, "make it possible to
+    // undock the iam.ge and other assistants so i can open multiple assistants as well"). An entry means that assistant
+    // opens in its own window, at its own last place, until it is docked again; Open says whether the window is on screen,
+    // so a start reopens it. Empty in every state.json written before this key: every assistant opens in the dock.
+    public IReadOnlyList<AssistantWindow> AssistantWindows { get; init; } = [];
+
     // Whether the tasks window shows its Matrix (Covey's 2 by 2) rather than its List (Task 12, Ruling 28: "a List /
     // Matrix switch in the toolbar (remembered)"). False, the List, in every state.json written before this key.
     public bool TasksMatrix { get; init; }
@@ -1393,6 +1399,11 @@ public sealed record OpenTaskWindow(Guid Task, TaskWindowState Place, Guid? Work
 {
     public Guid? ParkedFrom { get; init; }
 }
+
+// One undocked assistant (AppState.AssistantWindows, Deskbar task 1aae707f): its project, where its window sits or last sat
+// (null until it was first placed), whether it is open, whether it is minimized, and the workspace its desktop belongs to
+// (null on an unnamed desktop, or before the shell placed it).
+public sealed record AssistantWindow(Guid Project, TaskWindowState? Place, Guid? Workspace, bool Minimized, bool Open);
 
 public sealed record TasksPanelState(bool Open, double Width)
 {

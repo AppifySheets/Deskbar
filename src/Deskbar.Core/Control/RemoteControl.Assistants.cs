@@ -29,6 +29,13 @@ public sealed partial class RemoteControl
 
     Maybe<TaskProject> ProjectById(Guid id) => manager.State.Projects.TryFirst(p => p.Id == id);
 
+    // A command about one project's assistant, the project named as `project list` names it.
+    ControlReply ForProject(string named, Func<Guid, Result> act, Func<string, object> describe) =>
+        TaskProjects.Named(manager.State.Projects, named)
+            .ToResult($"There is no project named '{named}'. `project list` lists them.")
+            .Bind(project => act(project.Id).Map(() => describe(project.Name)))
+            .Match(Success, ControlReply.Fail);
+
     // The record a caller in the manager folder reads: its project's assistant's, or the single manager's in the root.
     ManagerRecord? ManagerRecordOf(Maybe<Guid> assistant) =>
         assistant.HasValue ? manager.State.Assistants?.GetValueOrDefault(assistant.Value) : manager.State.Manager;

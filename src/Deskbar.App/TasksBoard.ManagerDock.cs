@@ -70,6 +70,7 @@ public sealed partial class TasksBoard
             ShowManagerInInbox();
             return;
         }
+        DraftsFollow(shown);
         if (!strip.IsShown) OpenManagerDock(shown, strip);
         else shown.Present(lastView ??= View());
         ManagerArrived(shown, strip);
@@ -155,6 +156,16 @@ public sealed partial class TasksBoard
     // The task named as "the current task" in a message sent from the docked manager: the page open in the tasks panel's
     // Inbox as the message goes (OpenInboxPage). The Inbox page's own sends name the page it was opened over instead.
     Guid? CurrentTaskForManager(Guid? from) => from ?? (OpenInboxPage.HasValue ? OpenInboxPage.Value : null);
+
+    // The same as the task itself, for the send.
+    Maybe<TaskItem> TaskForManager(Guid? from) =>
+        CurrentTaskForManager(from) is { } id ? tasks.Board.Tasks.TryFirst(t => t.Id == id) : Maybe<TaskItem>.None;
+
+    // An assistant's page messages: today's from its record, then the cards no record holds yet (ManagerActions.PendingPosts).
+    IReadOnlyList<ManagerMessage> MessagesOf(ManagerRecord? record, IReadOnlyList<ManagerMessage> pending) =>
+        ManagerSession.TodaysMessages(Maybe.From(record), DateOnly.FromDateTime(now().LocalDateTime), TimeZoneInfo.Local) is var stored
+            ? [.. stored, .. pending.Where(p => stored.All(m => m.Id != p.Id))]
+            : [];
 
     // The app is going: the docked window closes for good after the state says whether it was open (RestoreManager reads it).
     void ShutdownManagerDock()

@@ -49,8 +49,11 @@ public partial class TasksWindow
         RunsPage is { } page ? $"{page}:{string.Join(",", PageRuns.Shared.Of(page).Select(r => r.GetHashCode()))}" : "";
 
     // The page whose runs show: a task's page, or the assistant's (Deskbar task e9aff00f: its merge loop runs with Run
-    // here, keyed by ManagerSession.PageId), which shows while no task page is open.
-    Guid? RunsPage => inboxPage ?? (managerPage ? ManagerSession.PageId : null);
+    // here, keyed by its project's id so two assistants' pages never show each other's runs), which shows while no task page
+    // is open.
+    Guid? RunsPage => inboxPage ?? (managerPage ? ManagerRunsPage : null);
+
+    Guid ManagerRunsPage => Actions?.ManagerRunsPage?.Invoke() ?? ManagerSession.PageId;
 
     // Wired once, in the constructor: a run starting or closing on the page on show presents the view again, which draws
     // it, since PageRunsSignature changed, once any press has been released.
@@ -153,8 +156,8 @@ public partial class TasksWindow
         : ($"Exit {run.ExitCode}", InboxLook.Amber);
 
     // What an ended run did with its output, for its hover.
-    static string EndedText(PageRun run) =>
-        run.Run.Private ? "Only its exit code went back to the session." : run.Task == ManagerSession.PageId ? "Its output went to the assistant." : "Its output went back to the session as your reply.";
+    string EndedText(PageRun run) =>
+        run.Run.Private ? "Only its exit code went back to the session." : managerPage ? "Its output went to the assistant." : "Its output went back to the session as your reply.";
 
     // The command's first line, with "…" when there is more.
     static string FirstLine(string command)

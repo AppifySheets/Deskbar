@@ -885,6 +885,12 @@ The × at its top right closes it. The Claude button left of the box, the same o
 panel and opens the manager's own Claude Code window in the same place.
 `deskbar.cmd task show <id>` prints one task in full and `deskbar.cmd task manager` opens that terminal.
 
+The panel shows one project's assistant at a time. To have several open, press **Undock** beside the ×: that assistant
+moves to a window of its own, which you can resize, tile and put on any workspace, and the panel is free for the next
+one. An undocked assistant opens in its own window from then on, where you last left it, and the windows you leave open
+come back when Deskbar restarts. **Dock** in the window puts it back in the panel. `deskbar.cmd task manager undock
+[project]` and `deskbar.cmd task manager dock [project]` do the same.
+
 On a day you have opened it, Deskbar also wakes the manager when a Claude task is handed back to you because its
 session stopped without asking or finishing. It is woken at most once every half hour, never in the middle of a turn,
 and never for a question: every task's question is already on the bar. On a wake it nudges each stopped session once

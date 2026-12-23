@@ -674,17 +674,14 @@ public sealed partial class TasksBoard : IDisposable
             // they happen, as OpenManager is, since the App sets them after this constructor.
             // From the docked manager (task 71aae045) `from` is null, and the task open in the tasks panel's Inbox is named.
             SendToManager = (text, from) => ReportManager(SendToManager?.Invoke(text,
-                CurrentTaskForManager(from) is { } id ? tasks.Board.Tasks.TryFirst(t => t.Id == id) : Maybe<TaskItem>.None) ?? Result.Failure("The manager is not available.")),
+                TaskForManager(from)) ?? Result.Failure("The manager is not available.")),
             // The Claude button (once "Open in terminal") swaps the docked page for the terminal, which docks in the same slot (task 71aae045). The page
             // closes only once the terminal is on its way (review finding): a refusal leaves it open with the reason on it.
             OpenManagerTerminal = () => ReportManager(OpenManagerTerminal?.Invoke() ?? Result.Failure("The manager is not available."))
                 .Tap(HideManager),
             // Today's only (Deskbar task 76925d6c, ManagerSession.TodaysMessages): the day before's record must not fill a new day's page.
             // Deskbar task e9aff00f: with the shown assistant's cards no record holds yet (ManagerActions.PendingPosts).
-            ManagerMessages = () => ManagerSession.TodaysMessages(Maybe.From(ShownRecord),
-                    DateOnly.FromDateTime(this.now().LocalDateTime), TimeZoneInfo.Local) is var stored
-                ? [.. stored, .. (ShownPending?.Invoke() ?? []).Where(p => stored.All(m => m.Id != p.Id))]
-                : [],
+            ManagerMessages = () => MessagesOf(ShownRecord, ShownPending?.Invoke() ?? []),
             // The two menus a close can open in its place. A menu that a task window's close opened comes back here, and
             // closes that window too once the task is closed (AfterWindowMenu, see CLOSE IN A TASK WINDOW).
             StopClaudeAndClose = id => AfterWindowMenu(id, Close(id, stopClaude: true)),
@@ -714,6 +711,11 @@ public sealed partial class TasksBoard : IDisposable
             // The docked manager's "Make room" box (task 4c4a78ce): whether its panel reserves its strip or covers the windows.
             ManagerMakesRoom = () => manager.State.ManagerDockMakesRoom,
             SetManagerMakesRoom = SetManagerMakesRoom,
+            // The docked page's Undock (Deskbar task 1aae707f, TasksBoard.Assistants.cs), read when pressed: the App sets
+            // Assistants after this constructor. And which assistant's Run here runs the dock shows.
+            CanUndockManager = () => Assistants?.Shown().HasValue ?? false,
+            UndockManager = () => ReportManager(UndockAssistant()),
+            ManagerRunsPage = () => Assistants?.Shown() is { HasValue: true } project ? project.Value : ManagerSession.PageId,
             // The transcript the task's Inbox page reads Claude's messages and steps from (TasksWindow.Transcript.cs).
             TranscriptOf = transcriptOf is null ? null : ChatSourceOf,
             SubtaskParent = id => tasks.Board.SubtaskParentFor(id)
@@ -988,7 +990,10 @@ public sealed partial class TasksBoard : IDisposable
         + $"|{ShownRecord?.Messages?.Count}|{ShownRecord?.Messages?.LastOrDefault()?.Id}"
         // Every project assistant's question, answer and dot (step 2): each shows on its project's line in the Inbox.
         + "|" + string.Join(',', (manager.State.Assistants ?? new Dictionary<Guid, ManagerRecord>())
-            .Select(kv => $"{kv.Key}{kv.Value.Question}{kv.Value.Answer}{kv.Value.Unread}{kv.Value.Replying}"))
+            .Select(kv => $"{kv.Key}{kv.Value.Question}{kv.Value.Answer}{kv.Value.Unread}{kv.Value.Replying}"
+                // ...and its page's messages and session: an undocked assistant's page shows them whatever the dock shows
+                // (Deskbar task 1aae707f).
+                + $"{kv.Value.SessionId}{kv.Value.Messages?.Count}{kv.Value.Messages?.LastOrDefault()?.Id}"))
         // The projects and which are open (InboxProjects): `deskbar.cmd project` and Settings change only these, and the
         // Inbox's project lines must follow (review finding).
         + "|" + string.Join('|', manager.State.Projects.Select(p => $"{p.Id}{p.Name}{string.Join(';', p.Workspaces)}"))
@@ -1249,12 +1254,13 @@ public sealed partial class TasksBoard : IDisposable
     /// <summary>
     /// The tiling surface's "ours": Deskbar keeps its own windows out of the grid (the bar, Manage, its dialogs), and the
     /// tasks panel with them, since a docked panel is not a tile (spec "The panel window"). The floating window was the
-    /// one exception ("maybe even tile it", 2026-11-23) until it became the panel. A task window (TaskDetailWindow) is
+    /// one exception ("maybe even tile it", 2026-11-23) until it became the panel. A task window (TaskDetailWindow), and an
+    /// undocked assistant's (Deskbar task 1aae707f; OrdinaryWindow lists both), is
     /// the exception now: an ordinary window with a title bar, on the taskbar and in Alt+Tab, it tiles like any other
     /// app's window instead of floating over the grid (task 4c746a42: "should not hover on top, but be docked as regular
     /// windows are").
     /// </summary>
-    internal static bool KeptFromTiling(nint hwnd) => FloatingBar.IsOwnWindow(hwnd) && !TaskDetailWindow.IsTaskWindow(hwnd);
+    internal static bool KeptFromTiling(nint hwnd) => FloatingBar.IsOwnWindow(hwnd) && !OrdinaryWindow.Is(hwnd);
 
     /// <summary>
     /// Puts the window at the top of the z-order of its band (the topmost one, for the panel), without activating it and
@@ -1273,6 +1279,7 @@ public sealed partial class TasksBoard : IDisposable
         // Drawn records the arrangement handed over, which a held list keeps next (task 106bc422, TasksBoard.LineHold.cs).
         if (window.IsOpen) window.Present(lastView = Drawn(View()));
         RefreshManagerDock();
+        RefreshAssistantWindows();
         RefreshTaskWindows();
         // A task that asks again calls its parked window back (TasksBoard.Parking.cs, task 878ffef8); parking itself
         // waits for the minute's tick.
@@ -2787,6 +2794,7 @@ public sealed partial class TasksBoard : IDisposable
         // The open task windows listed as they are now, each on the desktop it sits on, before shutDown is set (so the
         // list is written) and before they close (Deskbar task de17bc89): the next start reopens them where they were.
         RememberOpenWindows();
+        RememberAssistantWindows(leaving: true);
         shutDown = true;
         // The Inbox page open now is kept with the panel's open flag (AppState.TasksPanel.OpenPage, Deskbar task 7328dd4f),
         // read before Dispose and the window's close below tear the page down. Restore opens it again at the next start.
@@ -2800,6 +2808,7 @@ public sealed partial class TasksBoard : IDisposable
         panel.Shutdown();
         window.CloseForGood();
         ShutdownManagerDock();
+        ShutdownAssistantWindows();
     }
 
     // --- the view ----------------------------------------------------------------------------------------------------
@@ -4504,6 +4513,18 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>The docked page's "Make room" box ticked (true) or unticked (TasksBoard.SetManagerMakesRoom). None, no box.</summary>
     public Action<bool>? SetManagerMakesRoom { get; init; }
+
+    /// <summary>The docked page's Undock button (TasksBoard.UndockAssistant, Deskbar task 1aae707f). None, no button.</summary>
+    public Action? UndockManager { get; init; }
+
+    /// <summary>Whether the docked page has an assistant to undock. None or false, no Undock button.</summary>
+    public Func<bool>? CanUndockManager { get; init; }
+
+    /// <summary>An undocked page's Dock button (TasksBoard.DockAssistant). None, no button.</summary>
+    public Action? DockManager { get; init; }
+
+    /// <summary>The id an assistant's page finds its Run here runs under (PageRuns): its project's. None, ManagerSession.PageId.</summary>
+    public Func<Guid>? ManagerRunsPage { get; init; }
 
     /// <summary>
     /// The transcript a task's Inbox page follows for Claude's messages and steps (ClaudeChatSource.Choose over the task's

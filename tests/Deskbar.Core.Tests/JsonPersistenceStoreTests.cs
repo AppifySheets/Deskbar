@@ -448,6 +448,29 @@ public sealed class JsonPersistenceStoreTests : IDisposable
         Assert.Equal(1, pulses);
     }
 
+    // The undocked assistants (AppState.AssistantWindows, Deskbar task 1aae707f): the round trip, a closed one with no
+    // place included; the same list again writes nothing.
+    [Fact]
+    public void The_undocked_assistants_survive_a_save_and_load()
+    {
+        var store = new JsonPersistenceStore(dir);
+        var manager = new WorkspaceManager(new FakeDesktops(), new FakeMonitor(), new FakeTitles(), store);
+        Assert.True(manager.Start().IsSuccess);
+        Assert.Empty(manager.State.AssistantWindows);
+        var pulses = 0;
+        using var pulse = manager.StateChanged.Subscribe(_ => pulses++);
+        IReadOnlyList<AssistantWindow> undocked =
+        [
+            new(Guid.NewGuid(), new TaskWindowState(10, 20, 810, 620, Maximized: true), Guid.NewGuid(), Minimized: true, Open: true),
+            new(Guid.NewGuid(), null, null, Minimized: false, Open: false),
+        ];
+
+        Assert.True(manager.SaveAssistantWindows(undocked).IsSuccess);
+        Assert.Equal(undocked, store.Load().Value.AssistantWindows);
+        Assert.True(manager.SaveAssistantWindows(undocked.ToList()).IsSuccess);
+        Assert.Equal(1, pulses);
+    }
+
     [Fact]
     public void A_file_without_a_panel_state_reads_as_closed_at_the_default_width()
     {
