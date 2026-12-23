@@ -42,7 +42,12 @@ public static class InboxRules
     /// The --jq that turns a thread's events (<c>repos/o/r/issues/n/events</c>) into one JSON line per assignment, as
     /// <see cref="AssignerOf"/> reads them: who was assigned, who assigned them, and whether that was a bot.
     /// </summary>
-    public const string AssignJq = ".[] | select(.event == \"assigned\") | {assignee: .assignee.login, actor: .actor.login, type: .actor.type}";
+    //
+    // Who assigned is the event's `assigner`, never its `actor`: on an `assigned` event GitHub gives the ASSIGNEE as the
+    // actor (Deskbar-reports #195, measured on live events 2026-12-23). Read from the actor, every thread looks assigned
+    // by its own assignee, which misnames the asker, lets a bot's assignment past the gate and makes ClaudeInbox.Contested
+    // take every assigned thread for a self-assigned intake issue.
+    public const string AssignJq = ".[] | select(.event == \"assigned\") | {assignee: .assignee.login, assigner: .assigner.login, type: .assigner.type}";
 
     // The claim's hidden first line. The PC id is WorkspaceManager.MachineId(), a Guid this machine keeps in its state;
     // a Guid rather than the machine name because two PCs can share a name, and a name can change.
@@ -267,16 +272,16 @@ public static class InboxRules
         task.StatusLog.Where(c => c.To == TaskStatus.Closed).Select(c => c.At).DefaultIfEmpty(task.UpdatedAt).Max();
 
     /// <summary>
-    /// Who assigned the thread to <paramref name="login"/>: the actor of the newest <c>assigned</c> event for that login
-    /// (gh's answer through <see cref="AssignJq"/>, oldest first as GitHub lists events), when that actor is a person: its
+    /// Who assigned the thread to <paramref name="login"/>: the assigner on the newest <c>assigned</c> event for that login
+    /// (gh's answer through <see cref="AssignJq"/>, oldest first as GitHub lists events), when that is a person: its
     /// type is not Bot, its login does not end in "[bot]" and is not empty. None when there is no such event, it does not
     /// read, or a bot made it.
     /// </summary>
     //
     // Ruling (spec "Rules", "Who can hand work to a Claude", checked once per new thread): GitHub lets only triage access
     // or more add an assignee or a label, so a person's assignment already proves the access; no permission call is made.
-    // A bot is refused even with access: CI and apps would otherwise hand sessions work on every run. The actor is also
-    // the name the task's first line and description give ("{actor} assigned ... to your Claude."), so the same event
+    // A bot is refused even with access: CI and apps would otherwise hand sessions work on every run. The assigner is also
+    // the name the task's first line and description give ("{assigner} assigned ... to your Claude."), so the same event
     // that admits the thread names who handed it over.
     public static Maybe<string> AssignerOf(string eventsJqLines, string login) =>
         eventsJqLines.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
@@ -285,9 +290,9 @@ public static class InboxRules
             .Select(a => a.Value)
             .TryLast()
             .Where(a => !string.Equals(a.Type, "Bot", StringComparison.OrdinalIgnoreCase)
-                && !a.Actor.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase)
-                && a.Actor.Length > 0)
-            .Map(a => a.Actor);
+                && !a.Assigner.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase)
+                && a.Assigner.Length > 0)
+            .Map(a => a.Assigner);
 
     /// <summary>
     /// The first line on the thread of a task the inbox made (spec "The flow" step 8, plan Global Constraints):
@@ -408,13 +413,13 @@ public static class InboxRules
     public static string WakeLine(InboxThread thread) =>
         $"[{thread.Link.Label}]({thread.Link.Url}) was assigned to your Claude again. Read the thread for what is asked and answer there.";
 
-    static Maybe<(string Assignee, string Actor, string Type)> ReadAssignment(string line)
+    static Maybe<(string Assignee, string Assigner, string Type)> ReadAssignment(string line)
     {
         try
         {
             using var json = JsonDocument.Parse(line);
             var e = json.RootElement;
-            return (Text(e, "assignee"), Text(e, "actor"), Text(e, "type"));
+            return (Text(e, "assignee"), Text(e, "assigner"), Text(e, "type"));
         }
         catch (JsonException)
         {

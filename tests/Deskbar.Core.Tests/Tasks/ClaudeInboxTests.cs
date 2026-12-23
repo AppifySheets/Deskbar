@@ -39,7 +39,7 @@ public sealed class ClaudeInboxTests
         public Result<IReadOnlyList<InboxThread>> Assigned { get; set; } = Result.Success<IReadOnlyList<InboxThread>>([]);
         public Dictionary<string, Result<IReadOnlyList<InboxThread>>> Intake { get; } = [];
         // Who the events say assigned this login: a person who is neither the thread's author nor the login, so a test can
-        // tell the event's actor from an assigner guessed out of the issue author or its comments.
+        // tell the event's assigner from an assigner guessed out of the issue author or its comments.
         public const string Assigner = "dana";
         public Result<Maybe<string>> AssignedBy { get; set; } = Maybe.From(Assigner);
         public Dictionary<string, List<IssueComment>> Comments { get; } = [];
@@ -223,7 +223,7 @@ public sealed class ClaudeInboxTests
         Assert.Contains(Issue3.Url, task.Description);
         Assert.Contains(Hub.Assigner, task.Description);
         Assert.Contains("Is it the shop in the brief or the old one?", task.Description);
-        // The first line names the actor of the assigned event, not the issue's author (Colleague).
+        // The first line names the assigner on the assigned event, not the issue's author (Colleague).
         Assert.Contains(task.Comments, c => c.Markdown.Contains($"{Hub.Assigner} assigned [briefs issue #3]({Issue3.Url}) to your Claude."));
         Assert.DoesNotContain(task.Comments, c => c.Markdown.Contains($"{Colleague} assigned"));
         Assert.Equal(Maybe.From(ThisPc), InboxRules.ClaimOf(Assert.Single(inbox.GitHub.On(Issue3)).Body));
@@ -693,7 +693,7 @@ public sealed class ClaudeInboxTests
         using var inbox = new Inbox(hub: h =>
         {
             h.Assigned = Threads(Thread(Pull5, Made, author: Me));
-            // The asker assigns the pull request, then comments the question: the event's actor is the comment's author.
+            // The asker assigns the pull request, then comments the question: the event's assigner is the comment's author.
             h.AssignedBy = Maybe.From(Colleague);
             h.On(Pull5).Add(new IssueComment(50, Colleague, TaskIssues.AskerMarker + "\nWhy does the cart round down?", "https://example.test/c50", null, "MEMBER"));
         });

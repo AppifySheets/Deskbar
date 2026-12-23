@@ -154,7 +154,7 @@ public sealed class ClaudeInbox : IDisposable
     // Intake threads this PC assigned its login to and has not settled yet: a lost claim takes the assignment back, also
     // when the thread already shows in the assigned list (no longer flagged intake) by the time it is settled.
     readonly HashSet<string> selfAssigned = [];
-    // The person the gate found assigning each assigned thread (the actor of its newest `assigned` event for this login),
+    // The person the gate found assigning each assigned thread (the assigner on its newest `assigned` event for this login),
     // kept until the take settles: the task's first line and description name them. A take that settles on a later tick
     // (a lagging look) passes the gate again first, so the entry is always the current one.
     readonly Dictionary<string, string> assigners = [];
@@ -313,7 +313,7 @@ public sealed class ClaudeInbox : IDisposable
     // A held thread that arrived passes the person gate before it wakes its task (final branch review, finding 4): without
     // it a bot assigning the login on a held thread started a session. The gate's events call is made once per ARRIVAL,
     // never on priming (Sorted only gets here for a thread that arrived), and a refusal is remembered at the thread's
-    // updated_at like a take's. The actor the gate found is not kept: the wake line names nobody.
+    // updated_at like a take's. The assigner the gate found is not kept: the wake line names nobody.
     IObservable<Unit> Waking(Guid taskId, InboxThread thread, string who) =>
         Observable.Defer(() => Gate(thread, who))
             .Select(ok =>
@@ -361,7 +361,7 @@ public sealed class ClaudeInbox : IDisposable
                 : Looked($"who assigned {thread.Link.Key}", () => assignedBy(thread.Link, who))
                     .ObserveOn(scheduler)
                     .Select(answer => answer.IsSuccess
-                        ? Admitted(thread, answer.Value.Tap(actor => assigners[thread.Link.Key] = actor).HasValue, "no person assigned it to this login (a bot did, or the assignment is not in its events)")
+                        ? Admitted(thread, answer.Value.Tap(assigner => assigners[thread.Link.Key] = assigner).HasValue, "no person assigned it to this login (a bot did, or the assignment is not in its events)")
                         : gateFailed.Add(thread.Link.Key) && Failed(thread.Link.Key, $"cannot tell who assigned {thread.Link.Key}: {answer.Error}"));
     }
 
@@ -646,7 +646,7 @@ public sealed class ClaudeInbox : IDisposable
         var since = again.Map(a => a.ClosedAt).Or(() => LeftOverSince(thread, facts, who));
         // An assigned thread names the person who assigned it, from the event. An intake issue was never assigned by a
         // person (this login assigned itself), so its requester, the issue's author, is the asker.
-        var assigner = !wasIntake && assigners.TryGetValue(key, out var actor) ? actor : asked.Assigner;
+        var assigner = !wasIntake && assigners.TryGetValue(key, out var found) ? found : asked.Assigner;
         assigners.Remove(key);
         // The "Someone" placeholder (Asked, a thread with no author) is no login: asking GitHub for it would name a
         // stranger who happens to own that account.
@@ -723,7 +723,7 @@ public sealed class ClaudeInbox : IDisposable
     }
 
     // What the asker asks (the task's description, spec step 8), and the asker for an intake issue (its author, the
-    // requester); an assigned thread's assigner is the event's actor instead (Won). An issue's question is its body. A pull
+    // requester); an assigned thread's assigner is the event's instead (Won). An issue's question is its body. A pull
     // request was usually opened by someone else before the asker assigned it (spec step 1: the asker assigns, then
     // comments the question), so its question is the asker's newest comment (InboxRules.Asks: the newest trusted one that
     // is no claim and is written either by another login or with the asker marker, one's own other session asking).
