@@ -641,14 +641,17 @@ public sealed partial class RemoteControl
     // The reply is the fuller copy, so it is the one that stays: right after the command, the session hears to settle the
     // comment if it holds the answer. Only for a comment this session itself put on its own task just now (as AskEndsTurn
     // asks for a fresh question, so a grep that merely mentions `task comment` says nothing), and never to a subagent,
-    // whose closing reply the user does not read.
+    // whose closing reply the user does not read. Silent too while the task waits on the user: the ask already said to end
+    // the turn with no reply. And a session about to ask keeps its comment, or what it found would be folded away with no
+    // reply coming to say it.
     static Maybe<string> CommentAnswersOnce(TaskService service, ClaudeHookEvent hook) =>
         !hook.FromSubagent && CommentAnswers.In(hook.ToolCommand)
             ? service.Board.TaskOf(hook.SessionId)
+                .Where(t => !(t.Status == TaskStatus.WaitingOnYou && t.Question.HasValue))
                 .Bind(t => CommentAnswers.JustWritten(t, hook.SessionId, service.Now))
                 .Map(c => $"Your replies show in this task's chat beside your comments. If comment {c.Id} holds your answer or result, "
                     + $"the user should read that in your closing reply instead: run `{SessionBriefing.Shim} task comment-settle {c.Id} --session {hook.SessionId}` now, "
-                    + "then write the full answer as your closing reply. If it is only a note beside your work, leave it and do not say it again in your reply.")
+                    + "then write the full answer as your closing reply. If it is only a note beside your work, or you are about to ask the user something, leave it and do not say it again.")
             : Maybe<string>.None;
 
     // A SESSION PICKS HOW ITS PLAN RUNS (task 1d9b2ce5, PlanExecution): the writing-plans skill just loaded and the

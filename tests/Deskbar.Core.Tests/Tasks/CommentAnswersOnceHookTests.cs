@@ -88,6 +88,17 @@ public sealed class CommentAnswersOnceHookTests
             json.RootElement.GetProperty("hookSpecificOutput").GetProperty("additionalContext").GetString());
     }
 
+    // An ask ends the turn with no reply, so a comment after it must not call for one.
+    [Fact]
+    public void A_comment_while_a_question_waits_hears_nothing()
+    {
+        Comment();
+        Ran("task", "ask", "Run it as admin?", "--session", "s1");
+        Ran("task", "comment", "A note.", "--session", "s1");
+
+        Assert.Equal("", Hooked(Commented));
+    }
+
     [Fact]
     public void The_new_and_join_replies_say_first_where_the_answer_goes()
     {
