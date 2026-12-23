@@ -360,7 +360,7 @@ public static class UsageInvestigator
     // message, says which, and this line stays neutral.
     public static string SessionStartLine(string sessionId) =>
         $"Deskbar: this Claude Code session is {sessionId}, started by Deskbar for usage work (the usage investigator or the "
-        + $"usage audit's explainer: your first message says which). Pass --session {sessionId} to every task command you run, "
+        + $"usage audit's explainer: your first message says which). Pass --session {sessionId} to every task command you run, except task close, which takes none, "
         + "and to usage alert if your first message gives you that command.";
 
     /// <summary>
@@ -376,7 +376,7 @@ public static class UsageInvestigator
         {
             $"Deskbar usage investigation, task {id} \"{task.Title}\". You are Deskbar's usage investigator: a burst of token use tripped "
             + $"{trip.Signal} at {at} ({trip.Summary}), and you find out whether it was waste.",
-            $"Call the Deskbar shim exactly as written here (full path, forward slashes, any quotes kept), never a variable: {shim}. Pass --session <your session id> (from the SessionStart line) to every task and usage alert command.",
+            $"Call the Deskbar shim exactly as written here (full path, forward slashes, any quotes kept), never a variable: {shim}. Pass --session <your session id> (from the SessionStart line) to every task and usage alert command except task close, which takes none.",
             "",
             $"1. Read the digest: Deskbar's first line on your task, with `{shim} task show {id}`. It is code, not a guess: the window, "
             + "the spend by the road that woke each session, the top sessions with their transcripts, the cold reloads and the empty wakes.",

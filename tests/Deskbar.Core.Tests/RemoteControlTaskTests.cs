@@ -1526,6 +1526,36 @@ public partial class RemoteControlTaskTests
         Assert.False(tasks.Board.Tasks.Single(t => t.Id == claudes).IsSnoozed);
     }
 
+    // Deskbar-reports #191: the memory investigator is told to pass --session to every task command, and `task show <id>`
+    // with it was refused. A command that only reads answers the same with a --session as without, on a task the session
+    // does not work on too (s2 here works on none).
+    [Theory]
+    [InlineData("show", "<id>")]
+    [InlineData("show", "<id>", "--all")]
+    [InlineData("show", "--all", "<id>")]
+    [InlineData("link", "<id>")]
+    [InlineData("family", "<id>")]
+    [InlineData("list")]
+    [InlineData("list", "--brief")]
+    [InlineData("list", "--closed", "--brief")]
+    [InlineData("overview")]
+    [InlineData("stats")]
+    [InlineData("costs")]
+    [InlineData("merge-commands")]
+    public void A_read_with_a_session_flag_answers_as_without_it(params string[] words)
+    {
+        var manager = Started();
+        var id = Prefix(Added(manager, "Read me"));
+        var command = words.Select(w => w == "<id>" ? id : w).Prepend("task").ToArray();
+
+        var plain = Run(manager, command);
+        var reply = Run(manager, [.. command, "--session", "s2"]);
+
+        Assert.Equal(ControlReply.Ok, plain.ExitCode);
+        Assert.Equal(ControlReply.Ok, reply.ExitCode);
+        Assert.Equal(plain.Output, reply.Output);
+    }
+
     // The manager session's cheap look (TaskOverview): the reply is text, not JSON, one line per open task.
     [Fact]
     public void Overview_prints_the_text()

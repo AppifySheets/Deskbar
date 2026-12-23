@@ -112,6 +112,12 @@ public sealed partial class RemoteControl
         (TaskStatus.WaitingOnOthers, "others"),
     ];
 
+    // The `task` commands that only read and have no form of their own for a session. Plain `task family` is left out: with
+    // --session it is the session's form, its own task's family, while `task family <id>` names its task like the rest.
+    static bool ReadsOnly(string[] args) => args is
+        ["show" or "link" or "list" or "overview" or "stats" or "cost" or "costs" or "merge-commands", ..]
+        or ["family", _] or ["red-main", "holds", ..];
+
     ControlReply Task(string[] rest)
     {
         if (tasks is not { } service) return ControlReply.Fail("Tasks are not available");
@@ -158,6 +164,10 @@ public sealed partial class RemoteControl
         // #120): with a --session added they used to fall to the session forms, which have no snooze, and printed every
         // task usage line while snoozing nothing.
         if (session is not null && args is ["restart", ..] or ["snooze", _, _] or ["wake", _] && !byManager) session = null;
+        // The commands that only read are the same for every caller, so a --session along with them is set aside too
+        // (Deskbar-reports #191: the memory investigator, told to pass --session to every task command, had `task show`
+        // refused with every usage line). The manager's --session was refused above, for these as for the rest.
+        if (session is not null && ReadsOnly(args)) session = null;
         if (session is not null)
             return string.IsNullOrWhiteSpace(session)
                 ? ControlReply.Fail("--session needs the session's id")
