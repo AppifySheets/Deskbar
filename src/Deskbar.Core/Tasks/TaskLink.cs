@@ -42,12 +42,11 @@ public static class TaskLink
     // the session links a task the way every other one does (task 26df738f: the memory investigator, told to add a
     // backlog task and nothing about linking it, wrote http://deskbar/task/<id>). The full skill's briefing says the
     // same at more length (ClaudeSkill), but these briefs are all such a session is sure to read. Both investigators'
-    // allow lists carry `task link` so the line names a command they may run. It must be called WITHOUT --session: a
-    // task command with --session goes to the session's own task forms, which have no link arm and refuse it, while
-    // both briefs otherwise say to pass --session to every task command (review of this change).
+    // allow lists carry `task link` so the line names a command they may run. It runs with or
+    // without the --session both briefs ask for on every task command (RemoteControl.ReadsOnly).
     public static string BriefLine(string shim) =>
         $"To name a task in a reply, comment or question, link it exactly as `{shim} task link <task id>` prints it "
-        + $"([Deskbar task 1a2b3c4d]({WebPage}#<full id>)); task link takes no --session. Never make a link up.";
+        + $"([Deskbar task 1a2b3c4d]({WebPage}#<full id>)). Never make a link up.";
 
     // deskbar://task/<id>, deskbar:task/<id> (Windows may pass either, and a browser sometimes drops the slashes),
     // with or without a trailing slash, and the web form https://deskbar.app/task#<id> (or /task/#<id>, www. too).

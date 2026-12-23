@@ -132,8 +132,6 @@ public sealed class MemoryInvestigatorTests
         Assert.Contains(TaskLink.BriefLine(Shim), brief);
         Assert.Contains($"`{Shim} task link <task id>`", brief);
         Assert.Contains("https://deskbar.app/task#", brief);
-        // The --session form of task link is refused (the session task forms have no link arm), so the line says so.
-        Assert.Contains("task link takes no --session", brief);
     }
 
     [Fact]
