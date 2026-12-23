@@ -1142,11 +1142,19 @@ public sealed partial class RemoteControl
     // `seal`, read at the moment the session takes the task.
     static System.Text.Json.Nodes.JsonObject Sealed(System.Text.Json.Nodes.JsonObject json, TaskItem task)
     {
+        // FIRST in the object: sessions often cut this reply with `head -c`.
+        json.Insert(0, "answers", AnswersInReply);
         json["seal"] = SessionBriefing.SealLine(task);
         return json;
     }
 
-    // `task new`'s reply: the task's JSON as every change answers, with its seal (Sealed).
+    // WHERE THE ANSWER GOES, SAID AS THE TASK IS TAKEN (SessionBriefing.SayOnce). The rule sits on the SessionStart link
+    // line, which a session that joins or creates its task later never reads: it posted its answer with `task comment` and
+    // then wrote it again as its closing reply, so the user read it twice. The closing reply is the copy that stays.
+    internal const string AnswersInReply =
+        "Your replies show in this task's chat, where the user reads them. Write your answer or result once, in your closing reply, not with task comment, and run every task command before that reply.";
+
+    // `task new`'s reply: the task's JSON as every change answers, with its seal and `answers` (Sealed).
     object Created(TaskItem task) =>
         Sealed(System.Text.Json.JsonSerializer.SerializeToNode(Describe(task), Json)!.AsObject(), task);
 

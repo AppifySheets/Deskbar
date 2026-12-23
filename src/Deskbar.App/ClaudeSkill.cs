@@ -801,9 +801,9 @@ static class ClaudeSkill
           GitHub issue. Rewrite it whenever the context or the decisions change; a new brief replaces the old.
         - To ask about another task's work, comment on its GitHub issue.
         - Comment rarely: `deskbar.cmd task comment - --session <id>` with markdown on stdin. A comment is for the user,
-          and only for a result they must know (a decision made for them, a blocker, what a release shipped), in one or
-          two short lines. No progress logs, measurements, spike notes or findings dumps: those belong in the PR, the
-          repo's notes or the session itself. The task's page shows your replies among its comments, so answer a
+          and only for what they must know that your reply will not say (a decision made for them, a blocker, what a
+          release shipped), in one or two short lines. No progress logs, measurements, spike notes or findings dumps:
+          those belong in the PR, the repo's notes or the session itself. The task's page shows your replies among its comments, so answer a
           user's comment in your reply and never repeat a reply as a comment: the user would read it twice. Every
           message you write is a bubble of its own there, so say each thing once: run task commands (status line,
           ask, comment) before your closing reply rather than after it, and do not restate in that reply what you

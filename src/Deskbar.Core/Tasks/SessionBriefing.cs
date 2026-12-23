@@ -1768,7 +1768,7 @@ public static class SessionBriefing
         $"  {Shim} task answered --session {sessionId}   (when the user replies or you settle your question; run it at once; it also folds away your comments written since you asked)",
         $"  {Shim} task comment-settle <comment-id> --session {sessionId}   (one of your comments that no longer matters)",
         "A user's message never resolves your question by itself: you do, with task answered. Never leave a question open once resolved.",
-        $"  {Shim} task comment - --session {sessionId}   (rare: only what the user must know; what they must do is task ask)",
+        $"  {Shim} task comment - --session {sessionId}   (answers go in your closing reply; what they must do is task ask)",
         // Task 59d0aac1: done is the last step of the order above, never a rule of its own beside it.
         $"  {Shim} task done --session {sessionId}   (when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above)",
         // PICKUP STARTS IT (Deskbar task 54139aa1, TaskPickup): a follow-up is no longer a record that waits for a click, a
@@ -1872,7 +1872,7 @@ public static class SessionBriefing
         // Task 07485e7f (the user: "if i gave it a title, keep it so i recognize the task"): "a few words" is for a task the
         // session makes; a title the user typed is never renamed, however long (ClaudeStart.TitleAsk says why), unless
         // the user turned on AppState.ClaudeShortensTitles, and then the first message itself asks for the rename.
-        "Keep the task lean: say what needs the user, and nothing else. A task you make gets a title of a few words, the brief below it after a blank line; a title the user typed stays as typed unless your first message asks for a shorter one. The status line is one phrase, under about 60 characters. Comments are rare: only what needs the user or a result they must know; no progress logs, measurements, spike notes or findings dumps.",
+        "Keep the task lean: say what needs the user, and nothing else. A task you make gets a title of a few words, the brief below it after a blank line; a title the user typed stays as typed unless your first message asks for a shorter one. The status line is one phrase, under about 60 characters. Comments are rare: only news for the user that your reply does not say; no progress logs, measurements, spike notes or findings dumps.",
         // Links get the kind where they are shown (GitHubNames.LinkText, task d7fe85a5); words with no link cannot, so sessions say it.
         "Name a GitHub thread by repository and kind, in text and links: stock PR #812, db-scripts issue #12, never GH-12 or #12 alone.",
         "Never close or delete a task; leave the user's own notes alone unless they ask.",
