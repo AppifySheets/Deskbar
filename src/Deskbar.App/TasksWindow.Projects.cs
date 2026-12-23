@@ -395,7 +395,7 @@ public partial class TasksWindow
     {
         ProjectActionKind.Assistant => $"Open {project.Name}'s assistant: it coordinates {project.Name}'s tasks and writes its do-next list",
         ProjectActionKind.WhatElse => $"Ask {project.Name}'s assistant what else you need to do here; its answer shows on this line",
-        ProjectActionKind.MergeLoop => $"Open {project.Name}'s assistant with a loop that merges every open pull request that is not a draft, to start with Run here; the assistant hands each one that fails to its own task",
+        ProjectActionKind.MergeLoop => $"Open {project.Name}'s assistant with a loop that merges every open pull request that is not a draft and that nothing holds back (a red main, or tests a repository needs green), to start with Run here; the assistant hands each one that fails to its own task",
         ProjectActionKind.CloseFinished => action.Count == 0
             ? $"Nothing in {project.Name} to close: no finished task that is not pinned and waits on nothing"
             : $"Close {TaskCount(action.Count)} in {project.Name} that are finished, not pinned and wait on nothing (each can be undone for a few seconds)",

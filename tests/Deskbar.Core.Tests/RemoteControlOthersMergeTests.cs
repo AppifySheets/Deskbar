@@ -65,6 +65,45 @@ public sealed class RemoteControlOthersMergeTests
         Assert.Equal(AskedPullRequests.NotAskedText([Site18]), json.RootElement.GetProperty("notAsked").GetString());
     }
 
+    // Deskbar-reports #194: where a repository requires its tests green, a merge ask is refused while they are known not to be
+    // and stores nothing, and the merge commands list the pull request as held. Once green, both offer it.
+    [Fact]
+    public void A_merge_is_neither_asked_nor_offered_before_its_required_check_is_green()
+    {
+        var health = new PullRequestLink("AppifySheets", "personalized-health", 12);
+        Assert.True(tasks.AddPullRequest(Task().Id, health).IsSuccess);
+        void Polled(OwnTests tests) => tasks.Watched(RepoWatch.Poll(tasks.Watch, tasks.Board, health.Repository,
+            [new PullFacts(health, PullRequestState.Open, Mergeable.Mergeable, "main", "abc", Maybe<string>.None) { HeadCommit = "head1", Tests = tests }], now));
+        string Commands() => control.Execute(["task", "merge-commands", "--repo", "AppifySheets/personalized-health"]).Output;
+        var question = $"Merge [{health.Label}]({health.Url}): CI is green";
+
+        Polled(OwnTests.Failed);
+        var refused = Ask(question);
+        Assert.NotEqual(ControlReply.Ok, refused.ExitCode);
+        Assert.Contains("\"Tests passed\" check is red", refused.Output);
+        Assert.True(Task().Question.HasNoValue);
+
+        Polled(OwnTests.Passed);
+        Assert.Equal(ControlReply.Ok, Ask(question).ExitCode);
+        Assert.EndsWith("--rebase --match-head-commit head1", Commands());
+
+        // A push after the ask starts the tests again.
+        Polled(OwnTests.Running);
+        Assert.Contains("HELD, 1 pull request: its \"Tests passed\" check is still running.", Commands());
+        Assert.DoesNotContain("gh pr merge", Commands());
+
+        // Set aside by a reply that made the session push again: neither road puts the ask back while the tests run, and the
+        // session hears how to keep the old one from coming back on its own.
+        SetAside();
+        var again = control.Execute(["task", "ask", "--again", "--session", "s1", "--from", Repo]);
+        Assert.NotEqual(ControlReply.Ok, again.ExitCode);
+        Assert.Contains("run task answered", again.Output);
+        Assert.Contains("run task answered", Ask(question).Output);
+        Assert.Equal(TaskStatus.InProgress, Task().Status);
+        Polled(OwnTests.Passed);
+        Assert.Equal(ControlReply.Ok, control.Execute(["task", "ask", "--again", "--session", "s1", "--from", Repo]).ExitCode);
+    }
+
     // Only the exact rule skips the ask. A "?" asks something besides the merge, so it is raised.
     [Fact]
     public void A_question_mark_in_a_repository_the_user_cannot_merge_is_still_asked()

@@ -221,3 +221,8 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
   is ended and the new one starts; an open question stays with the user and holds nothing back. A run that is really
   working is never ended: that time is skipped, and the skip is an alert, a question of Deskbar's on the task, so it
   reaches the bar, the Inbox and the project's assistant. Always on, no setting. The rules are in `RecurringRuns.cs`.
+
+- **personalized-health pull requests are held until their own "Tests passed" is green** (the user, 2026-12-22: "Soft
+  guard, no upgrade", [report 194](https://github.com/AppifySheets/Deskbar-reports/issues/194)). GitHub cannot require the
+  check there, a private repository on the free plan. The merge loop, the merge commands and `task ask` hold them; in
+  every other repository the loop still merges whatever the checks say. The rules are in `RepoWatch.TestsHold.cs`.

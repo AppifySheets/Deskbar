@@ -128,7 +128,8 @@ public static class ControlUsage
             new("task", "merge-commands [--repo <owner/name>]",
                 "the pull requests your tasks ask you to merge, with links, and the gh commands that merge them\n"
                 + "      (Rebase and merge), as text; --repo keeps one repository's. While a main is red, the ones that\n"
-                + "      do not fix it are listed as held, with no command. Prints them; merges nothing"),
+                + "      do not fix it are listed as held, with no command; so are drafts and pull requests whose\n"
+                + "      \"Tests passed\" is not green in AppifySheets/personalized-health. Prints them; merges nothing"),
             // Deskbar-reports #172: the Merge loop's script asks this before each merge.
             new("task", "red-main holds <owner/name>#<number> [--base <branch>]",
                 "why that pull request should not merge now (its main is red and it does not fix it), as one line;\n"
@@ -507,7 +508,8 @@ public static class ControlUsage
                 "the loop the Merge loop button on the project's line posts on its assistant's page: every open pull\n"
                 + "      request that is not a draft, in the repositories the project owns (those its tasks have the most pull\n"
                 + "      requests in), merged one at a time with Rebase and merge; while a main is red it holds the ones that do\n"
-                + "      not fix it. Prints it; merges nothing"),
+                + "      not fix it, and in AppifySheets/personalized-health any whose \"Tests passed\" is not green. Prints it;\n"
+                + "      merges nothing"),
             new("project", "snooze <name> <when>|--weekends on|off|--wake",
                 "snooze a project with every open task under it, as its line's Snooze menu: until <when> (1h, 3h,\n"
                 + "      tomorrow, monday, or a time); --weekends on puts it to sleep every Saturday 00:00 to Monday 09:00;\n"

@@ -1101,11 +1101,14 @@ public static partial class RepoWatch
                 .ToArray()
             : [];
 
-    static ValueList<MainCheck> ChecksOn(JsonElement commit) =>
+    static ValueList<MainCheck> ChecksOn(JsonElement commit) => CheckNodes(commit).Select(CheckOf).ToValueList();
+
+    // The check runs and statuses in a commit's rollup, as the answer has them; none without a rollup.
+    static IReadOnlyList<JsonElement> CheckNodes(JsonElement commit) =>
         commit.TryGetProperty("statusCheckRollup", out var rollup) && rollup.ValueKind == JsonValueKind.Object
         && rollup.TryGetProperty("contexts", out var contexts) && contexts.ValueKind == JsonValueKind.Object
         && contexts.TryGetProperty("nodes", out var nodes) && nodes.ValueKind == JsonValueKind.Array
-            ? nodes.EnumerateArray().Where(n => n.ValueKind == JsonValueKind.Object).Select(CheckOf).ToValueList()
+            ? nodes.EnumerateArray().Where(n => n.ValueKind == JsonValueKind.Object).ToArray()
             : [];
 
     // One check run or commit status, folded. Failed is the follow's red conclusions (RedConclusions), plus a cancelled

@@ -993,7 +993,10 @@ static class ClaudeSkill
            - Git Bash: `"$APPDATA/Deskbar/deskbar.cmd" task merge-commands --repo <owner/name>`
            While a repository's main is red, the pull requests that do not fix it are listed as HELD, with why and with
            no command. Leave them out of the commands and of any loop, and say in the ask which are held and which
-           task fixes main; run this again once main is green.
+           task fixes main; run this again once main is green. In AppifySheets/personalized-health a draft, or a
+           pull request whose "Tests passed" check is not green, is HELD the same way: leave it out until it is.
+           A command that ends in `--match-head-commit <sha>` keeps that part: it merges only the commit whose
+           check was green.
         3. When two or more pull requests of one repository are listed, check whether any two change the same files:
            `gh pr diff <n> --repo <owner/name> --name-only` for each. Name every such pair in the ask: the later one
            will likely fail on a conflict once the earlier one merges. When both change the same lines toward
@@ -1013,7 +1016,8 @@ static class ClaudeSkill
         If that fails (the file is missing, or any exit code but 0: 2 means Deskbar is not running, 1 that it cannot
         answer now, for example from a server while the PC that keeps the task list is away), ask GitHub instead:
         `gh pr list --state open --json number,title,url,isDraft,mergeable,statusCheckRollup`, and keep the pull
-        requests that are not drafts, are MERGEABLE, and whose every check concluded SUCCESS, NEUTRAL or SKIPPED. Say
+        requests that are not drafts, are MERGEABLE, and whose every check concluded SUCCESS, NEUTRAL or SKIPPED; in
+        AppifySheets/personalized-health also only those whose "Tests passed" concluded SUCCESS. Say
         that these are the green ones, not necessarily the ones a session asked the user to merge. The command for
         each is `gh pr merge <n> --repo <owner/name> --rebase`.
 

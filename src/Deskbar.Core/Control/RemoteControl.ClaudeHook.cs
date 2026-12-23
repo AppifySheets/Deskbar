@@ -1595,8 +1595,24 @@ public sealed partial class RemoteControl
             deploy && Own() is { IsSuccess: true } own && service.EndsAtMerge(own.Value, folder ?? "")
                 ? Maybe.From(ControlReply.Fail(MergeIsEnough.NoHandOverText(service.MergeIsEnoughOf(own.Value, folder ?? ""))))
                 : Maybe<ControlReply>.None;
+        // NO MERGE ASK BEFORE ITS TESTS ARE GREEN (Deskbar-reports #194, RepoWatch.TestsHold.cs), in the repositories that
+        // require a check: refused, storing nothing, when the watch knows the check is not green. A choice with buttons and
+        // a deploy hand-over ask for something else and go through, as AskedPullRequests.AsksMerge has it.
+        Maybe<ControlReply> NotGreenYet(string text, bool deploy) =>
+            !deploy && AnswerOptions.Split(text) is { IsSuccess: true } split && split.Value.Options.Count == 0
+            && DialogQuestion.WithoutLead(split.Value.Question) is var question && AnswerOptions.Lettered(question).Count == 0
+                ? HeldMerge(question)
+                : Maybe<ControlReply>.None;
+        // The refusal, told with what is true of this task: the watch wakes only the tasks that record the pull request, and
+        // a question set aside comes back on its own unless the session settles it (review findings).
+        Maybe<ControlReply> HeldMerge(string question) =>
+            RepoWatch.AskHeldByTests(question, service.Watch, service.Now, Own().Match(t => t.PullRequests, _ => []))
+                .Map(why => ControlReply.Fail(why + (Own().Match(t => t.QuestionSetAside.HasValue, _ => false)
+                    ? " Your earlier question is still set aside and would come back to the user: run task answered to settle it."
+                    : "")));
         ControlReply Ask(string text, bool deploy) =>
             NoHandOver(deploy) is { HasValue: true } refused ? refused.Value
+            : NotGreenYet(text, deploy) is { HasValue: true } notGreen ? notGreen.Value
             : NotAsked(text, deploy) is { HasValue: true } notAsked ? notAsked.Value : AnswerOptions.Split(text)
             // A dialog's lead copied into the ask is dropped (task 28fd8550, DialogQuestion.WithoutLead).
             .Map(asked => (Question: DialogQuestion.WithoutLead(asked.Question), asked.Options))
@@ -1619,6 +1635,10 @@ public sealed partial class RemoteControl
         // hears so instead of asking an empty question.
         ControlReply AskAgain() => Own().Bind(t =>
             t is { Status: TaskStatus.WaitingOnYou, Question.HasValue: true } ? Result.Success(t.Id)
+            // A set-aside merge ask is held like a new one: the change the user asked for may have started the tests again.
+            : t is { Status: TaskStatus.InProgress, QuestionSetAside.HasValue: true } && !t.QuestionIsDeploy
+                && HeldMerge(t.QuestionSetAside.Value) is { HasValue: true } held
+                ? Result.Failure<Guid>(held.Value.Output)
             : t is { Status: TaskStatus.InProgress, QuestionSetAside.HasValue: true }
                 ? service.Ask(t.Id, t.QuestionSetAside.Value, session, deploy: t.QuestionIsDeploy).Tap(() => Attention(folder)).Map(() => t.Id)
             : Result.Failure<Guid>(NothingSetAside))

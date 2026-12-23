@@ -320,7 +320,7 @@ public static partial class RepoWatch
             // so is one no longer in flight anywhere on the board (Deskbar-reports #146, RepoWatch.Pruned), which keeps the
             // memory small. Never by age: a pull request still in flight keeps its entry across any gap between polls.
             ChecksSeen = Updated(state.ChecksSeen.Where(kv => !endingNow.Contains(kv.Key) && flyingAnywhere.Contains(kv.Key)).ToDictionary(),
-                open.Select(f => KeyValuePair.Create(f.Link.Key, new SeenChecks(f.HeadCommit, f.Checks, now)))),
+                open.Select(f => KeyValuePair.Create(f.Link.Key, new SeenChecks(f.HeadCommit, f.Checks, now) { Draft = f.Draft, Tests = f.Tests }))),
             // Task fdf06e82: the repository's red main after this poll (gone once main is green), and the breakers left.
             RedMains = red.HasValue
                 ? Updated(state.RedMains, [KeyValuePair.Create(repository.ToLowerInvariant(), red.Value)])
@@ -734,7 +734,8 @@ public static partial class RepoWatch
             // pull request adds nothing but the null.
             $"{Alias(l)}: pullRequest(number: {l.Number}) {{ state mergeable canBeRebased mergeStateStatus viewerDidAuthor baseRefName baseRef {{ target {{ oid }} }} {FirstCommitFragment} "
             + $"createdAt mergedAt mergeCommit {{ oid {ChecksFragment} }} "
-            + "commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } }"))
+            // isDraft and the named check on the head: RepoWatch.TestsHold.cs.
+            + $"isDraft commits(last: 1) {{ nodes {{ commit {{ oid statusCheckRollup {{ state{RequiredCheckFragment(l)} }} }} }} }} }}"))
         // Main's head and its checks, once per repository (task fdf06e82, RepoWatch.RedMain.cs).
         + " " + MainQuery
         + " } }";
@@ -891,6 +892,8 @@ public static partial class RepoWatch
                 SitsOnBaseHead = SitsOnBaseHead(pull),
                 HeadCommit = HeadCommitOf(pull).Match(commit => Text(commit, "oid"), () => ""),
                 Checks = HeadCommitOf(pull).Match(ChecksOf, () => HeadChecks.None),
+                Draft = pull.TryGetProperty("isDraft", out var draft) && draft.ValueKind == JsonValueKind.True,
+                Tests = OwnTestsOf(link, pull),
                 // The merge commit's runs and when it merged (report #70): read only for a merged pull request, so
                 // GitHub's test merge of an open one can never look like a merge that broke main.
                 // When it was opened (report #80, RepoWatch.RedMain.cs's FixOpen): a pull request opened after the merge that
@@ -981,6 +984,12 @@ public sealed record PullFacts(PullRequestLink Link, PullRequestState State, Mer
 
     /// <summary>The head commit's check rollup (statusCheckRollup.state), None when it has no checks (yet).</summary>
     public HeadChecks Checks { get; init; } = HeadChecks.None;
+
+    /// <summary>GitHub's isDraft.</summary>
+    public bool Draft { get; init; }
+
+    /// <summary>The check its repository requires before a merge, on the head commit (RepoWatch.TestsHold.cs).</summary>
+    public OwnTests Tests { get; init; }
 
     /// <summary>When it was opened; null when gh did not say (report #80).</summary>
     public DateTimeOffset? CreatedAt { get; init; }
@@ -1232,7 +1241,14 @@ public sealed record RepoWatchState(
 }
 
 /// <summary>A pull request's head commit and its checks, as the poll at <see cref="At"/> saw them (RepoWatchState.ChecksSeen).</summary>
-public sealed record SeenChecks(string Head, HeadChecks Checks, DateTimeOffset At);
+public sealed record SeenChecks(string Head, HeadChecks Checks, DateTimeOffset At)
+{
+    /// <summary>Whether it was a draft. Like <see cref="Tests"/> not saved to watch-memory.json: the first poll after a start reads both.</summary>
+    public bool Draft { get; init; }
+
+    /// <summary>The check its repository requires before a merge (RepoWatch.TestsHold.cs).</summary>
+    public OwnTests Tests { get; init; }
+}
 
 /// <summary>
 /// The memory after a poll and the nudges it produced, and the deploy pull requests whose end those nudges tell (task
