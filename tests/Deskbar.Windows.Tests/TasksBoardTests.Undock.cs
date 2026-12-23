@@ -153,7 +153,9 @@ public partial class TasksBoardTests
     public void Undocked_windows_open_at_shutdown_come_back_at_the_next_start_and_Esc_leaves_them_open() => StaThread.Run(() =>
     {
         var fake = new AssistantsFake();
-        var place = new TaskWindowState(120, 140, 1120, 940, Maximized: false);
+        // Between two limits: Windows caps a window at about the screen's size (CI's is 768 high), and the window's own
+        // minimum height, 360 DIP, is 540 at 150% scaling.
+        var place = new TaskWindowState(120, 140, 820, 840, Maximized: false);
         using var t = BuildWithAssistants(fake);
         using var d = DockManager(t);
         Assert.True(t.Harness.Manager.SaveAssistantWindows(
