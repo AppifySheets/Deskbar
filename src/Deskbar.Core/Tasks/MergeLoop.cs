@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using CSharpFunctionalExtensions;
 
 namespace Deskbar.Core.Tasks;
 
@@ -22,7 +23,7 @@ public sealed record MergeLoopFailure(string Repository, int Number, string Line
 //     Deskbar's card (ManagerMessage.FromDeskbar) with only a Run here button (CommandRunner.HereOnly).
 //   * NO NUMBERS IN IT: the script names only the repositories (Repositories: those the project's tasks have pull
 //     requests in, the one place Deskbar knows a project's repositories from) and asks GitHub, when it runs, for every
-//     open pull request there that is not a draft. Checks are not looked at: GitHub itself refuses a merge its branch
+//     open pull request there that is not a draft. Checks are not looked at, but for the repositories under HELD UNTIL below: GitHub itself refuses a merge its branch
 //     protection forbids, and that refusal is one of the failures the assistant hands on.
 //   * ONE AT A TIME, never stopping on a failure: after each merge GitHub works the next one's mergeability out again
 //     (a conflict can appear only once the one before landed), so the loop waits for that to settle (UNKNOWN), tries a
@@ -32,6 +33,13 @@ public sealed record MergeLoopFailure(string Repository, int Number, string Line
 //     with the reason and skipped, so a loop stops piling merges onto a red main; the fix itself goes through. Asked per
 //     merge, not once when the card is written, since main can go red while the loop runs. When Deskbar gives no answer
 //     the loop says so and merges as before. A run that held any exits 1, so its block stays for the run after green.
+//   * HELD UNTIL ITS OWN TESTS ARE GREEN, in the repositories that require a check (Deskbar-reports #194,
+//     RepoWatch.RequiredCheck: personalized-health alone). There the script reads the check from GitHub right before each
+//     merge and prints HELD unless it passed, a fix for a red main and an unreadable check included. The commit is read
+//     before its check and named in the merge, so a push in between is refused instead of merged untested. This narrows
+//     the "not only the ones with passing checks" above for that repository; in every other one the script is unchanged.
+//     Its HELD lines are handed on like failures when the session has something to fix (red, never ran), not while the
+//     check only has to finish.
 //   * THE REACTION: the run's reply goes to the project's assistant (ManagerActions.Send), with HandOff after it: for each
 //     FAILED line, the task that owns that pull request, found by code from the tasks' pull requests, so the assistant
 //     only has to comment there (or file a task for a pull request no open task has). The assistant never merges, rebases
@@ -51,8 +59,12 @@ public static class MergeLoop
     // A failure line the script prints: "FAILED owner/name#12 (CONFLICTING): what gh said".
     static readonly Regex FailedLine = new(@"^FAILED (?<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?<n>\d+)\b.*$", RegexOptions.Compiled | RegexOptions.Multiline);
 
-    // A line for a pull request a red main holds: "HELD owner/name#12: main is red: ...".
+    // A line for a held pull request: "HELD owner/name#12: main is red: ...", or one of TestsHeldLine's.
     static readonly Regex HeldLine = new(@"^HELD [A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#\d+: ", RegexOptions.Compiled | RegexOptions.Multiline);
+
+    // A line for one its own required check holds (TestsGuard): "HELD owner/name#12: its "Tests passed" check is red".
+    static readonly Regex TestsHeldLine = new(@"^HELD (?<repo>[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(?<n>\d+): its ""[^""\r\n]+"" check (?<why>is red|never ran|is still running|could not be read)\b.*$",
+        RegexOptions.Compiled | RegexOptions.Multiline);
 
     /// <summary>
     /// Every "owner/name" the given tasks (open or closed) have a pull request or a deploy pull request in, lower-cased,
@@ -105,7 +117,7 @@ public static class MergeLoop
     /// <summary>
     /// The bash script: for each repository, every open pull request that is not a draft, oldest first, merged with Rebase
     /// and merge one at a time; a failure is printed with GitHub's reason and the loop goes on, and one held by a red main
-    /// (RepoWatch.HeldByRedMain) is printed and skipped. Exits 1 when any failed or was held.
+    /// (RepoWatch.HeldByRedMain) or by its own required check (TestsGuard) is printed and skipped. Exits 1 when any failed or was held.
     /// </summary>
     public static string Script(IReadOnlyList<string> repositories) =>
         $$"""
@@ -140,7 +152,7 @@ public static class MergeLoop
               tries=1
               echo "$repo#$n: Deskbar did not say whether main is red, so this one is not held for it"
             fi
-            if out=$(gh pr merge "$n" --repo "$repo" --rebase 2>&1); then
+        {{(repositories.Any(Guarded) ? "    match=()\n" : "")}}{{string.Concat(repositories.Select(TestsGuard))}}    if out=$(gh pr merge "$n" --repo "$repo" --rebase{{(repositories.Any(Guarded) ? " \"${match[@]}\"" : "")}} 2>&1); then
               echo "MERGED $repo#$n"; merged=$((merged+1))
             else
               echo "FAILED $repo#$n ($mergeable): $(echo "$out" | tr '\n' ' ')"; failed=$((failed+1))
@@ -152,13 +164,40 @@ public static class MergeLoop
         [ "$failed" -eq 0 ] && [ "$held" -eq 0 ]
         """;
 
+    static bool Guarded(string repository) => RepoWatch.RequiredCheck(repository).HasValue;
+
+    // The script's part for a repository that requires a check: read the commit, then its check, hold unless it passed, and
+    // merge only that commit. gh's own words are told apart from its answer by the "check:" the jq puts in front; anything
+    // else, gh failing included, is "could not be read", which holds too. Empty for every other repository.
+    static string TestsGuard(string repository) =>
+        RepoWatch.RequiredCheck(repository).Map(check => $$"""
+                if [ "$repo" = "{{repository}}" ]; then
+                  # Only a pull request whose "{{check}}" is green merges here, and only the commit it is green on.
+                  head=$(gh pr view "$n" --repo "$repo" --json headRefOid --jq .headRefOid 2>/dev/null)
+                  answer=$(gh pr checks "$n" --repo "$repo" --json name,bucket --jq '"check:" + ([.[] | select(.name == "{{check}}") | .bucket] | unique | join(","))' 2>&1)
+                  case "$answer" in
+                    check:pass) state="" ;;
+                    check:*fail*) state="is red" ;;
+                    check:*pending*) state="is still running" ;;
+                    check:*|*"no checks reported"*) state="never ran, or was cancelled or skipped" ;;
+                    *) state="could not be read: $(echo "$answer" | tr -d '\r' | tr '\n' ' ')" ;;
+                  esac
+                  [ -z "$state" ] && [ -z "$head" ] && state="could not be read: GitHub did not name its last commit"
+                  if [ -n "$state" ]; then
+                    echo "HELD $repo#$n: its \"{{check}}\" check $state"; held=$((held+1)); continue
+                  fi
+                  match=(--match-head-commit "$head")
+                fi
+
+            """).GetValueOrDefault("");
+
     /// <summary>
     /// The card Deskbar posts on the project assistant's page: what the loop does, and the script in a bash block, which
     /// the page draws with a Run here button.
     /// </summary>
     public static string Message(string project, IReadOnlyList<string> repositories) =>
         $"""
-        **Merge loop for {project}.** Run here merges every open pull request that is not a draft in {Listed(repositories)}, one at a time with Rebase and merge, whatever its checks say. While a repository's main is red, only the pull requests of the task fixing it merge; the others are held and listed, for another run once main is green. One GitHub refuses (a conflict, a required check, branch protection) is skipped and listed; when the run ends I hand each of those to its pull request's own task.
+        **Merge loop for {project}.** Run here merges every open pull request that is not a draft in {Listed(repositories)}, one at a time with Rebase and merge, whatever its checks say{string.Concat(repositories.Where(Guarded).Select(r => $", except in {r}: there it merges only when its \"{RepoWatch.RequiredCheck(r).Value}\" check is green, and is held and listed otherwise"))}. While a repository's main is red, only the pull requests of the task fixing it merge; the others are held and listed, for another run once main is green. One GitHub refuses (a conflict, a required check, branch protection) is skipped and listed; when the run ends I hand each of those to its pull request's own task.
 
         ```bash
         {Script(repositories)}
@@ -176,23 +215,51 @@ public static class MergeLoop
             .DistinctBy(f => f.Key)
             .ToArray();
 
-    /// <summary>Whether a run's output has a HELD line: a pull request the loop left alone because its main is red.</summary>
-    public static bool HeldAny(string output) => HeldLine.IsMatch(output);
+    /// <summary>Whether a run's output has a HELD line for a pull request the loop left alone because its main is red.</summary>
+    public static bool HeldAny(string output) => HeldLine.Count(output) > TestsHeldLine.Count(output);
 
-    // What the assistant does about the HELD lines: nothing on the held pull requests' own tasks, whose sessions can do
+    // The HELD lines of the required check, each pull request once: those whose session has something to do about it (red,
+    // never ran), or the rest (still running, could not be read), which only need another run of the loop.
+    static IReadOnlyList<MergeLoopFailure> TestsHeld(string output, bool forItsSession) =>
+        TestsHeldLine.Matches(output)
+            .Where(m => (m.Groups["why"].Value is "is red" or "never ran") == forItsSession)
+            .Select(m => new MergeLoopFailure(m.Groups["repo"].Value, int.Parse(m.Groups["n"].Value), m.Value.Trim()))
+            .DistinctBy(f => f.Key)
+            .ToArray();
+
+    // What the assistant does about a red main's HELD lines: nothing on the held pull requests' own tasks, whose sessions can do
     // nothing about main, and one word to the user about the merge that unblocks them.
     const string HeldRule =
-        "Each HELD line is a pull request the loop left alone because its repository's main is red and it does not fix it. "
+        "Each HELD line that says a main is red is a pull request the loop left alone because it does not fix that main. "
         + "Do not hand those to their tasks and do not write merge commands for them. Tell the user which main is red, which "
         + "task fixes it, and that Run here merges the held ones once main is green.";
 
     /// <summary>
     /// What follows the run's reply to the project's assistant: nothing when every pull request merged, else the rule (hand
     /// each failure to its pull request's task, never merge or rebase itself) and, per failure, the task code found for it;
-    /// and, when a red main held any, what to tell the user (HeldRule).
+    /// the same for each one held by a red or absent check of its own, and only a word to the user for one whose check still
+    /// runs or could not be read; and, when a red main held any, what to tell the user (HeldRule).
     /// </summary>
     public static string HandOff(string output, IReadOnlyList<TaskItem> tasks) =>
-        string.Join("\n\n", new[] { FailuresHandOff(output, tasks), HeldAny(output) ? HeldRule : "" }.Where(part => part.Length > 0));
+        string.Join("\n\n", new[] { FailuresHandOff(output, tasks), TestsHandOff(output, tasks), WaitingTests(output), HeldAny(output) ? HeldRule : "" }.Where(part => part.Length > 0));
+
+    static string TestsHandOff(string output, IReadOnlyList<TaskItem> tasks) =>
+        TestsHeld(output, forItsSession: true) is { Count: > 0 } held
+            ? $"""
+                The merge loop left these alone because their own check is not green, and it merges them only once it is. Hand each to the pull request's own task: `task comment <id> -` on it, quoting the HELD line and asking its session to get the check green (a red one is fixed; one that never ran may only be starting after a push, so it looks first, and otherwise needs a push, or a rebase when it conflicts) and then ask for the merge again. A pull request with no open task gets a new one, as `task add -` with the HELD line and its link, then `task start <id>`. Never merge, rebase or push anything yourself, and write no merge commands for them.
+
+                {string.Join("\n", held.Select(f => $"- {f.Line}\n  {Owner(f, tasks)}"))}
+                """
+            : "";
+
+    static string WaitingTests(string output) =>
+        TestsHeld(output, forItsSession: false) is { Count: > 0 } held
+            ? $"""
+                These were left alone because their own check still runs or could not be read. Do not hand them to their tasks: tell the user that Run here merges them once the check is green.
+
+                {string.Join("\n", held.Select(f => $"- {f.Line}"))}
+                """
+            : "";
 
     static string FailuresHandOff(string output, IReadOnlyList<TaskItem> tasks)
     {

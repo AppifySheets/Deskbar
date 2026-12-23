@@ -757,7 +757,8 @@ public sealed partial class RemoteControl
     static ControlReply MergeCommandsReply(TaskService service, string repository) =>
         new(ControlReply.Ok, MergeCommands.Text(string.IsNullOrWhiteSpace(repository) ? "Every repository" : repository.Trim(),
             MergeCommands.In(MergeCommands.Ready(service.Board.Tasks), repository),
-            link => RepoWatch.HeldByRedMain(link, service.Watch, service.Board, service.Now)));
+            link => RepoWatch.Held(link, service.Watch, service.Board, service.Now),
+            link => RepoWatch.GreenHead(link, service.Watch)));
 
     // `task red-main holds owner/name#12 [--base <branch>]`: why that pull request should not merge now, or nothing when it may (exit 0 either
     // way). The merge loop's script asks it before each merge (MergeLoop.Script, Deskbar-reports #172), so the answer is one

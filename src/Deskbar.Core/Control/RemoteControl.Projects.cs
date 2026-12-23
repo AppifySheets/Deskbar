@@ -76,7 +76,8 @@ public sealed partial class RemoteControl
         return TaskProjects.Named(manager.State.Projects, name).ToResult($"There is no project named '{name}'. `project list` lists them.")
             .Map(project => MergeCommands.Text(project.Name, MergeCommands.Ready(service.Board.Tasks
                 .Where(t => t.WorkspaceId.Map(project.Workspaces.Contains).GetValueOrDefault(false))),
-                link => RepoWatch.HeldByRedMain(link, service.Watch, service.Board, service.Now)))
+                link => RepoWatch.Held(link, service.Watch, service.Board, service.Now),
+                link => RepoWatch.GreenHead(link, service.Watch)))
             .Match(text => new ControlReply(ControlReply.Ok, text), ControlReply.Fail);
     }
 

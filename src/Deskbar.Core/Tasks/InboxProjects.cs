@@ -494,7 +494,8 @@ public sealed record ReadyPullRequest(PullRequestLink Link, Guid Task, string Ta
 // Deskbar only writes the text: Claude never merges, and neither does this.
 // WHILE MAIN IS RED (Deskbar-reports #172) a pull request that does not fix it gets no command: it is listed apart, with
 // why it waits (RepoWatch.HeldByRedMain), so neither a pasted block nor a merge loop a session writes from this text merges
-// onto the red main.
+// onto the red main. The same goes for one whose own required check is not green, in the repositories that require one
+// (Deskbar-reports #194, RepoWatch.HeldByTests); a command given there names the commit whose check was green.
 public static class MergeCommands
 {
     /// <summary>The pull requests the tasks ask him to merge, each once, in the tasks' order.</summary>
@@ -513,15 +514,21 @@ public static class MergeCommands
             ? ready
             : ready.Where(p => p.Link.Repository == repository.Trim().ToLowerInvariant()).ToArray();
 
-    /// <summary>The gh command that merges one pull request, with Rebase and merge.</summary>
-    public static string Command(PullRequestLink link) => $"gh pr merge {link.Number} --repo {link.Owner}/{link.Repo} --rebase";
+    /// <summary>
+    /// The gh command that merges one pull request, with Rebase and merge; with a <paramref name="head"/>, only while that is
+    /// still the branch's last commit.
+    /// </summary>
+    public static string Command(PullRequestLink link, Maybe<string> head = default) =>
+        $"gh pr merge {link.Number} --repo {link.Owner}/{link.Repo} --rebase{head.Map(h => $" --match-head-commit {h}").GetValueOrDefault("")}";
 
     /// <summary>
     /// The text the skill prints: a heading naming the scope (a repository, or "Every repository"), each pull request with
-    /// its task and link, then the ones a red main holds with the reason and no command (<paramref name="heldBy"/>,
-    /// RepoWatch.HeldByRedMain), then every command, one per line, so the block can be pasted into a shell as it is.
+    /// its task and link, then the held ones with the reason and no command (<paramref name="heldBy"/>, RepoWatch.Held), then
+    /// every command, one per line, so the block can be pasted into a shell as it is. <paramref name="headOf"/> gives the
+    /// commit a command names, where there is one (RepoWatch.GreenHead).
     /// </summary>
-    public static string Text(string scope, IReadOnlyList<ReadyPullRequest> asked, Func<PullRequestLink, Maybe<string>> heldBy)
+    public static string Text(string scope, IReadOnlyList<ReadyPullRequest> asked, Func<PullRequestLink, Maybe<string>> heldBy,
+        Func<PullRequestLink, Maybe<string>>? headOf = null)
     {
         var judged = asked.Select(p => (Pull: p, Why: heldBy(p.Link))).ToArray();
         var ready = judged.Where(x => x.Why.HasNoValue).Select(x => x.Pull).ToArray();
@@ -529,18 +536,18 @@ public static class MergeCommands
         if (judged.Length == 0) return $"{scope}: nothing is ready to merge.";
         return string.Join("\n", new[]
             {
-                ready.Length == 0 ? $"{scope}: nothing to merge while main is red" : $"{scope}: {Counted(ready.Length)} ready to merge",
+                ready.Length == 0 ? $"{scope}: nothing can merge now" : $"{scope}: {Counted(ready.Length)} ready to merge",
                 "",
             }
             .Concat(ready.SelectMany(Listed))
-            // One paragraph per red main: the reason once, then the pull requests it holds.
+            // One paragraph per reason: the reason once, then the pull requests it holds.
             .Concat(held.GroupBy(x => x.Why.Value).SelectMany(g => new[]
                 {
                     $"HELD, {Counted(g.Count())}: {g.Key}.",
-                    "Leave these out of any merge command or loop until main is green again:",
+                    "Leave these out of any merge command or loop while that is so:",
                     "",
                 }.Concat(g.SelectMany(x => Listed(x.Pull)))))
-            .Concat(ready.Select(p => Command(p.Link))))
+            .Concat(ready.Select(p => Command(p.Link, headOf?.Invoke(p.Link) ?? Maybe<string>.None))))
             .TrimEnd('\n');
     }
 

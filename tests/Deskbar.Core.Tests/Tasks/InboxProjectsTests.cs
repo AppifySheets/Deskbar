@@ -341,8 +341,18 @@ public class InboxProjectsTests
         Assert.EndsWith("gh pr merge 800 --repo AppifySheets/stock --rebase", text);
 
         var none = MergeCommands.Text("Gepha", ready, _ => "main is red");
-        Assert.StartsWith("Gepha: nothing to merge while main is red", none);
+        Assert.StartsWith("Gepha: nothing can merge now", none);
         Assert.DoesNotContain("gh pr merge", none);
+    }
+
+    // Deskbar-reports #194: a command names the commit whose check was green, where the repository requires one.
+    [Fact]
+    public void A_merge_command_names_the_commit_it_is_given()
+    {
+        var ready = MergeCommands.Ready([AsksToMerge(Gph, "Merge [PR 792](https://github.com/AppifySheets/stock/pull/792): CI is green")]);
+
+        Assert.EndsWith("gh pr merge 792 --repo AppifySheets/stock --rebase --match-head-commit abc",
+            MergeCommands.Text("Gepha", ready, _ => Maybe<string>.None, _ => "abc"));
     }
 
     // --- The kind chips and the ages (Deskbar task e72c3610) ----------------------------------------------------------

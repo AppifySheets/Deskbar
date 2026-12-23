@@ -124,6 +124,54 @@ public class MergeLoopTests
         Assert.Contains("Do not hand those to their tasks", both);
     }
 
+    const string Guarded = "appifysheets/personalized-health";
+
+    // Deskbar-reports #194: only personalized-health's pull requests need their check green; every other loop is unchanged.
+    [Fact]
+    public void The_script_checks_the_tests_only_where_a_repository_requires_them()
+    {
+        var plain = MergeLoop.Script(["appifysheets/deskbar"]);
+        Assert.DoesNotContain("gh pr checks", plain);
+        Assert.DoesNotContain("--match-head-commit", plain);
+        Assert.Contains("--rebase 2>&1", plain);
+
+        var script = MergeLoop.Script(["appifysheets/deskbar", Guarded]).ReplaceLineEndings("\n");
+        var checks = script.IndexOf("gh pr checks", StringComparison.Ordinal);
+        Assert.Contains($"if [ \"$repo\" = \"{Guarded}\" ]; then", script);
+        // The commit is read before its check, and both before the merge, which takes only that commit.
+        Assert.InRange(checks, script.IndexOf("headRefOid", StringComparison.Ordinal), script.IndexOf("gh pr merge", StringComparison.Ordinal));
+        Assert.Contains("--rebase \"${match[@]}\"", script);
+        Assert.Contains("merges only when its \"Tests passed\" check is green", MergeLoop.Message("iam.ge", [Guarded]));
+        Assert.DoesNotContain("Tests passed", MergeLoop.Message("Deskbar", ["appifysheets/deskbar"]));
+    }
+
+    // A red or absent check goes to the pull request's own task; one still running or unreadable only to the user.
+    [Fact]
+    public void Only_a_red_or_absent_check_is_handed_to_its_task()
+    {
+        TaskItem Of(int number) => Task($"Work {number}", new PullRequestLink("AppifySheets", "personalized-health", number));
+        var (red, absent, running, unread) = (Of(1), Of(2), Of(3), Of(4));
+        var output = $"""
+            HELD {Guarded}#1: its "Tests passed" check is red
+            HELD {Guarded}#2: its "Tests passed" check never ran, or was cancelled or skipped
+            HELD {Guarded}#3: its "Tests passed" check is still running
+            HELD {Guarded}#4: its "Tests passed" check could not be read: HTTP 502
+            merged 0, failed 0, held 4
+            """;
+
+        var handOff = MergeLoop.HandOff(output, [red, absent, running, unread]);
+
+        Assert.Contains(red.Id.ToString(), handOff);
+        Assert.Contains(absent.Id.ToString(), handOff);
+        Assert.DoesNotContain(running.Id.ToString(), handOff);
+        Assert.DoesNotContain(unread.Id.ToString(), handOff);
+        Assert.Contains($"HELD {Guarded}#3", handOff);
+        // No main is red here, so nothing is said about one.
+        Assert.False(MergeLoop.HeldAny(output));
+        Assert.DoesNotContain("main is red", handOff);
+        Assert.True(MergeLoop.HeldAny($"{output}\nHELD {Guarded}#5: main is red: Build failed"));
+    }
+
     // The card holds the script in a bash block, which the page draws with Run here.
     [Fact]
     public void The_message_carries_the_script_in_a_bash_block()
