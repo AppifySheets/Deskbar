@@ -21,7 +21,7 @@ public class PersonFilterTests
         });
 
     static IReadOnlyList<PersonChip> Chips(TaskBoard board, string? on = null) =>
-        PersonFilter.Chips(board, on is null ? Maybe<string>.None : Maybe.From(on), b => b.Tasks.Count);
+        PersonFilter.Chips(board, on is null ? Maybe<string>.None : Maybe.From(on), board, b => b.Tasks.Count);
 
     [Fact]
     public void Everyone_on_a_task_gets_a_chip_by_first_name_the_most_tasks_first()
@@ -65,7 +65,8 @@ public class PersonFilterTests
     [Fact]
     public void The_person_picked_keeps_a_chip_with_nothing_left_to_list()
     {
-        var chip = Assert.Single(PersonFilter.Chips(Board([P("dana", "Dana Scully")], [P("fox")]), Maybe.From("dana"), _ => 0));
+        // The other filters leave none of her tasks (an empty board): the name still comes from the whole one.
+        var chip = Assert.Single(PersonFilter.Chips(TaskBoard.Empty, Maybe.From("dana"), Board([P("dana", "Dana Scully")], [P("fox")]), b => b.Tasks.Count));
 
         Assert.Equal(("Dana", 0, true), (chip.Name, chip.Count, chip.On));
         Assert.Equal("gone", Assert.Single(Chips(TaskBoard.Empty, on: "gone")).Name);

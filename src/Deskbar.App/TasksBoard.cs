@@ -2931,7 +2931,7 @@ public sealed partial class TasksBoard : IDisposable
                 : [filter];
             var underOthers = HostFilter.Narrow(
                 WaitingForMergeOnly.Narrow(ClaudeWorking.Narrow(anyPerson, claudeFilter, Busy), waitingForMerge, MarkWaitsForMerge), hostFilter);
-            return PersonFilter.Chips(underOthers, PersonNow, board => listedStatuses.Sum(f => TaskViews.Count(board, f, shown, assigneeFilter)));
+            return PersonFilter.Chips(underOthers, PersonNow, whole, board => listedStatuses.Sum(f => TaskViews.Count(board, f, shown, assigneeFilter)));
         }
         // Follow-up to the subtasks spec: a subtask is drawn right under its parent, in the parent's group (TaskViews.UnderParents);
         // such a line is Nested, so it shows the arrow without the parent's name. The Claude working block is split into
@@ -2970,7 +2970,9 @@ public sealed partial class TasksBoard : IDisposable
         // The scope is an argument because Unfiltered, below, counts under another one than the lines on show.
         // A person chip leaves out the pins too (Deskbar task 8de0db06): it asks who a task is with.
         bool KeptPinned(TaskItem t, TaskWorkspaceFilter scope) =>
-            pinsNeverHide && InboxTabs.KeepsPin(t, scope) && HostFilter.Admits(hostFilter, t) && PersonFilter.Admits(PersonNow, t);
+            PinKept(t, scope) && HostFilter.Admits(hostFilter, t) && PersonFilter.Admits(PersonNow, t);
+        // The same with the machine and person chips cleared, for Unfiltered's totals.
+        bool PinKept(TaskItem t, TaskWorkspaceFilter scope) => pinsNeverHide && InboxTabs.KeepsPin(t, scope);
         var admittedIds = board.Tasks.Select(t => t.Id).ToHashSet();
         var listedBoard = pinsNeverHide && whole.Tasks.Any(t => KeptPinned(t, shown) && !admittedIds.Contains(t.Id))
             ? new TaskBoard(whole.Tasks.Where(t => admittedIds.Contains(t.Id) || KeptPinned(t, shown)).ToArray())
@@ -2995,9 +2997,9 @@ public sealed partial class TasksBoard : IDisposable
         // A snoozed PINNED task is not among them (Deskbar task 074a1efc): KeptPinned already lists it in the Pinned
         // section on top, so SnoozedBelow leaves it out here, or it would have two lines. One with others is not kept
         // (Deskbar task a5dbeef0), so it is listed here, and only here.
-        IEnumerable<TaskGroup> SnoozedBelow(TaskBoard from, TaskWorkspaceFilter scope, TaskAssigneeFilter? who) =>
+        IEnumerable<TaskGroup> SnoozedBelow(TaskBoard from, TaskWorkspaceFilter scope, TaskAssigneeFilter? who, Func<TaskItem, TaskWorkspaceFilter, bool> kept) =>
             TaskViews.Grouped(from, TaskFilter.Snoozed, scope, who)
-                .Select(g => g with { Tasks = g.Tasks.Where(t => !KeptPinned(t, scope)).ToArray() })
+                .Select(g => g with { Tasks = g.Tasks.Where(t => !kept(t, scope)).ToArray() })
                 .Where(g => g.Tasks.Count > 0);
         // WAITING ON OTHERS, ABOVE SNOOZED (Deskbar task 99d102ec, Deskbar-reports #137, the owner's pick B: "out of view, like
         // a snooze"). A task whose colleague has the next move is out of view (TaskItem.IsOutOfView), so the open groups
@@ -3006,7 +3008,7 @@ public sealed partial class TasksBoard : IDisposable
         IEnumerable<TaskGroup> WaitingBelow(TaskBoard from, TaskWorkspaceFilter scope, TaskAssigneeFilter? who) =>
             TaskViews.Grouped(from, TaskFilter.WaitingOnOthers, scope, who);
         var underParents = pins && filter == TaskFilter.Open
-            ? awakeUnderParents.Concat(WaitingBelow(listedBoard, shown, assigneeFilter)).Concat(SnoozedBelow(listedBoard, shown, assigneeFilter)).ToArray()
+            ? awakeUnderParents.Concat(WaitingBelow(listedBoard, shown, assigneeFilter)).Concat(SnoozedBelow(listedBoard, shown, assigneeFilter, KeptPinned)).ToArray()
             : awakeUnderParents;
         // The "Subtasks" checkbox unticked (task 173ef268): the lines drawn under a parent are left out, and the parent's
         // own "· N subtasks" says they are there. Read from the saved state, as OpenFresh reads CurrentWorkspace.
@@ -3154,13 +3156,15 @@ public sealed partial class TasksBoard : IDisposable
             var everyShown = where.Any || where.Follows ? shown : TaskWorkspaceFilter.All;
             // The pinned tasks kept here as in `filtered` (Deskbar task 5fb35a17), under this count's own
             // workspace scope, so a tab never reads more lines than its N.
-            var all = TaskViews.Grouped(whole, TaskFilter.Open, everyShown, TaskAssigneeFilter.All, split, Hollow, pinsNeverHide ? t => KeptPinned(t, everyShown) : null);
+            var all = TaskViews.Grouped(whole, TaskFilter.Open, everyShown, TaskAssigneeFilter.All, split, Hollow, pinsNeverHide ? t => PinKept(t, everyShown) : null);
             var kinds = all.SelectMany(g => g.Tasks.Select(t => (t.Id, g.Kind))).GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Kind);
             var (awake, moved) = TaskViews.UnderParents(all, pins);
             // All's snoozed lines (Deskbar task 6dd66a82) count in its "of N" too, added after the nesting as in `listed`.
             // The waiting-on-others lines (Deskbar-reports #137) count in its "of N" too, above the snoozed ones as in `listed`.
-            var under = pins ? awake.Concat(WaitingBelow(whole, everyShown, null)).Concat(SnoozedBelow(whole, everyShown, null)).ToArray() : awake;
-            var family = TaskViews.UnderSnoozedParent(whole, everyShown, TaskAssigneeFilter.All);
+            var under = pins ? awake.Concat(WaitingBelow(whole, everyShown, null)).Concat(SnoozedBelow(whole, everyShown, null, PinKept)).ToArray() : awake;
+            // Nothing folds under a snoozed parent while a person is picked, as in `listed` (snoozedFamily), or the total
+            // would leave out lines the list shows.
+            var family = PersonNow.HasValue ? new HashSet<Guid>() : TaskViews.UnderSnoozedParent(whole, everyShown, TaskAssigneeFilter.All);
             var lines = TaskViews.WithOpenPage(TaskViews.IntoOpenThreads(
                 showsSubtasks ? under : TaskViews.FoldSubtasks(under, moved, selection.Current, family, openPage, pins),
                 moved, expanded), whole, openPage, expanded, split, Hollow);

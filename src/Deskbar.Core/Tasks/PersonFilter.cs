@@ -37,17 +37,23 @@ public static class PersonFilter
     /// then by name. The person picked now (<paramref name="on"/>) keeps a chip with a 0 count too, or there would be
     /// nothing to click the filter off with.
     /// </summary>
+    /// <param name="everyone">
+    /// The whole board, for the names alone: the tasks the other filters leave may know a person by login only, or be none.
+    /// </param>
     /// <param name="count">How many of a board's tasks the panel lists under its other filters.</param>
-    public static IReadOnlyList<PersonChip> Chips(TaskBoard board, Maybe<string> on, Func<TaskBoard, int> count)
+    public static IReadOnlyList<PersonChip> Chips(TaskBoard board, Maybe<string> on, TaskBoard everyone, Func<TaskBoard, int> count)
     {
         // Only these can match, so each person's count walks a handful of tasks and not the whole board.
         var withOthers = new TaskBoard(board.Tasks.Where(t => t.WithOthers && t.People.Count > 0).ToArray());
         bool IsOn(string login) => on.Map(l => Same(l, login)).GetValueOrDefault(false);
+        // One task may know a person's name while another still has the login alone.
+        var names = everyone.Tasks.SelectMany(t => t.People).Where(p => p.Name.HasValue)
+            .DistinctBy(p => p.Login, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(p => p.Login, StringComparer.OrdinalIgnoreCase);
         var people = withOthers.Tasks.SelectMany(t => t.People)
             .Concat(on.Map(l => new TaskPerson(l, Maybe<string>.None)).ToList())
-            .GroupBy(p => p.Login, StringComparer.OrdinalIgnoreCase)
-            // One task may know the person's name while another still has the login alone.
-            .Select(g => g.TryFirst(p => p.Name.HasValue).GetValueOrDefault(g.First()))
+            .DistinctBy(p => p.Login, StringComparer.OrdinalIgnoreCase)
+            .Select(p => names.GetValueOrDefault(p.Login, p))
             .Select(p => (Person: p, Count: count(Narrow(withOthers, p.Login))))
             .Where(x => x.Count > 0 || IsOn(x.Person.Login))
             .OrderByDescending(x => x.Count)
