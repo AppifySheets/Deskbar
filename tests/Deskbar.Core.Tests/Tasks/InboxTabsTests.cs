@@ -1065,6 +1065,27 @@ public class InboxTabsTests
         Assert.Equal([pinned], Listed(t => t.PinnedOnTop));
         Assert.DoesNotContain(other, Listed(t => t.PinnedOnTop));
     }
+
+    // THE WORKSPACE SWITCH NARROWS THE PINS (Deskbar task 314d905f): InboxTabs.KeepsPin, what the panel passes as that keep,
+    // holds a pin past the other filters only where the workspace or the group on show holds the task.
+    [Fact]
+    public void A_pin_is_kept_only_in_the_workspace_or_group_on_show()
+    {
+        var (here, sibling, elsewhere, group) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var note = Note("Pinned");
+        Change(b => b.PinOnTop(note, true, clock));
+        var pinned = board.Tasks.Single(t => t.Id == note);
+        TaskItem On(Guid workspace) => pinned with { WorkspaceId = Maybe.From(workspace) };
+        var ofGroup = TaskWorkspaceFilter.CurrentGroup.Resolved(Maybe.From(here), Maybe.From(group), [here, sibling]);
+
+        Assert.True(InboxTabs.KeepsPin(On(sibling), ofGroup));
+        Assert.False(InboxTabs.KeepsPin(On(elsewhere), ofGroup));
+        Assert.False(InboxTabs.KeepsPin(pinned, ofGroup));
+        Assert.False(InboxTabs.KeepsPin(On(sibling), TaskWorkspaceFilter.On(Maybe.From(here))));
+        Assert.True(InboxTabs.KeepsPin(On(elsewhere), TaskWorkspaceFilter.All));
+        Assert.False(InboxTabs.KeepsPin(On(here) with { PinnedOnTop = false }, ofGroup));
+    }
+
     // ALL HOLDS THE SNOOZED TASKS AT ITS BOTTOM (Deskbar task 6dd66a82, Petre: "let All filter include snoozed as well; at
     // the bottom, in a separate section, called snoozed"). The panel appends the Snoozed group after the nesting
     // (TasksBoard.View); this builds the groups the same way.

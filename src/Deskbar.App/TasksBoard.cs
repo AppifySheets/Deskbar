@@ -2894,11 +2894,11 @@ public sealed partial class TasksBoard : IDisposable
         // request hits come from past the filters.
         // PINNED TASKS NEVER HIDE FROM THE TOP (Deskbar task 5fb35a17, Petre: "pinned tasks should never hide out of the
         // top"). While the Inbox shows its tabs, the one place a pin is drawn, every open pinned task is
-        // listed whatever the goal filter, the Claude switch, the merge chip, the workspace switch, the
+        // listed whatever the goal filter, the Claude switch, the merge chip, the
         // assignee or a status chip says: a pin is his "keep this in front of me", and a filter he set for the rest of the
         // list took it away from under him. So the grouping starts from `board` with the pinned tasks put back from
-        // `whole` (in the board's own order), and Grouped's keep lets them past the workspace, assignee and status
-        // filters. The chips' counts still come from `board`, so a number says what its filter admits. A search, a search
+        // `whole` (in the board's own order), and Grouped's keep lets them past the assignee and status
+        // filters. The workspace switch is the exception, see below. The chips' counts still come from `board`, so a number says what its filter admits. A search, a search
         // by id, Closed and Snoozed list their matches as before (TabsApply): there the tabs, and so the pin, do not apply.
         // A snooze no longer hides a pinned task (Deskbar task 074a1efc, Petre: "i want the pinned items to not be hidden
         // when they're snoozed"): it keeps its line in the Pinned section with the moon mark, so what he pinned stays in
@@ -2910,12 +2910,16 @@ public sealed partial class TasksBoard : IDisposable
         // finished-turn close (AwaitsFinishedClose) stays out: it is on its way out, not put away.
         // A snoozed task with others is not kept (Deskbar task a5dbeef0, InboxTabs.KeepsPinAsleep): it waits on them, so it
         // leaves the top for its workspace's Snoozed section in All (SnoozedBelow takes it, since it is not kept).
-        bool KeptPinned(TaskItem t) => pinsNeverHide && t is { PinnedOnTop: true, IsOpen: true, AwaitsFinishedClose: false } && InboxTabs.KeepsPinAsleep(t) && HostFilter.Admits(hostFilter, t);
+        // The workspace switch narrows the pins too (Deskbar task 314d905f, Petre: "when selecting a workspace group, i want it
+        // to only show me the tasks that are waiting on others in that workspace group. and maybe the ones that are pinned as
+        // well"): under a workspace or a group, With others and Pinned hold that place's tasks only (InboxTabs.KeepsPin).
+        // The scope is an argument because Unfiltered, below, counts under another one than the lines on show.
+        bool KeptPinned(TaskItem t, TaskWorkspaceFilter scope) => pinsNeverHide && InboxTabs.KeepsPin(t, scope) && HostFilter.Admits(hostFilter, t);
         var admittedIds = board.Tasks.Select(t => t.Id).ToHashSet();
-        var listedBoard = pinsNeverHide && whole.Tasks.Any(t => KeptPinned(t) && !admittedIds.Contains(t.Id))
-            ? new TaskBoard(whole.Tasks.Where(t => admittedIds.Contains(t.Id) || KeptPinned(t)).ToArray())
+        var listedBoard = pinsNeverHide && whole.Tasks.Any(t => KeptPinned(t, shown) && !admittedIds.Contains(t.Id))
+            ? new TaskBoard(whole.Tasks.Where(t => admittedIds.Contains(t.Id) || KeptPinned(t, shown)).ToArray())
             : board;
-        var filtered = TaskViews.Grouped(listedBoard, filter, shown, assigneeFilter, split, Hollow, pinsNeverHide ? KeptPinned : null);
+        var filtered = TaskViews.Grouped(listedBoard, filter, shown, assigneeFilter, split, Hollow, pinsNeverHide ? t => KeptPinned(t, shown) : null);
         var filteredIds = filtered.SelectMany(g => g.Tasks).Select(t => t.Id).ToHashSet();
         var foundById = search.Found(whole, t => filteredIds.Contains(t.Id));
         var grouped = foundById.Match(found => TaskViews.Everywhere(found, Hollow), () => filtered);
@@ -2937,7 +2941,7 @@ public sealed partial class TasksBoard : IDisposable
         // (Deskbar task a5dbeef0), so it is listed here, and only here.
         IEnumerable<TaskGroup> SnoozedBelow(TaskBoard from, TaskWorkspaceFilter scope, TaskAssigneeFilter? who) =>
             TaskViews.Grouped(from, TaskFilter.Snoozed, scope, who)
-                .Select(g => g with { Tasks = g.Tasks.Where(t => !KeptPinned(t)).ToArray() })
+                .Select(g => g with { Tasks = g.Tasks.Where(t => !KeptPinned(t, scope)).ToArray() })
                 .Where(g => g.Tasks.Count > 0);
         // WAITING ON OTHERS, ABOVE SNOOZED (Deskbar task 99d102ec, Deskbar-reports #137, the owner's pick B: "out of view, like
         // a snooze"). A task whose colleague has the next move is out of view (TaskItem.IsOutOfView), so the open groups
@@ -3088,9 +3092,9 @@ public sealed partial class TasksBoard : IDisposable
         (IReadOnlyList<TaskGroup> Listed, IReadOnlySet<Guid> Nested, IReadOnlyDictionary<Guid, TaskGroupKind> OwnKinds) Unfiltered()
         {
             var everyShown = where.Any || where.Follows ? shown : TaskWorkspaceFilter.All;
-            // The pinned tasks kept here as in `filtered` (Deskbar task 5fb35a17), so a pin in another workspace counts in
-            // the "of N" too and a tab never reads more lines than its N.
-            var all = TaskViews.Grouped(whole, TaskFilter.Open, everyShown, TaskAssigneeFilter.All, split, Hollow, pinsNeverHide ? KeptPinned : null);
+            // The pinned tasks kept here as in `filtered` (Deskbar task 5fb35a17), under this count's own
+            // workspace scope, so a tab never reads more lines than its N.
+            var all = TaskViews.Grouped(whole, TaskFilter.Open, everyShown, TaskAssigneeFilter.All, split, Hollow, pinsNeverHide ? t => KeptPinned(t, everyShown) : null);
             var kinds = all.SelectMany(g => g.Tasks.Select(t => (t.Id, g.Kind))).GroupBy(x => x.Id).ToDictionary(g => g.Key, g => g.First().Kind);
             var (awake, moved) = TaskViews.UnderParents(all, pins);
             // All's snoozed lines (Deskbar task 6dd66a82) count in its "of N" too, added after the nesting as in `listed`.

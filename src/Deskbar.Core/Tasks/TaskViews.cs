@@ -149,7 +149,8 @@ public sealed record TaskGroup(TaskGroupKind Kind, IReadOnlyList<TaskItem> Tasks
 public sealed record TaskCell(Quadrant Quadrant, IReadOnlyList<TaskItem> Tasks);
 
 // Both of the window's filters at once, so the helpers below take one thing to ask. `Keep` (Deskbar task 5fb35a17) names
-// the tasks shown past both, and past the status filter too (Grouped): the Inbox's pinned tasks, which never hide.
+// the tasks shown past both, and past the status filter too (Grouped): the Inbox's pinned tasks, which only
+// the workspace switch hides (InboxTabs.KeepsPin asks it, Deskbar task 314d905f).
 sealed record Admit(TaskWorkspaceFilter Workspace, TaskAssigneeFilter Assignee, Func<TaskItem, bool>? Keep = null)
 {
     public bool Keeps(TaskItem task) => Keep?.Invoke(task) == true;
@@ -202,7 +203,7 @@ public static class TaskViews
     /// </param>
     /// <param name="keep">
     /// The tasks shown whatever the workspace, assignee and status filters say (Deskbar task 5fb35a17): the Inbox passes its
-    /// pinned tasks, which never hide from the top. Not under Closed or Snoozed, which list other tasks than the open ones.
+    /// pinned tasks of the workspaces on show (InboxTabs.KeepsPin). Not under Closed or Snoozed, which list other tasks than the open ones.
     /// None: the filters alone decide.
     /// </param>
     public static IReadOnlyList<TaskGroup> Grouped(TaskBoard board, TaskFilter filter, TaskWorkspaceFilter workspaceFilter, TaskAssigneeFilter? who = null,
