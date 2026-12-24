@@ -1121,6 +1121,54 @@ public partial class TasksBoardTests
         Assert.Equal([gepha], t.Window.InboxShown!.Lines.Select(l => l.Id).Where(id => id == sparrow || id == gepha || id == free));
     });
 
+    // Deskbar task 314d905f, Petre: "when selecting a workspace group, i want it to only show me the tasks that are waiting on
+    // others in that workspace group. and maybe the ones that are pinned as well". With others and Pinned used to list every
+    // workspace's tasks whatever the switch said. Everywhere still lists them all, and the other filters still hide no pin.
+    [Fact]
+    public void A_workspace_or_group_shows_only_its_own_pinned_and_with_others_tasks() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var group = t.Harness.Manager.CreateGroup("IAM.GE", t.Sparrow).Value.Id;
+        var pinnedHere = t.Tasks.AddNote("Pinned in Sparrow", t.Sparrow).Value.Id;
+        var pinnedThere = t.Tasks.AddNote("Pinned in GEPHA", t.Gepha).Value.Id;
+        var pinnedNowhere = t.Tasks.AddNote("Pinned in no workspace", Maybe<Guid>.None).Value.Id;
+        new[] { pinnedHere, pinnedThere, pinnedNowhere }.ToList().ForEach(id => Assert.True(t.Tasks.PinOnTop(id, true).IsSuccess));
+        // A thread with someone pins its task, and a question on it puts it under With others.
+        Guid WithOthers(string title, Guid workspace, string session, int number)
+        {
+            var id = t.Tasks.Create(title, workspace, Session(session)).Value.Id;
+            Assert.True(t.Tasks.AddIssue(id, new IssueLink("octo-org", "stock", number), IssueSide.Picked).IsSuccess);
+            Assert.True(t.Tasks.Ask(id, "Merge it?").IsSuccess);
+            return id;
+        }
+        var othersHere = WithOthers("A colleague waits, Sparrow", t.Sparrow, "s-here", 1);
+        var othersThere = WithOthers("A colleague waits, GEPHA", t.Gepha, "s-there", 2);
+        SwitchTo(t, t.Sparrow);
+        t.Controller.Show();
+        ChooseInbox(t);
+        Guid[] Under(InboxSection section) => t.Window.InboxShown!.Lines.Where(l => l.Section == section).Select(l => l.Id).Order().ToArray();
+        void Holds(Guid[] others, Guid[] pinned)
+        {
+            Assert.Equal(others.Order().ToArray(), Under(InboxSection.WithOthers));
+            Assert.Equal(pinned.Order().ToArray(), Under(InboxSection.Pinned));
+        }
+
+        Holds([othersHere, othersThere], [pinnedHere, pinnedThere, pinnedNowhere]);
+
+        // The group holds only Sparrow so far, then GEPHA too; the task on no workspace is in neither.
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "This group"));
+        Holds([othersHere], [pinnedHere]);
+        Assert.True(t.Harness.Manager.MoveIntoGroup(t.Gepha, group).IsSuccess);
+        SwitchTo(t, t.Gepha);
+        Holds([othersHere, othersThere], [pinnedHere, pinnedThere]);
+
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "This workspace"));
+        Holds([othersThere], [pinnedThere]);
+
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "Everywhere"));
+        Holds([othersHere, othersThere], [pinnedHere, pinnedThere, pinnedNowhere]);
+    });
+
     // "By workspace" in the Filter sheet (task 522f234d, "make grouping by workspace in the tasks optional"). Ticked by
     // default, the grouping task 5fbb78ea shipped: under Everywhere a section's lines are in runs by workspace. Unticked,
     // they keep the List's order with no group set, so no workspace caption is drawn; the Filter button counts it, and the

@@ -56,8 +56,8 @@ namespace Deskbar.Core.Tasks;
 // line in the Pinned section counts in the tab its own state gives it. The pin needs the tabs: a search, a
 // search by id, Closed or Snoozed list the matches as before. The filters no longer hide a pin (Deskbar task 5fb35a17,
 // Petre: "pinned tasks should never hide out of the top"): while the tabs apply, the panel lists every open pinned task
-// past the workspace, assignee, status, goal, Claude and merge filters, snoozed ones too (Deskbar task 074a1efc; not a machine chip, which
-// asks where work runs; not a snoozed task with others, Deskbar task a5dbeef0, KeepsPinAsleep) (TasksBoard.View's
+// past the assignee, status, goal, Claude and merge filters, snoozed ones too (Deskbar task 074a1efc; not the workspace
+// switch, which picks the place to look at, Deskbar task 314d905f, KeepsPin; not a machine chip, which asks where work runs; not a snoozed task with others, Deskbar task a5dbeef0, KeepsPinAsleep) (TasksBoard.View's
 // KeptPinned, TaskViews.Grouped's keep), so the Inbox still only places what the List lists, and the List now lists them.
 //
 // A FIFTH TAB, RECENT (Deskbar task 21476d41, Petre: "let's have a recent tab where i see things i added recently, i often
@@ -574,6 +574,18 @@ public static class InboxTabs
     // Nor a task waiting on others (Deskbar-reports #137, the owner's pick B): out of view like a snoozed task with others,
     // for the same reason, whether he pinned it or its first thread did. It is All's "Waiting on others" line instead.
     public static bool KeepsPinAsleep(TaskItem task) => task.Status != TaskStatus.WaitingOnOthers && (!task.IsSnoozed || !task.WithOthers);
+
+    /// <summary>
+    /// Whether the panel lists a pinned task on top past its assignee, status, goal, Claude and merge filters (Deskbar task
+    /// 5fb35a17), while <paramref name="shown"/>, the workspace filter resolved for this draw, admits it. A task with others
+    /// is pinned as well (TaskBoard.AddIssue), so this holds for the With others section as for Pinned.
+    /// </summary>
+    // THE WORKSPACE SWITCH NARROWS THE PINS (Deskbar task 314d905f). Until then a pin showed past it too, so with the iam.ge
+    // group picked the top of the Inbox was a screenful of GPH's and BackendAPITasks' tasks. Petre asked for the group's own
+    // under With others, "and maybe the ones that are pinned as well". The other filters say what KIND of task to list, and
+    // a pin outranks that; the switch says which place he is looking at, and Everywhere still shows every pin.
+    public static bool KeepsPin(TaskItem task, TaskWorkspaceFilter shown) =>
+        task is { PinnedOnTop: true, IsOpen: true, AwaitsFinishedClose: false } && KeepsPinAsleep(task) && shown.Admits(task);
 
     /// <summary>
     /// Whether the task's session has stopped mid-step until the user clicks (Deskbar task d696b5fd, see the Stuck
