@@ -1770,7 +1770,16 @@ public static class SessionBriefing
         "A user's message never resolves your question by itself: you do, with task answered. Never leave a question open once resolved.",
         $"  {Shim} task comment - --session {sessionId}   (answers go in your closing reply; what they must do is task ask)",
         // Task 59d0aac1: done is the last step of the order above, never a rule of its own beside it.
-        $"  {Shim} task done --session {sessionId}   (when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above)",
+        $"  {Shim} task done --session {sessionId}   (when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; after a merge, in the order above)",
+        // THE OTHER ISSUES THE WORK SETTLED (Deskbar task 6e30fc75). A session finished a change, handled the issue its task
+        // watched, and only mentioned an older open issue asking for the same change; the user had to ask about it. So
+        // before done the session searches the whole owner's open issues, not only its task's threads, and settles what
+        // it finds. Whose issue it is decides who closes it: the user's own (their login opened it) is the session's to
+        // close; a colleague's stays theirs, as "Finishing an issue" has it (TaskIssues.DoneMarker), since only they can
+        // say they got what they asked for. "Fully" matters: a half-settled issue closed is work lost. How to search, what
+        // counts as settled and the markers are in the skill's section (ClaudeSkill), which has no cap; the room this
+        // line takes comes out of what Start cuts to fit StartLength: the offered list, or the family and linked tasks.
+        "Before task done, search the repo owner's open issues, old or unlinked too, for any your work fully settled (skill: Issues your work settles): comment what shipped and where, close only the user's own. Your reply lists them, and why any stays open.",
         // PICKUP STARTS IT (Deskbar task 54139aa1, TaskPickup): a follow-up is no longer a record that waits for a click, a
         // session starts on it once the filing task is no longer worked on. The line says so in as few words as the old one
         // took (the worst case was 3 characters under Claude Code's 10,000); what to do with one the filer then does itself
