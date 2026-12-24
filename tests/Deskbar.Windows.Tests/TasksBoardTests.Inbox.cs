@@ -1777,6 +1777,59 @@ public partial class TasksBoardTests
         Assert.Contains(k.Note, t.Window.InboxShown!.Lines.Select(l => l.Id));
     });
 
+    // Deskbar task 8de0db06, Petre: "give me a filter by person's name that's with others at the top of the bar": a chip per
+    // person on a task, and a click lists all of that person's tasks on All in one flat list: the one waiting on him, the
+    // one waiting on them and the snoozed one. A pinned task without them is out, and a second click lists every task.
+    [Fact]
+    public void The_people_chips_count_and_filter_the_tasks_by_person() => StaThread.Run(() =>
+    {
+        using var t = Build(workingOf: _ => 0);
+        Guid With(string title, Guid workspace, int issue, params TaskPerson[] people)
+        {
+            var id = t.Tasks.Create(title, workspace, Session($"s-{issue}")).Value.Id;
+            Assert.True(t.Tasks.AddIssue(id, new IssueLink("octo-org", "stock", issue), IssueSide.Picked).IsSuccess);
+            Assert.True(t.Tasks.AddPeople(id, people).IsSuccess);
+            return id;
+        }
+        var dana = new TaskPerson("dana", Maybe.From("Dana Scully"));
+        var fox = new TaskPerson("fox", Maybe.From("Fox Mulder"));
+        t.Controller.Show();
+        ChooseInbox(t);
+        Assert.False(HasButtonNamed(t.Window.InboxHeaderShown!, TasksWindow.PersonChipName("Dana")));
+
+        var asks = With("Waits on him", t.Gepha, 1, dana);
+        Assert.True(t.Tasks.Ask(asks, "Merge it?").IsSuccess);
+        var waits = With("Waits on them", t.Sparrow, 2, dana, fox);
+        Assert.True(t.Tasks.WaitOnOthers(waits, "Dana reviews it").IsSuccess);
+        var asleep = With("Snoozed", t.Gepha, 3, dana);
+        Assert.True(t.Tasks.Snooze(asleep, DateTimeOffset.Now.AddDays(3)).IsSuccess);
+        var foxs = With("Another person's", t.Gepha, 4, fox);
+        var pinned = t.Tasks.AddNote("Pinned", t.Gepha).Value.Id;
+        Assert.True(t.Tasks.PinOnTop(pinned, true).IsSuccess);
+        t.Controller.Hide();
+        t.Controller.Show();
+        Button Chip(string name) => ButtonNamed(t.Window.InboxHeaderShown!, TasksWindow.PersonChipName(name));
+        Assert.Equal("3 tasks with Dana Scully (dana), waiting on you or on them. Click to list only those.", Chip("Dana").ToolTip);
+
+        Click(Chip("Dana"));
+        Assert.Equal(InboxTab.All, t.Window.InboxTabShown);
+        Assert.Equal(new[] { asks, waits, asleep }.Order(), DrawnInboxLines(t).Order());
+        Assert.All(t.Window.InboxShown!.Lines, l => Assert.Null(l.Group));
+        Assert.Equal("checked", AutomationProperties.GetItemStatus(Chip("Dana")));
+
+        // Another person's chip takes over, and the row under the header names the filter and clears it.
+        Click(Chip("Fox"));
+        Assert.Equal(new[] { waits, foxs }.Order(), DrawnInboxLines(t).Order());
+        Click(ButtonNamed(t.Window.InboxHeaderShown!, "Clear filter: tasks with Fox Mulder"));
+        Assert.Contains(pinned, DrawnInboxLines(t));
+
+        // A task without the person, opened from the bar, is shown: the filter gives way.
+        Click(Chip("Dana"));
+        t.Controller.ShowTask(foxs);
+        Assert.Equal(foxs, t.Window.InboxPageShown);
+        Assert.Equal("unchecked", AutomationProperties.GetItemStatus(Chip("Dana")));
+    });
+
     // Deskbar task ee0bf0c4: the sessions this PC runs for another PC come after the owner's own lines, in the Claude and
     // All tabs only, read-only. The bar's line opens the panel on them (ShowHosted: the Claude tab); a click unfolds a row
     // into its page, whose Open Claude attaches here and is offered only while the session runs with a short id.

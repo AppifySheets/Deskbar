@@ -337,7 +337,7 @@ public sealed partial class TasksBoard
         // while the Filter sheet is folded. And, while any is on and the tabs apply, every tab's count with them all
         // cleared, which the cards show as "of N" where it differs. Not under a search, a search by id, Closed or Snoozed:
         // the cards are dimmed then and count the matches, so a total beside them would compare unlike things.
-        var hiding = InboxTabs.Hiding(filter, claudeFilter, where, assigneeFilter, goalFilter, waitingForMerge, hostFilter.HasValue);
+        var hiding = InboxTabs.Hiding(filter, claudeFilter, where, assigneeFilter, goalFilter, waitingForMerge, hostFilter.HasValue, PersonNow.HasValue);
         IReadOnlyDictionary<InboxTab, int> TotalsOf(InboxView all) => Enum.GetValues<InboxTab>().ToDictionary(tab => tab, all.Count);
         var totals = hiding.Count > 0 && tabbed
             ? unfiltered() switch { var all => TotalsOf(SplitOf(all.Listed, all.Nested, all.OwnKinds)) }
@@ -383,7 +383,11 @@ public sealed partial class TasksBoard
         // The group button (task 6f96cb6e) shows several workspaces too, so it is grouped as Everywhere is, but only while
         // the workspace in front is in a group: on one that stands alone it shows one workspace.
         var severalWorkspaces = where.Any || Resolve(where).Group.HasValue;
-        if (inbox.Tabbed && severalWorkspaces && !PanelState.UngroupWorkspaces)
+        // A PERSON'S TASKS ARE ONE FLAT LIST (Deskbar task 8de0db06): under a person chip nothing is grouped by workspace or
+        // project. A project's tasks are folded behind its line by default, so grouped, the click would have shown project
+        // lines and few of the tasks it counted. The workspace chip on each line still says where it belongs.
+        var grouped = !PanelState.UngroupWorkspaces && PersonNow.HasNoValue;
+        if (inbox.Tabbed && severalWorkspaces && grouped)
         {
             var workspaces = tasks.Board.Tasks.ToDictionary(t => t.Id, t => t.WorkspaceId);
             inbox = inbox with
@@ -400,7 +404,7 @@ public sealed partial class TasksBoard
         // line stands over them as a bar group's caption does (TasksWindow.ProjectCaption). Not under the group button,
         // which shows one bar group's workspaces only.
         var projects = manager.State.Projects;
-        var byProject = inbox.Tabbed && where.Any && !PanelState.UngroupWorkspaces && projects.Count > 0;
+        var byProject = inbox.Tabbed && where.Any && grouped && projects.Count > 0;
         // The projects asleep now (Deskbar task c6dc34b6): their quiet lines below, and, for the ones that still have a
         // block of awake tasks, that block at the bottom of the list (Deskbar task 7ed2b114, InboxProjects.Arrange).
         var sleeping = byProject ? SleepingProjectsNow(projects) : [];
@@ -416,7 +420,7 @@ public sealed partial class TasksBoard
             Inbox = inbox,
             FiltersOn = InboxTabs.FiltersOn(filter, claudeFilter, where, assigneeFilter, goalFilter, PanelState.HideSubtasks,
                 // The unticked "By workspace" box counts only where it would group (severalWorkspaces).
-                PanelState.UngroupWorkspaces && severalWorkspaces, waitingForMerge, hostFilter.HasValue),
+                PanelState.UngroupWorkspaces && severalWorkspaces, waitingForMerge, hostFilter.HasValue, PersonNow.HasValue),
             HidingFilters = hiding.Select(f => new InboxFilterChip(f, HidingLabel(f))).ToArray(),
             InboxTotals = totals,
             FoldedHeld = foldedHeld,
@@ -437,7 +441,9 @@ public sealed partial class TasksBoard
             GroupsByWorkspace = !PanelState.UngroupWorkspaces,
             // The workspaces whose lines are folded behind their captions (task 3bec9b6d, TasksWindow.DrawInbox).
             // Projects not opened are folded too (InboxProjects.Folded): a project's tasks are behind its line by default.
-            FoldedWorkspaces = byProject
+            // Nothing is folded under a person chip (Deskbar task 8de0db06): the click asked to see that person's tasks.
+            FoldedWorkspaces = PersonNow.HasValue ? new HashSet<Guid>()
+                : byProject
                 ? InboxProjects.Folded(manager.State.InboxFoldedWorkspaces.ToHashSet(), projects, manager.State.InboxOpenProjects)
                 : manager.State.InboxFoldedWorkspaces.ToHashSet(),
             // Each project's line: its waiting counts, do-next list and actions, over every tab's lines (InboxProjects).
@@ -484,6 +490,8 @@ public sealed partial class TasksBoard
         InboxFilter.WaitingForMerge => "tasks waiting for a merge",
         // The server filter (task 5602b339): "Only tasks running on IT-PC094".
         InboxFilter.Host => $"tasks running on {hostFilter.Map(m => MachineName(m)).GetValueOrDefault("the server")}",
+        // The person filter (Deskbar task 8de0db06): "Only tasks with Dana Scully".
+        InboxFilter.Person => $"tasks with {PersonNow.Map(PersonName).GetValueOrDefault("")}",
         InboxFilter.Workspace => where.Workspace.HasValue ? PlaceOf(where.Workspace).Name : "tasks with no workspace",
         InboxFilter.Assignee => assigneeFilter.Kind.Map(k => k == AssigneeKind.Me ? "assigned to me" : "assigned to Claude").GetValueOrDefault(""),
         _ => goalFilter.Goal.Bind((goals?.Board ?? Deskbar.Core.Goals.GoalBoard.Empty).Get).Map(g => $"goal: {g.Title}").GetValueOrDefault("tasks with no goal"),

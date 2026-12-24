@@ -750,6 +750,17 @@ public class InboxTabsTests
             false, false, onServer: true));
     }
 
+    // Deskbar task 8de0db06: a person's chip hides tasks too, so it is counted and named, right after the server filter.
+    [Fact]
+    public void The_person_filter_hides_tasks_and_comes_after_the_server_filter()
+    {
+        Assert.Equal([InboxFilter.Host, InboxFilter.Person],
+            InboxTabs.Hiding(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.All, TaskAssigneeFilter.All, TaskGoalFilter.All,
+                onServer: true, withPerson: true));
+        Assert.Equal(1, InboxTabs.FiltersOn(TaskFilter.Open, ClaudeSessionFilter.Off, TaskWorkspaceFilter.All, TaskAssigneeFilter.All, TaskGoalFilter.All,
+            false, false, withPerson: true));
+    }
+
     // Deskbar task 4d890f8c: the "Waiting for merge" chip hides tasks as the Claude switch does, so it is counted in
     // "Filter · N" and named under the folded sheet, right after the switch, as it is drawn in the sheet.
     [Fact]

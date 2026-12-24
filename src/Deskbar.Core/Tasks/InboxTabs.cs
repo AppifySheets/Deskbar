@@ -57,7 +57,7 @@ namespace Deskbar.Core.Tasks;
 // search by id, Closed or Snoozed list the matches as before. The filters no longer hide a pin (Deskbar task 5fb35a17,
 // Petre: "pinned tasks should never hide out of the top"): while the tabs apply, the panel lists every open pinned task
 // past the assignee, status, goal, Claude and merge filters, snoozed ones too (Deskbar task 074a1efc; not the workspace
-// switch, which picks the place to look at, Deskbar task 314d905f, KeepsPin; not a machine chip, which asks where work runs; not a snoozed task with others, Deskbar task a5dbeef0, KeepsPinAsleep) (TasksBoard.View's
+// switch, which picks the place to look at, Deskbar task 314d905f, KeepsPin; not a machine chip, which asks where work runs; not a person chip, which asks who a task is with, Deskbar task 8de0db06; not a snoozed task with others, Deskbar task a5dbeef0, KeepsPinAsleep) (TasksBoard.View's
 // KeptPinned, TaskViews.Grouped's keep), so the Inbox still only places what the List lists, and the List now lists them.
 //
 // A FIFTH TAB, RECENT (Deskbar task 21476d41, Petre: "let's have a recent tab where i see things i added recently, i often
@@ -72,7 +72,8 @@ public enum InboxTab { NeedsYou, Claude, Notes, All, Recent }
 
 /// <summary>A filter that hides tasks, as a chip under the Inbox's header while the Filter sheet is folded (task e11a8854).</summary>
 // Host (task 5602b339): only the tasks running on one paired server, from a click on its machine chip (HostFilter).
-public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForMerge, Host }
+// Person (Deskbar task 8de0db06): only the tasks one other person is on, from a click on their chip (PersonFilter).
+public enum InboxFilter { Status, Claude, Workspace, Assignee, Goal, WaitingForMerge, Host, Person }
 
 /// <summary>
 /// The captioned part of a tab a line sits in, in the order the parts are drawn. <see cref="Matches"/> is the one list
@@ -903,8 +904,9 @@ public static class InboxTabs
     // The group button (task 6f96cb6e) groups too, but only on a workspace in a group, which this cannot see: the caller
     // passes the box as unticked only where it would group (TasksBoard.WithInbox), and the choice lets it through here.
     public static int FiltersOn(TaskFilter status, ClaudeSessionFilter claude, TaskWorkspaceFilter where, TaskAssigneeFilter who,
-        TaskGoalFilter goal, bool subtasksFolded, bool workspacesUngrouped, bool waitingForMerge = false, bool onServer = false) =>
-        Hiding(status, claude, where, who, goal, waitingForMerge, onServer).Count
+        TaskGoalFilter goal, bool subtasksFolded, bool workspacesUngrouped, bool waitingForMerge = false, bool onServer = false,
+        bool withPerson = false) =>
+        Hiding(status, claude, where, who, goal, waitingForMerge, onServer, withPerson).Count
         + new[] { subtasksFolded, workspacesUngrouped && (where.Any || where.FollowsCurrentGroup) }.Count(on => on);
 
     /// <summary>
@@ -922,15 +924,16 @@ public static class InboxTabs
     // its own chip, right after the switch as in the sheet. A trailing optional parameter: the callers that predate it
     // keep their meaning (no such filter).
     // The server filter (task 5602b339, HostFilter) hides tasks the same way and comes right after it, also as a trailing
-    // optional parameter.
+    // optional parameter. So does the person filter (Deskbar task 8de0db06, PersonFilter), right after it.
     public static IReadOnlyList<InboxFilter> Hiding(TaskFilter status, ClaudeSessionFilter claude, TaskWorkspaceFilter where,
-        TaskAssigneeFilter who, TaskGoalFilter goal, bool waitingForMerge = false, bool onServer = false) =>
+        TaskAssigneeFilter who, TaskGoalFilter goal, bool waitingForMerge = false, bool onServer = false, bool withPerson = false) =>
         new[]
         {
             (Filter: InboxFilter.Status, On: status != TaskFilter.Open),
             (Filter: InboxFilter.Claude, On: claude != ClaudeSessionFilter.Off),
             (Filter: InboxFilter.WaitingForMerge, On: waitingForMerge),
             (Filter: InboxFilter.Host, On: onServer),
+            (Filter: InboxFilter.Person, On: withPerson),
             (Filter: InboxFilter.Workspace, On: !where.Any && !where.Follows),
             (Filter: InboxFilter.Assignee, On: who.Kind.HasValue),
             (Filter: InboxFilter.Goal, On: !goal.Any),

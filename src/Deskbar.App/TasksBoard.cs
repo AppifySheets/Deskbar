@@ -223,6 +223,12 @@ public sealed partial class TasksBoard : IDisposable
     // chip on a line, a session or the bar (ShowOnServer). Not kept across opens: a fresh open and a bar kind clear it.
     // Since the machine chips (task 5602b339, option B) it can also be this PC: a Machine, not only a server's id.
     Maybe<Machine> hostFilter;
+    // The person filter (Deskbar task 8de0db06, Core's PersonFilter): the GitHub login whose tasks alone are listed, from a
+    // click on their chip in the Inbox's header. Not kept across opens, as the server filter is not. Read through PersonNow.
+    Maybe<string> personFilter;
+    // The person filter as it applies now: only while the Inbox shows, the one view that draws the chips. In the List or the
+    // Matrix it would hide tasks with nothing on screen to say so or to turn it off.
+    Maybe<string> PersonNow => InboxShown ? personFilter : Maybe<string>.None;
     // The tasks the server filter has admitted since it was last set (Deskbar task d077ef48, see the narrowing in the view):
     // only one of them is kept while selected. Reset whenever the filter names another machine or none.
     Maybe<Machine> hostAdmittedFor;
@@ -746,6 +752,9 @@ public sealed partial class TasksBoard : IDisposable
             ShowOnServer = ShowOnServer,
             ClearServerFilter = ClearServerFilter,
             FilterMachine = FilterMachine,
+            // A person's chip in the Inbox's header, and the person filter's own chip × (Deskbar task 8de0db06).
+            FilterPerson = FilterPerson,
+            ClearPersonFilter = ClearPersonFilter,
             MachineName = MachineName,
             // The Inbox's "By workspace" checkbox (task 522f234d; GroupByWorkspace).
             GroupByWorkspace = GroupByWorkspace,
@@ -1081,6 +1090,7 @@ public sealed partial class TasksBoard : IDisposable
         claudeFilter = ClaudeSessionFilter.Off;
         waitingForMerge = false;
         hostFilter = Maybe<Machine>.None;
+        personFilter = Maybe<string>.None;
         goalFilter = TaskGoalFilter.All;
         assigneeFilter = TaskAssigneeFilter.All;
         // The box empties with the search, as RevealPastSearch does: the controller's search first, so the TextChanged
@@ -1168,6 +1178,7 @@ public sealed partial class TasksBoard : IDisposable
         claudeFilter = PanelState.ClaudeSwitch;
         waitingForMerge = PanelState.WaitingForMergeOnly;
         hostFilter = Maybe<Machine>.None;
+        personFilter = Maybe<string>.None;
         goalFilter = TaskGoalFilter.All;
         assigneeFilter = TaskAssigneeFilter.All;
         // The window empties its search box in its own Open (TasksWindow.Open), so the box and this agree.
@@ -1770,6 +1781,7 @@ public sealed partial class TasksBoard : IDisposable
             where = TaskWorkspaceFilter.All;
             claudeFilter = ClaudeSessionFilter.Off;
             waitingForMerge = false;
+            personFilter = Maybe<string>.None;
             goalFilter = TaskGoalFilter.All;
             assigneeFilter = TaskAssigneeFilter.All;
             var searching = search != TaskSearch.None;
@@ -1824,6 +1836,28 @@ public sealed partial class TasksBoard : IDisposable
     void LeavePageOutsideHostFilter()
     {
         if (hostFilter.HasValue) LeaveOpenPageIf(t => !HostFilter.Admits(hostFilter, t));
+    }
+
+    /// <summary>
+    /// A person's chip in the Inbox's header (Deskbar task 8de0db06, Core's PersonFilter): only the tasks they are on, or
+    /// every task again when it is the person already picked. The other filters stay, as under a machine chip, since the
+    /// chip's number is taken under them. An open page of a task without the person is left, for the reason
+    /// LeavePageOutsideHostFilter gives.
+    /// </summary>
+    public void FilterPerson(string login)
+    {
+        personFilter = personFilter.Map(p => string.Equals(p, login, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false)
+            ? Maybe<string>.None
+            : Maybe.From(login);
+        LeaveOpenPageIf(t => !PersonFilter.Admits(personFilter, t));
+        Refresh();
+    }
+
+    /// <summary>The person filter's chip × (InboxFilter.Person): every task again.</summary>
+    public void ClearPersonFilter()
+    {
+        personFilter = Maybe<string>.None;
+        Refresh();
     }
 
     // Leaves the Inbox page open now for the list when `leaves` says its task is not in the list he asked for: its thread
@@ -2268,6 +2302,7 @@ public sealed partial class TasksBoard : IDisposable
             if (!assigneeFilter.Admits(task)) assigneeFilter = TaskAssigneeFilter.All;
             if (goals is not null && !goalFilter.Admits(task, goals.Board)) goalFilter = TaskGoalFilter.All;
             if (!HostFilter.Admits(hostFilter, task)) hostFilter = Maybe<Machine>.None;
+            if (!PersonFilter.Admits(personFilter, task)) personFilter = Maybe<string>.None;
         });
 
     // THE TASK PETRE CLICKED ON THE BAR IS ON SCREEN (Task 7 review, ruling on ShowTask). On an open panel the search and
@@ -2289,6 +2324,7 @@ public sealed partial class TasksBoard : IDisposable
         if (!ClaudeWorking.Admits(claudeFilter, task.Value, Busy)) KeepClaudeFilter(ClaudeSessionFilter.Off);
         if (!WaitingForMergeOnly.Admits(waitingForMerge, task.Value, MarkWaitsForMerge)) KeepWaitingForMerge(false);
         if (!HostFilter.Admits(hostFilter, task.Value)) hostFilter = Maybe<Machine>.None;
+        if (!PersonFilter.Admits(personFilter, task.Value)) personFilter = Maybe<string>.None;
     }
 
     /// <summary>A line's click (see the header). The window stays open; a refusal shows on its problem line.</summary>
@@ -2829,7 +2865,11 @@ public sealed partial class TasksBoard : IDisposable
         // board before Claude working: the chip's own count is taken on it, so the chip says how many it would show
         // under every other filter, whether it is on or off.
         var whole = WithPendingCloses(tasks.Board);
-        var searched = search.Narrow(goalFilter.Narrow(whole, goalBoard));
+        // The person filter (Deskbar task 8de0db06) comes in here, so every count taken on `searched` follows it, and the
+        // narrowings below, which keep the selected task, can only keep one the person is on. `anyPerson` is the board before
+        // it, which the people chips count on: each says what a click on it would list.
+        var anyPerson = search.Narrow(goalFilter.Narrow(whole, goalBoard));
+        var searched = PersonFilter.Narrow(anyPerson, PersonNow);
         // The task Petre picked stays past the Claude switch (task 10b49554): under "working" a line would otherwise vanish,
         // open thread and all, the moment its session ends its turn, as FoldSubtasks keeps the selected task (b0526e18).
         var claudeBoard = ClaudeWorking.Narrow(searched, claudeFilter, Busy, keep: selection.Current);
@@ -2879,6 +2919,20 @@ public sealed partial class TasksBoard : IDisposable
                     hostFilter.Map(on => on == m).GetValueOrDefault(false)))
                 .ToArray();
         }
+        // THE PEOPLE CHIPS (Deskbar task 8de0db06): everyone with a task under the other filters. The number is what All lists
+        // after the click, so under the Open status it takes in the tasks waiting on others and the snoozed ones, which All
+        // draws in sections of their own (WaitingBelow, SnoozedBelow). A search lists its open matches only, and another
+        // status its own tasks.
+        IReadOnlyList<PersonChip> PersonChips()
+        {
+            if (!InboxShown) return [];
+            IReadOnlyList<TaskFilter> listedStatuses = filter == TaskFilter.Open && InboxTabs.TabsApply(filter, search.IsBlank, foundById: false)
+                ? [TaskFilter.Open, TaskFilter.WaitingOnOthers, TaskFilter.Snoozed]
+                : [filter];
+            var underOthers = HostFilter.Narrow(
+                WaitingForMergeOnly.Narrow(ClaudeWorking.Narrow(anyPerson, claudeFilter, Busy), waitingForMerge, MarkWaitsForMerge), hostFilter);
+            return PersonFilter.Chips(underOthers, PersonNow, board => listedStatuses.Sum(f => TaskViews.Count(board, f, shown, assigneeFilter)));
+        }
         // Follow-up to the subtasks spec: a subtask is drawn right under its parent, in the parent's group (TaskViews.UnderParents);
         // such a line is Nested, so it shows the arrow without the parent's name. The Claude working block is split into
         // its working and idle parts by Busy (task 10b49554), once there is a list to tell them by (knowsActivity).
@@ -2914,7 +2968,9 @@ public sealed partial class TasksBoard : IDisposable
         // to only show me the tasks that are waiting on others in that workspace group. and maybe the ones that are pinned as
         // well"): under a workspace or a group, With others and Pinned hold that place's tasks only (InboxTabs.KeepsPin).
         // The scope is an argument because Unfiltered, below, counts under another one than the lines on show.
-        bool KeptPinned(TaskItem t, TaskWorkspaceFilter scope) => pinsNeverHide && InboxTabs.KeepsPin(t, scope) && HostFilter.Admits(hostFilter, t);
+        // A person chip leaves out the pins too (Deskbar task 8de0db06): it asks who a task is with.
+        bool KeptPinned(TaskItem t, TaskWorkspaceFilter scope) =>
+            pinsNeverHide && InboxTabs.KeepsPin(t, scope) && HostFilter.Admits(hostFilter, t) && PersonFilter.Admits(PersonNow, t);
         var admittedIds = board.Tasks.Select(t => t.Id).ToHashSet();
         var listedBoard = pinsNeverHide && whole.Tasks.Any(t => KeptPinned(t, shown) && !admittedIds.Contains(t.Id))
             ? new TaskBoard(whole.Tasks.Where(t => admittedIds.Contains(t.Id) || KeptPinned(t, shown)).ToArray())
@@ -2963,7 +3019,9 @@ public sealed partial class TasksBoard : IDisposable
         // these filters admit, so the Snoozed chip leads to it. Not while words are typed in the search box (the parent
         // is off the list then too, so a subtask the words found would vanish), and not in the Snoozed view, which lists
         // snoozed tasks: there a snoozed subtask whose own parent is awake must keep its line.
-        var snoozedFamily = search.IsBlank && filter != TaskFilter.Snoozed
+        // Nor under a person chip (Deskbar task 8de0db06): the snoozed parent may be with nobody, so it is not listed, and
+        // the subtask its chip counted would be nowhere.
+        var snoozedFamily = search.IsBlank && filter != TaskFilter.Snoozed && PersonNow.HasNoValue
             ? TaskViews.UnderSnoozedParent(whole, shown, assigneeFilter)
             : new HashSet<Guid>();
         // A subtask nested under a parent whose thread is open moves into that thread (task 452487b4, TaskViews.IntoOpenThreads):
@@ -3074,6 +3132,8 @@ public sealed partial class TasksBoard : IDisposable
             // The machine chips of the workspace row (task 5602b339): this PC and every paired server, each with how many
             // tasks run there under every other filter in force; none while no server is paired, so the row is as before.
             Machines = MachineChips(),
+            // The people chips under it (Deskbar task 8de0db06); none while no task is with anyone.
+            People = PersonChips(),
             ShowsSubtasks = showsSubtasks,
             // The Stats view counts the whole board, not the filtered one: it is about the work, not about what a filter
             // shows (spec 2026-11-25-task-stats-design.md, "What it shows"). Made only while it shows.
@@ -3108,11 +3168,17 @@ public sealed partial class TasksBoard : IDisposable
         }
     }
 
+    // A person's name by login, for a sentence: the first one a task knows, else the login.
+    string PersonName(string login) =>
+        tasks.Board.Tasks.SelectMany(t => t.People).Where(p => string.Equals(p.Login, login, StringComparison.OrdinalIgnoreCase))
+            .TryFirst(p => p.Name.HasValue).Map(p => p.Shown).GetValueOrDefault(login);
+
     // What an empty list says: under a search or the Claude switch, that THEY found nothing, since "Nothing open" would be
     // wrong while open tasks are only hidden by them; otherwise the status filter's own line.
     string EmptyText() =>
         !search.IsBlank ? "No task matches the search."
         // The chip (task 4d890f8c) before the switch: it is the narrower of the two and the one just ticked.
+        : PersonNow.HasValue ? $"No task here is with {PersonName(PersonNow.Value)}."
         : hostFilter.HasValue ? $"Nothing runs on {MachineName(hostFilter.Value)}."
         : waitingForMerge ? "No task waits for a merge."
         : claudeFilter switch
@@ -4294,6 +4360,12 @@ internal sealed partial record TasksView(IReadOnlyList<TaskFilterChip> Filters, 
     /// </summary>
     public IReadOnlyList<MachineChip> Machines { get; init; } = [];
 
+    /// <summary>
+    /// The people chips of the Inbox's header (Deskbar task 8de0db06, Core's PersonFilter): everyone with a task to list, the
+    /// most tasks first. Empty outside the Inbox and while no task is with anyone, and then the row is not drawn.
+    /// </summary>
+    public IReadOnlyList<PersonChip> People { get; init; } = [];
+
     /// <summary>Whether the "Subtasks" checkbox is ticked (task 173ef268): subtasks drawn under their parent, not folded.</summary>
     public bool ShowsSubtasks { get; init; } = true;
 
@@ -4617,6 +4689,12 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>A machine chip in the Inbox's workspace row (Deskbar task 5602b339, TasksBoard.FilterMachine). None, no chips.</summary>
     public Action<Machine>? FilterMachine { get; init; }
+
+    /// <summary>A person's chip in the Inbox's header, by GitHub login (Deskbar task 8de0db06, TasksBoard.FilterPerson).</summary>
+    public Action<string>? FilterPerson { get; init; }
+
+    /// <summary>The person filter's chip × (InboxFilter.Person, TasksBoard.ClearPersonFilter).</summary>
+    public Action? ClearPersonFilter { get; init; }
 
     /// <summary>A paired server's machine name by its id, "the server" while unknown (TasksBoard.MachineName), for a page's session chips.</summary>
     public Func<Guid, string>? MachineName { get; init; }
