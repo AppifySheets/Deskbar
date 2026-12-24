@@ -939,6 +939,12 @@ public sealed class ClaudeSkillTests : IDisposable
         Assert.Contains("as a markdown link `[text](https://...)`", on);
         Assert.Contains("A pull request ready to merge is an ask, never a comment and `task done`", on);
         Assert.Contains("not while a pull request of yours waits to be merged", on);
+        // Task 6e30fc75: the briefing's line names this section, which carries the long form of the rule.
+        Assert.Contains("- Issues your work settles. Before `task done`", on);
+        Assert.Contains("gh search issues --owner <owner> --state open", on);
+        // Words quoted together are one exact phrase to gh search, which found nothing where the plain words found eight.
+        Assert.Contains("Do not put", on);
+        Assert.Contains("| del(.body)' <word> <word>", on);
         Assert.DoesNotContain("PR 512 is ready", on);
         Assert.DoesNotContain("—", on);
         // Review of PR B, I-1: free text on stdin, never on the command line. M-6: the description says to load the

@@ -268,7 +268,7 @@ public sealed class SessionBriefingTests
         // A task with no pull request (research, an answer) still has a rule for done; a merged change waits for the order.
         // "; only the user closes a task" went to pay for the deploy-check line (task 30a1e404): the "Never close or delete
         // a task" line says it.
-        Assert.Contains("(when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; for a merged change, after the order above)", text);
+        Assert.Contains("(when the work is finished and nothing waits on the user, so not while a pull request of yours waits to be merged; after a merge, in the order above)", text);
         Assert.Contains("Never close or delete a task", text);
         // Task 30a1e404: a page that shows the running commit is handed to Deskbar, which checks it with no session.
         Assert.Contains("If the app shows its commit at a URL, Deskbar checks it: task deploy-check - (the URL on stdin; after any ask; for a deploy PR, --commit <the sha it pins>), then stop; it wakes you to finish.", text);
@@ -410,6 +410,24 @@ public sealed class SessionBriefingTests
         Assert.True(SessionBriefing.TaskNamedIn(SessionKeeper.ContinueMessage).HasNoValue);
         // The keeper's message with its task line still counts as Deskbar's, not the user replying.
         Assert.False(SessionBriefing.FromTheUser(SessionKeeper.Continue(task.Id, afterLimit: true)));
+    }
+
+    // Deskbar task 6e30fc75: a session shipped what an older, unlinked issue had asked for and only mentioned it, so the
+    // user had to ask. Before done it searches the owner's open issues, closes the user's own that are fully settled,
+    // and leaves a colleague's to the colleague. The line reaches a session with a task and one still choosing.
+    [Fact]
+    public void Before_done_the_session_settles_the_other_issues_its_work_covers()
+    {
+        var own = SessionBriefing.Start(Start(), Task("Tasks board"), []);
+        var none = SessionBriefing.Start(Start(), Maybe<TaskItem>.None, []);
+
+        new[] { own, none }.ToList().ForEach(text =>
+        {
+            Assert.Contains("Before task done, search the repo owner's open issues, old or unlinked too, for any your work fully settled", text);
+            Assert.Contains("comment what shipped and where, close only the user's own.", text);
+            Assert.Contains("Your reply lists them, and why any stays open.", text);
+            Assert.True(text.Length < 10_000, $"{text.Length} characters");
+        });
     }
 
     // Fifty offered tasks with long titles, long status lines and long questions (review of PR B, M-7): each is cut at
