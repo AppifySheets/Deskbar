@@ -318,6 +318,97 @@ public class InboxProjectsTests
         Assert.Empty(MergeCommands.In(ready, "AppifySheets/other"));
     }
 
+    // Deskbar-reports #196: a reminder task in one project asked for the merge of another project's pull requests, and they
+    // were listed as the reminder's project's, all under the reminder's title. The task that records a pull request says
+    // whose it is and what it is called, wherever it was asked for.
+    [Fact]
+    public void Merge_commands_give_a_pull_request_to_the_project_of_the_task_that_records_it()
+    {
+        var reminder = AsksToMerge(Gph, "Merge these: https://github.com/AppifySheets/stock/pull/1 https://github.com/AppifySheets/alta/pull/2", "Remind me");
+        var stock = Task(Ecom, "Stock fix") with { PullRequests = [new PullRequestLink("AppifySheets", "stock", 1)] };
+        var alta = Task(Services, "Alta fix") with { PullRequests = [new PullRequestLink("AppifySheets", "alta", 2)] };
+        var board = new TaskBoard([reminder, stock, alta]);
+
+        Assert.Equal([("appifysheets/stock#1", "Stock fix")], Listed(board, Gepha));
+        Assert.Equal([("appifysheets/alta#2", "Alta fix")], Listed(board, EuroCredit));
+        // The merge-commands skill's list, over every project, names them the same way.
+        Assert.Equal(["Stock fix", "Alta fix"], MergeCommands.Ready(board.Tasks).Select(p => p.TaskTitle));
+    }
+
+    // A pull request a task asks for and records is its own, even in a repository another project mostly works in.
+    [Fact]
+    public void Merge_commands_keep_a_tasks_own_pull_request_in_another_projects_repository()
+    {
+        var link = new PullRequestLink("AppifySheets", "alta", 3);
+        var visitor = AsksToMerge(Gph, $"Merge {link.Url}", "Visitor") with { PullRequests = [link] };
+        var home = Task(Services, "Home") with { PullRequests = [new PullRequestLink("AppifySheets", "alta", 2)] };
+        var second = Task(Services, "Home too") with { PullRequests = [new PullRequestLink("AppifySheets", "alta", 4)] };
+        // It records the same pull request, but the task that asks for its own comes first.
+        var other = Task(Services, "Also has it") with { PullRequests = [link] };
+        var board = new TaskBoard([home, second, other, visitor]);
+
+        Assert.Equal([("appifysheets/alta#3", "Visitor")], Listed(board, Gepha));
+        Assert.Empty(Listed(board, EuroCredit));
+    }
+
+    // No task records it: the project that owns the repository has it, and when none does, the project that asks.
+    [Fact]
+    public void Merge_commands_place_a_pull_request_no_task_records_by_its_repository_then_by_who_asks()
+    {
+        var asks = AsksToMerge(Gph, "Merge https://github.com/AppifySheets/alta/pull/9 https://github.com/AppifySheets/new/pull/1", "Asks");
+        var alta = Task(Services, "Alta fix") with { PullRequests = [new PullRequestLink("AppifySheets", "alta", 2)] };
+        var board = new TaskBoard([asks, alta]);
+
+        Assert.Equal([("appifysheets/new#1", "Asks")], Listed(board, Gepha));
+        Assert.Equal([("appifysheets/alta#9", "Asks")], Listed(board, EuroCredit));
+    }
+
+    // Of several tasks that record it, an open one names it before a closed one.
+    [Fact]
+    public void Merge_commands_prefer_the_open_task_that_records_a_pull_request()
+    {
+        var link = new PullRequestLink("AppifySheets", "alta", 2);
+        var asks = AsksToMerge(Gph, $"Merge {link.Url}", "Asks");
+        var open = Task(Services, "Open") with { PullRequests = [link] };
+        var closed = Task(Ecom, "Closed") with { PullRequests = [link], Status = TaskStatus.Closed };
+        var board = new TaskBoard([asks, open, closed]);
+
+        Assert.Equal([("appifysheets/alta#2", "Open")], Listed(board, EuroCredit));
+        Assert.Empty(Listed(board, Gepha));
+    }
+
+    // Its task is in no project: the project that has most work in the repository does not get it for that.
+    [Fact]
+    public void Merge_commands_leave_a_pull_request_of_a_task_in_no_project_out_of_every_project()
+    {
+        var link = new PullRequestLink("AppifySheets", "alta", 5);
+        var loose = AsksToMerge(Loose, $"Merge {link.Url}", "Loose") with { PullRequests = [link] };
+        var alta = Task(Services, "Alta fix") with { PullRequests = [new PullRequestLink("AppifySheets", "alta", 2)] };
+        var board = new TaskBoard([loose, alta]);
+
+        Assert.Empty(Listed(board, EuroCredit));
+        Assert.Empty(Listed(board, Gepha));
+        Assert.Equal(["Loose"], MergeCommands.Ready(board.Tasks).Select(p => p.TaskTitle));
+    }
+
+    // Two tasks record it and one of them asks: that one has it, though a reminder and the other record come first.
+    [Fact]
+    public void Merge_commands_prefer_the_asking_task_that_records_a_pull_request()
+    {
+        var link = new PullRequestLink("AppifySheets", "alta", 6);
+        var reminder = AsksToMerge(Gph, $"Merge {link.Url}", "Remind me");
+        var also = Task(Ecom, "Also has it") with { PullRequests = [link] };
+        var asks = AsksToMerge(Services, $"Merge {link.Url}", "Asks") with { PullRequests = [link] };
+        var board = new TaskBoard([reminder, also, asks]);
+
+        Assert.Equal([("appifysheets/alta#6", "Asks")], Listed(board, EuroCredit));
+        Assert.Empty(Listed(board, Gepha));
+        Assert.Equal(["Asks"], MergeCommands.Ready(board.Tasks).Select(p => p.TaskTitle));
+    }
+
+    static (string, string)[] Listed(TaskBoard board, TaskProject project) =>
+        MergeCommands.Ready(board, Projects, project).Select(p => (p.Link.Key, p.TaskTitle)).ToArray();
+
     [Fact]
     public void Merge_commands_say_so_when_nothing_is_ready() =>
         Assert.Equal("Gepha: nothing is ready to merge.", MergeCommands.Text("Gepha", [], _ => Maybe<string>.None));

@@ -69,13 +69,13 @@ public sealed partial class RemoteControl
             .Match(_ => Success(ProjectsAsJson()), ControlReply.Fail);
     }
 
-    // The project's tasks' merge asks (MergeCommands.Ready over them), read off the board.
+    // The project's pull requests that a task asks him to merge, read off the board. The whole board goes in, not only the
+    // project's tasks: whose pull request it is decides, not whose question names it (MergeCommands.Ready).
     ControlReply ProjectMergeCommands(string name)
     {
         if (tasks is not { } service) return ControlReply.Fail("Tasks are not available");
         return TaskProjects.Named(manager.State.Projects, name).ToResult($"There is no project named '{name}'. `project list` lists them.")
-            .Map(project => MergeCommands.Text(project.Name, MergeCommands.Ready(service.Board.Tasks
-                .Where(t => t.WorkspaceId.Map(project.Workspaces.Contains).GetValueOrDefault(false))),
+            .Map(project => MergeCommands.Text(project.Name, MergeCommands.Ready(service.Board, manager.State.Projects, project),
                 link => RepoWatch.Held(link, service.Watch, service.Board, service.Now),
                 link => RepoWatch.GreenHead(link, service.Watch)))
             .Match(text => new ControlReply(ControlReply.Ok, text), ControlReply.Fail);

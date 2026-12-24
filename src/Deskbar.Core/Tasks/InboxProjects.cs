@@ -477,7 +477,7 @@ public enum ProjectActionKind
 /// <summary>An action on a project's line: what it does, its label, and the count shown beside it (0 draws it quiet).</summary>
 public sealed record ProjectAction(ProjectActionKind Kind, string Label, int Count);
 
-/// <summary>A pull request ready to merge, and the task that asked for its merge.</summary>
+/// <summary>A pull request ready to merge, and the task it belongs to (MergeCommands.OwnerOf): not always the one that asked.</summary>
 public sealed record ReadyPullRequest(PullRequestLink Link, Guid Task, string TaskTitle);
 
 // MERGE COMMANDS (Petre on the design: "it should also have frequently used actions accessible all the time - generate
@@ -496,14 +496,68 @@ public sealed record ReadyPullRequest(PullRequestLink Link, Guid Task, string Ta
 // why it waits (RepoWatch.HeldByRedMain), so neither a pasted block nor a merge loop a session writes from this text merges
 // onto the red main. The same goes for one whose own required check is not green, in the repositories that require one
 // (Deskbar-reports #194, RepoWatch.HeldByTests); a command given there names the commit whose check was green.
+// WHOSE A PULL REQUEST IS (Deskbar-reports #196): a task can ask for the merge of pull requests it only names, as a reminder
+// listing every new one does, and those stood in the reminder's project under the reminder's title. The task that RECORDS
+// a pull request (TaskItem.PullRequests or DeployPullRequests) is the one it belongs to, for its title and for its
+// project (OwnerOf, HomesOf). This is per pull request, unlike the merge loop, which merges whole repositories and so goes
+// by who owns the repository (MergeLoop.Repositories): a task's own pull request in another project's repository stays
+// in the task's project here.
 public static class MergeCommands
 {
-    /// <summary>The pull requests the tasks ask him to merge, each once, in the tasks' order.</summary>
-    public static IReadOnlyList<ReadyPullRequest> Ready(IEnumerable<TaskItem> tasks) =>
+    /// <summary>
+    /// The pull requests the tasks ask him to merge, each once, in the tasks' order, each with the task it belongs to.
+    /// <paramref name="tasks"/> is the whole board: the owner need not be a task that asks.
+    /// </summary>
+    public static IReadOnlyList<ReadyPullRequest> Ready(IReadOnlyList<TaskItem> tasks) =>
+        Listing(Asked(tasks), tasks);
+
+    /// <summary>
+    /// One project's part of <see cref="Ready(IReadOnlyList{TaskItem})"/>: the pull requests that belong to it, whichever
+    /// project's task asks for the merge (Deskbar-reports #196).
+    /// </summary>
+    public static IReadOnlyList<ReadyPullRequest> Ready(TaskBoard board, IReadOnlyList<TaskProject> projects, TaskProject project)
+    {
+        // Which projects own each repository, for the pull requests no task records.
+        var owned = projects.Select(p => (p.Id, Repositories: MergeLoop.Repositories(board, projects, p))).ToArray();
+        return Listing(Asked(board.Tasks).Where(a => HomesOf(a.Link, a.Asker, board.Tasks, projects, owned).Contains(project.Id)), board.Tasks);
+    }
+
+    // Every pull request the merge asks name, each once, with the task that asks: one that records it before one that only
+    // names it, so a reminder earlier on the board cannot decide whose it is. One asker each means one owner each.
+    static IEnumerable<(PullRequestLink Link, TaskItem Asker)> Asked(IReadOnlyList<TaskItem> tasks) =>
         tasks.Where(AskedPullRequests.AsksMerge)
-            .SelectMany(task => AskedPullRequests.In(task.Question.GetValueOrDefault("")).Select(link => new ReadyPullRequest(link, task.Id, task.Title)))
-            .DistinctBy(p => p.Link.Key)
+            .SelectMany(task => AskedPullRequests.In(task.Question.GetValueOrDefault("")).Select(link => (Link: link, Asker: task)))
+            .GroupBy(a => a.Link.Key)
+            .Select(asks => asks.TryFirst(a => AskedPullRequests.Records(a.Asker, a.Link)).GetValueOrDefault(asks.First()));
+
+    // Each pull request under its owner's title; under the asker's when no task records it.
+    static IReadOnlyList<ReadyPullRequest> Listing(IEnumerable<(PullRequestLink Link, TaskItem Asker)> asked, IReadOnlyList<TaskItem> tasks) =>
+        asked.Select(a => (a.Link, Task: OwnerOf(a.Link, a.Asker, tasks).GetValueOrDefault(a.Asker)))
+            .Select(x => new ReadyPullRequest(x.Link, x.Task.Id, x.Task.Title))
             .ToArray();
+
+    // The task a pull request belongs to: the asking one when it records it, else an open task that does, else the newest
+    // closed one (MergeLoop.Owner's order); none when no task records it.
+    static Maybe<TaskItem> OwnerOf(PullRequestLink link, TaskItem asker, IReadOnlyList<TaskItem> tasks)
+    {
+        var owners = tasks.Where(t => AskedPullRequests.Records(t, link)).ToArray();
+        return owners.TryFirst(t => t.Id == asker.Id)
+            .Or(() => owners.TryFirst(t => t.IsOpen))
+            .Or(() => owners.TryLast());
+    }
+
+    // The projects a pull request is listed in: its owner's, and so none when the owner is filed in no project (`task
+    // merge-commands` still lists it). With no owner, those that own its repository (several on a tie); when none does,
+    // the asker's, so an ask made in a project is not lost from every list.
+    static IReadOnlyList<Guid> HomesOf(PullRequestLink link, TaskItem asker, IReadOnlyList<TaskItem> tasks,
+        IReadOnlyList<TaskProject> projects, IReadOnlyList<(Guid Id, IReadOnlyList<string> Repositories)> owned)
+    {
+        Maybe<Guid> ProjectOf(TaskItem task) => task.WorkspaceId.Bind(TaskProjects.ProjectOf(projects));
+        var owner = OwnerOf(link, asker, tasks);
+        if (owner.HasValue) return ProjectOf(owner.Value).Map(id => new[] { id }).GetValueOrDefault([]);
+        var repository = owned.Where(o => o.Repositories.Contains(link.Repository)).Select(o => o.Id).ToArray();
+        return repository.Length > 0 ? repository : ProjectOf(asker).Map(id => new[] { id }).GetValueOrDefault([]);
+    }
 
     /// <summary>
     /// The pull requests in one repository, "owner/name" as gh names it, any case (GitHub's own names ignore case); an

@@ -510,6 +510,7 @@ public static class ControlUsage
             new("project", "fold <name>", "fold a project's tasks behind its line again"),
             new("project", "merge-commands <name>",
                 "the project's pull requests waiting on your merge, with links, and the gh commands that merge them.\n"
+                + "      A pull request is its own task's project's, whichever task asks for the merge.\n"
                 + "      Prints them; merges nothing (task merge-commands gives one repository's)"),
             new("project", "merge-loop <name>",
                 "the loop the Merge loop button on the project's line posts on its assistant's page: every open pull\n"

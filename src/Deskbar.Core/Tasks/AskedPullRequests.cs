@@ -164,7 +164,8 @@ public static class AskedPullRequests
     static bool AsksOnlyForWork(TaskItem task) =>
         task.QuestionOptions.Count == 0 && !AsksSomethingElse(task.Question.Value);
 
-    static bool Records(TaskItem task, PullRequestLink link) =>
+    /// <summary>Whether the task records the pull request as its own, as work or as its deploy.</summary>
+    public static bool Records(TaskItem task, PullRequestLink link) =>
         task.PullRequests.Concat(task.DeployPullRequests).Any(p => p.Key == link.Key);
 
     // A MERGE ASKED FOR AFTER THE MERGE (task b7b41050, 2026-12-04, the owner: "wrong status. it's merged"). Seen on task
