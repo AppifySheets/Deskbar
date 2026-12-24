@@ -346,13 +346,18 @@ public partial class TasksWindow
             }
             // A folded workspace's lines and their section captions are not drawn at all (task 3bec9b6d): only the
             // workspace's caption above stands for them, with its summary. The Recent tab's copies have no workspace
-            // (InboxView.Recent), so a fold never hides a task just added there.
-            if (InboxWorkspaceGroups.Folded(line, folded)) continue;
+            // (InboxView.Recent), so a fold never hides a task just added there. A folded With others (Deskbar task
+            // f61c239a) hides its lines only: its own caption, drawn next, is what unfolds it.
+            var foldedSection = InboxWorkspaceGroups.FoldedBySection(line, folded);
+            if (!foldedSection && InboxWorkspaceGroups.Folded(line, folded)) continue;
             if (inbox.Tabbed && InboxWorkspaceGroups.SectionAt(lines, index) is { HasValue: true, Value: var section })
             {
                 captions.Add(InboxTabs.CaptionOf(section.Section).Caption);
-                Rows.Children.Add(SectionCaption(section.Section, section.Count, Rows.Children.Count > 0, underWorkspace));
+                Rows.Children.Add(InboxWorkspaceGroups.SectionFoldKey(section.Section) is { HasValue: true, Value: var key }
+                    ? FoldingSectionCaption(section, key, foldedSection, Rows.Children.Count > 0)
+                    : SectionCaption(section.Section, section.Count, Rows.Children.Count > 0, underWorkspace));
             }
+            if (foldedSection) continue;
             var row = Drawn(line);
             closing[row.Id] = row.Closing;
             Rows.Children.Add(InboxLineOf(row, line, drawnBelow));
@@ -939,6 +944,39 @@ public partial class TasksWindow
         return dashed;
     }
 
+    // The caption of a section that folds by itself, With others (Deskbar task f61c239a; InboxWorkspaceGroups.WithOthersKey
+    // has the why): the plain caption's words behind a chevron, in a button that folds the section's lines away in every
+    // tab. The count stays while folded, so a colleague's new question still shows in it. The same parts as
+    // WorkspaceCaption, whose comments say why each is there: folds on the press, the LinkButton template, stretched,
+    // tagged as a caption, "expanded" or "collapsed" as its item status.
+    UIElement FoldingSectionCaption(InboxSectionCount section, Guid key, bool folded, bool afterAnother)
+    {
+        var name = InboxTabs.CaptionOf(section.Section).Caption;
+        var words = (FrameworkElement)SectionCaption(section.Section, section.Count, afterAnother);
+        // The plain caption's space above and below moves to the row around the button, less the button's own 2 DIP padding,
+        // so folding or not the caption stands where it did. So does its id (ShowInboxSection looks among Rows' children).
+        var space = words.Margin;
+        words.Margin = new Thickness(0);
+        words.Tag = null;
+        AutomationProperties.SetAutomationId(words, "");
+        var line = new StackPanel { Orientation = Orientation.Horizontal };
+        line.Children.Add(new Border { Child = InboxMarks.Icon(folded ? "chevR" : "chevD", 10, InboxLook.Ink3), Width = 14, VerticalAlignment = VerticalAlignment.Center });
+        line.Children.Add(words);
+        // FoldProject and not the action itself: while the open page of one of the section's tasks holds the fold open for
+        // the draw (FoldedNow), a click means leaving that page, as on a project's head.
+        var button = InboxButton(line, name, () => FoldProject(key, folded), new Thickness(0, 2, 6, 2), Brushes.Transparent, 5);
+        PressToFold(button);
+        button.Template = (ControlTemplate)FindResource("LinkButton");
+        button.HorizontalAlignment = HorizontalAlignment.Stretch;
+        button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        button.Tag = "task-group";
+        button.ToolTip = folded ? $"Show the {section.Count} under {name}" : $"Fold {name} away, in every tab";
+        AutomationProperties.SetItemStatus(button, folded ? "collapsed" : "expanded");
+        var caption = new Border { Margin = new Thickness(4, space.Top - 2, 10, space.Bottom - 2), Child = button, Tag = "task-group" };
+        AutomationProperties.SetAutomationId(caption, SectionId(section.Section));
+        return caption;
+    }
+
     // A workspace's caption over its block (task 5fbb78ea, made the top level by task f99d70e7): a chevron, the workspace's
     // dot in its colour, its name and how many lines the block holds, as the line's chip names it, so the caption and the
     // chips below read as one thing. It heads the block, so it is now the larger caption, in a title's ink, with a hairline
@@ -1024,12 +1062,14 @@ public partial class TasksWindow
         // page's: opening a task from its do-next list shows the task's line while its page is open, and the project folds
         // again once the page closes, so the Inbox stays one line per project. A task just added (the glow) opens its
         // project for good (review finding: the glow is cleared after one draw, and the new line would fold away under the
-        // selection on the next pulse). A workspace or bar group is unfolded for good, as before.
+        // selection on the next pulse). A workspace or bar group is unfolded for good, as before. With others (Deskbar task
+        // f61c239a) only ever opens for the draw, for the glow too: he folds it to keep it out of the way, and neither opening
+        // one of its tasks from the bar nor adding a subtask on that task's page may undo that (review finding).
         var groupOf = GroupOfFor(view);
         var glowKeys = view.Inbox is { } inbox && inboxGlowPending is Guid glowing
             ? inbox.Lines.Where(l => l.Id == glowing).SelectMany(l => InboxWorkspaceGroups.FoldsHiding(l, view.FoldedWorkspaces, groupOf)).ToHashSet()
             : [];
-        var saved = unfold.Where(key => !view.Projects.Any(p => p.Project == key) || glowKeys.Contains(key)).ToArray();
+        var saved = unfold.Where(key => key != InboxWorkspaceGroups.WithOthersKey && (!view.Projects.Any(p => p.Project == key) || glowKeys.Contains(key))).ToArray();
         if (saved.Length > 0 && Actions?.FoldWorkspace is { } fold) Dispatcher.BeginInvoke(() => saved.ToList().ForEach(key => fold(key, false)));
         return folded;
     }

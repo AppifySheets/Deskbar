@@ -1266,6 +1266,53 @@ public partial class TasksBoardTests
         Assert.Empty(t.Harness.Manager.State.InboxFoldedWorkspaces);
     });
 
+    // Deskbar task f61c239a, Petre: "give the "with other" section a collapse option". A click on the caption hides the
+    // section's lines on every tab and keeps the caption with its count; Pinned below it stays. The fold survives a fresh
+    // open and the open page of one of its tasks, and a second click shows the lines again.
+    [Fact]
+    public void The_with_others_caption_folds_its_lines_and_the_fold_is_kept() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        // A thread with someone pins its task, and a question on it puts it under With others.
+        var others = t.Tasks.Create("A colleague waits", t.Sparrow, Session("s-others")).Value.Id;
+        Assert.True(t.Tasks.AddIssue(others, new IssueLink("octo-org", "stock", 1), IssueSide.Picked).IsSuccess);
+        Assert.True(t.Tasks.Ask(others, "Merge it?").IsSuccess);
+        var pinned = t.Tasks.AddNote("Pinned", t.Sparrow).Value.Id;
+        Assert.True(t.Tasks.PinOnTop(pinned, true).IsSuccess);
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Window.ChooseInboxTab(InboxTab.All);
+        Button Caption() =>
+            Inside(t.Window).OfType<Button>().Single(b => Equals(b.Tag, "task-group") && AutomationProperties.GetName(b) == "With others");
+        bool Drawn(Guid id) => Inside(t.Window).OfType<Button>().Any(b => b.Tag is Guid tag && tag == id);
+
+        Assert.Equal("expanded", AutomationProperties.GetItemStatus(Caption()));
+        Assert.True(Drawn(others) && Drawn(pinned));
+
+        Click(Caption());
+        Assert.Equal("collapsed", AutomationProperties.GetItemStatus(Caption()));
+        Assert.False(Drawn(others));
+        Assert.True(Drawn(pinned));
+        Assert.DoesNotContain(others, t.Window.Keys);
+        Assert.Contains(Inside(Caption()).OfType<TextBlock>(), b => b.Text == "1");
+        t.Window.ChooseInboxTab(InboxTab.NeedsYou);
+        Assert.False(Drawn(others));
+
+        t.Controller.Hide();
+        t.Controller.Show();
+        Assert.Equal("collapsed", AutomationProperties.GetItemStatus(Caption()));
+        t.Controller.ShowTask(others);
+        Assert.Equal(others, t.Window.InboxPageShown);
+        Assert.Equal([InboxWorkspaceGroups.WithOthersKey], t.Harness.Manager.State.InboxFoldedWorkspaces);
+        Click(ButtonNamed(t.Window.InboxPageContent!, TasksWindow.InboxPageBackText));
+        Assert.Equal("collapsed", AutomationProperties.GetItemStatus(Caption()));
+        Assert.False(Drawn(others));
+
+        Click(Caption());
+        Assert.True(Drawn(others));
+        Assert.Empty(t.Harness.Manager.State.InboxFoldedWorkspaces);
+    });
+
     // "Open in windows" in the Filter sheet (task 2d8215a1, Petre: "open tasks separately from the inbox, not inside it;
     // as an option, unchecked by default"). Unticked by default, and a line's click opens the page as before. Ticked, a
     // line's click opens the task's own window and the panel stays on its list with the line picked; the bar's click

@@ -82,12 +82,32 @@ public static class InboxWorkspaceGroups
     /// </summary>
     public static Guid FoldKey(Maybe<Guid> workspace) => workspace.GetValueOrDefault(Guid.Empty);
 
+    // FOLDING "WITH OTHERS" (Deskbar task f61c239a, Petre: "give the "with other" section a collapse option so that i can
+    // [...] go down and see other things and not have the "with others" standing the way"). The section is drawn above every
+    // workspace, on every tab, so a long one pushes the rest of the list down. Its caption folds as a workspace's does, and
+    // the fold is kept in the same set (AppState.InboxFoldedWorkspaces) under a fixed id of its own, which no workspace or
+    // group has: both of those get fresh Guids. Stuck and Pinned do not fold: nobody asked for it, and Stuck is what a
+    // session cannot move without.
+
+    /// <summary>The key the With others section folds under. Written to state.json, so it must never change.</summary>
+    public static readonly Guid WithOthersKey = new("0f61c239-a000-4000-8000-000077697468");
+
+    /// <summary>The key a section folds under by its own caption, whatever workspace its lines are in: only With others has one.</summary>
+    public static Maybe<Guid> SectionFoldKey(InboxSection section) =>
+        section == InboxSection.WithOthers ? WithOthersKey : Maybe<Guid>.None;
+
     /// <summary>
-    /// Whether the line is hidden because its block's workspace is folded. A line with no Group (the Inbox not grouped by
-    /// workspace: one workspace on show, a search, or "By workspace" unticked; or a pinned line) never is, so nothing stays
-    /// hidden where there is no caption to unfold it from.
+    /// Whether the line is hidden because its block's workspace is folded, or its section is (<see cref="SectionFoldKey"/>).
+    /// Any other line with no Group (the Inbox not grouped by workspace: one workspace on show, a search, or "By workspace"
+    /// unticked; or a pinned line) never is, so nothing stays hidden where there is no caption to unfold it from. A search
+    /// puts every line in Matches, so it finds the lines of a folded With others too.
     /// </summary>
-    public static bool Folded(InboxLine line, IReadOnlySet<Guid> folded) => line.Group is { } group && folded.Contains(FoldKey(group));
+    public static bool Folded(InboxLine line, IReadOnlySet<Guid> folded) =>
+        FoldedBySection(line, folded) || (line.Group is { } group && folded.Contains(FoldKey(group)));
+
+    /// <summary>Whether the line is hidden by its section's own fold; the section's caption is then still drawn.</summary>
+    public static bool FoldedBySection(InboxLine line, IReadOnlySet<Guid> folded) =>
+        SectionFoldKey(line.Section) is { HasValue: true, Value: var key } && folded.Contains(key);
 
     /// <summary>
     /// The workspace caption to draw over the line at <paramref name="index"/>: none when the line continues its block, is
@@ -147,12 +167,13 @@ public static class InboxWorkspaceGroups
         Folded(line, folded) || (GroupOfLine(line, groupOf) is { HasValue: true, Value: var group } && folded.Contains(group));
 
     /// <summary>
-    /// The keys whose fold hides the line, the workspace's and its group's, those of them in <paramref name="folded"/>:
+    /// The keys whose fold hides the line, its section's or the workspace's and its group's, those of them in <paramref name="folded"/>:
     /// what to unfold so the line is drawn again (a task just added, or the one whose page is open).
     /// </summary>
     public static IReadOnlyList<Guid> FoldsHiding(InboxLine line, IReadOnlySet<Guid> folded, Func<Guid, Maybe<Guid>> groupOf)
     {
-        if (line.Group is not { } workspace) return [];
+        // A line in a section that folds by itself is above every workspace, so no other fold can hide it.
+        if (line.Group is not { } workspace) return SectionFoldKey(line.Section).ToList().Where(folded.Contains).ToArray();
         var group = GroupOfLine(line, groupOf);
         var keys = group.HasValue ? new[] { FoldKey(workspace), group.Value } : [FoldKey(workspace)];
         return keys.Where(folded.Contains).ToArray();
