@@ -223,6 +223,8 @@ public partial class TasksWindow
           + $"{view.HereName}|{view.HereGroup}|"
           // The machine chips (task 5602b339): a session starting on a server changes a count with no line moving.
           + $"{string.Join(',', view.Machines)}|"
+          // The people chips (Deskbar task 8de0db06): a name learned or a count changes with no line on show moving.
+          + $"{string.Join(',', view.People)}|"
           // The hiding filters' chips and the cards' "of N" (task e11a8854): a total can move with no line on show moving.
           + $"{string.Join(',', view.HidingFilters.Select(c => c.Label))}|{string.Join(',', (view.InboxTotals ?? new Dictionary<InboxTab, int>()).Select(t => t.Value))}|"
           // The held subtasks with no line (task 75f36dbb): the Claude card's chip can change with no line on show moving.
@@ -444,6 +446,71 @@ public partial class TasksWindow
         if (!chip.On && inboxTab != InboxTab.All) ChooseInboxTab(InboxTab.All);
     }
 
+    /// <summary>The automation name of a person's chip in the Inbox's header (Deskbar task 8de0db06), for the tests.</summary>
+    internal static string PersonChipName(string name) => $"Tasks with {name}";
+
+    /// <summary>The automation name of the "+N" chip that lists the people the row has no room for.</summary>
+    internal const string MorePeopleName = "More people";
+
+    // How many people the row draws before the rest go behind "+N": about two rows of first names at the panel's usual width.
+    const int PeopleDrawn = 8;
+
+    // THE PEOPLE ROW (Deskbar task 8de0db06, Petre: "give me a filter by person's name that's with others at the top of the
+    // bar"; Core's PersonFilter has the rules): "With", then a chip per person with their first name and how many tasks they
+    // are on. A click lists only those, a second one every task. Its own row, under the workspace switch, since names wrap.
+    UIElement PeopleRow(IReadOnlyList<PersonChip> people)
+    {
+        var row = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+        var with = Text("With", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(2, 0, 0, 0));
+        with.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(with);
+        var (drawn, rest) = PersonFilter.Split(people, PeopleDrawn);
+        drawn.ToList().ForEach(p => row.Children.Add(PersonChipButton(p)));
+        if (rest.Count > 0) row.Children.Add(MorePeopleButton(rest));
+        return row;
+    }
+
+    // One person's chip, drawn as a machine chip is (MachineChipButton): the name and the count, outlined, filled while on.
+    Button PersonChipButton(PersonChip chip)
+    {
+        var button = InboxButton(Row(Text(chip.Name, 12, chip.On ? InboxLook.Ink : InboxLook.Ink2),
+                Text(chip.Count.ToString(), 12, InboxLook.Ink, FontWeights.SemiBold, new Thickness(5, 0, 0, 0))),
+            PersonChipName(chip.Name), () => PickPerson(chip), new Thickness(8, 3, 8, 3),
+            chip.On ? InboxLook.Raised : Brushes.Transparent, 9, InboxLook.StrongLine);
+        button.Margin = new Thickness(6, 2, 0, 2);
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.ToolTip = chip.On
+            ? $"Showing only the tasks with {chip.Full}. Click to show every task."
+            : $"{chip.Count} {(chip.Count == 1 ? "task" : "tasks")} with {chip.Full}, waiting on you or on them. Click to list only those.";
+        AutomationProperties.SetItemStatus(button, chip.On ? "checked" : "unchecked");
+        return button;
+    }
+
+    // The "+N" chip: a menu of the people with the fewest tasks. One picked there is drawn in the row from then on.
+    Button MorePeopleButton(IReadOnlyList<PersonChip> rest)
+    {
+        Button? button = null;
+        button = InboxButton(Text($"+{rest.Count}", 12, InboxLook.Ink2), MorePeopleName, () =>
+        {
+            var menu = new ContextMenu { PlacementTarget = button, Placement = PlacementMode.Bottom };
+            rest.ToList().ForEach(p => menu.Items.Add(Item($"{p.Full}  {p.Count}", () => PickPerson(p))));
+            OpenMenu(menu);
+        }, new Thickness(8, 3, 8, 3), Brushes.Transparent, 9, InboxLook.StrongLine);
+        button.Margin = new Thickness(6, 2, 0, 2);
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.ToolTip = "More people you have tasks with";
+        return button;
+    }
+
+    // A person's chip clicked. Turning one on also turns to All, as a machine chip does (PickMachine): its number counts the
+    // person's tasks on every tab, and the ones waiting on them are listed in All alone.
+    void PickPerson(PersonChip chip)
+    {
+        hostedOnly = false;
+        Actions?.FilterPerson?.Invoke(chip.Login);
+        if (!chip.On && inboxTab != InboxTab.All) ChooseInboxTab(InboxTab.All);
+    }
+
     UIElement InboxHeaderOf(TasksView view, InboxView inbox)
     {
         var header = new StackPanel();
@@ -543,6 +610,8 @@ public partial class TasksWindow
         scope.LastChildFill = true;
         scope.Children.Add(left);
         header.Children.Add(scope);
+        // Who the tasks are with, under it; no row while no task is with anyone (PeopleRow).
+        if (view.People.Count > 0) header.Children.Add(PeopleRow(view.People));
 
         // 4. WHAT HIDES TASKS, while the sheet is folded (task e11a8854, InboxTabs.Hiding has the why): "Only" and a chip per
         //    hiding filter, each with its own × that turns that filter off, then how many lines they hide. Unfolded, the
@@ -1226,6 +1295,7 @@ public partial class TasksWindow
             case InboxFilter.Claude: Actions?.FilterClaude(ClaudeSessionFilter.Off); break;
             case InboxFilter.WaitingForMerge: Actions?.FilterWaitingForMerge?.Invoke(false); break;
             case InboxFilter.Host: Actions?.ClearServerFilter?.Invoke(); break;
+            case InboxFilter.Person: Actions?.ClearPersonFilter?.Invoke(); break;
             case InboxFilter.Workspace: Actions?.FilterWorkspace(TaskWorkspaceFilter.All); break;
             case InboxFilter.Assignee: Actions?.FilterAssignee(TaskAssigneeFilter.All); break;
             default: Actions?.FilterGoal(Deskbar.Core.Goals.TaskGoalFilter.All); break;
