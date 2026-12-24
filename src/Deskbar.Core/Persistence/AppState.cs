@@ -1439,6 +1439,11 @@ public sealed record TasksPanelState(bool Open, double Width)
     // An init property, so an older file loads as false: titles only, the new default.
     public bool SearchInText { get; init; }
 
+    // Whether the "Closed" tick beside it is on (Deskbar task 43592bc5, Petre: "when searching, add a checkbox next to text
+    // for searching inside closed as well"): ticked, typed words also find closed tasks, listed after the open matches.
+    // Kept across opens and restarts as "Text" is. An older file loads as false: a word search finds open tasks only.
+    public bool SearchInClosed { get; init; }
+
     // Whether the Inbox's "By workspace" checkbox is UNticked (task 522f234d, "make grouping by workspace in the tasks
     // optional", after task 5fbb78ea grouped each section by workspace under "Everywhere"): the lines then keep the List's
     // order inside each section, with no workspace captions. Kept across opens and restarts for the same reason as

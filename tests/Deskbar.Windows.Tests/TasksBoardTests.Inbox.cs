@@ -3102,6 +3102,53 @@ public partial class TasksBoardTests
         Assert.DoesNotContain(k.Working, DrawnInboxLines(t));
     });
 
+    // Deskbar task 43592bc5 ("when searching, add a checkbox next to text for searching inside closed as well"): the tick
+    // starts off, adds the closed matches after the open ones, does nothing without a search, and is saved.
+    [Fact]
+    public void The_closed_tick_adds_closed_tasks_to_a_search() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var open = t.Tasks.AddNote("Invoice for May", t.Gepha).Value.Id;
+        var closed = t.Tasks.AddNote("Invoice for April", t.Gepha).Value.Id;
+        t.Tasks.Close(closed);
+        t.Controller.Show();
+        ChooseInbox(t);
+        Assert.False(t.Window.SearchInClosedOn);
+
+        t.Window.SearchBox.Text = "invoice";
+        Assert.Equal([open], DrawnInboxLines(t));
+
+        Click(t.Window.SearchInClosedBox);
+        Assert.True(t.Window.SearchInClosedOn);
+        Assert.True(t.Harness.Manager.State.TasksPanel!.SearchInClosed);
+        Assert.Equal([open, closed], DrawnInboxLines(t));
+
+        t.Window.SearchBox.Text = "";
+        Assert.DoesNotContain(closed, DrawnInboxLines(t));
+
+        t.Window.SearchBox.Text = "invoice";
+        Click(t.Window.SearchInClosedBox);
+        Assert.Equal([open], DrawnInboxLines(t));
+    });
+
+    // The Open and closed chip in the Inbox: one flat list with the closed task in it, whichever tab was on show.
+    [Fact]
+    public void Open_and_closed_lists_both_in_the_inbox() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var k = InboxTasks(t);
+        var closed = t.Tasks.AddNote("Old errand", t.Gepha).Value.Id;
+        t.Tasks.Close(closed);
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        t.Controller.Filter(TaskFilter.OpenAndClosed);
+
+        var lines = DrawnInboxLines(t).ToArray();
+        Assert.Equal(new[] { k.Asking, k.Done, k.Working, k.Idle, k.Note, closed }.Order(), lines.Order());
+        Assert.Equal(closed, lines[^1]);
+    });
+
     // Review of task d5c3b3a9: words he types on a page (Ctrl+F) that do not find its task are his own ask for another
     // list, so the page leaves for the matches, as before the keep; words that do find it leave the page where it is.
     [Fact]

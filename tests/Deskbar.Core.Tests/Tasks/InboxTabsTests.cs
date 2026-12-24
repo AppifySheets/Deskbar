@@ -527,6 +527,7 @@ public class InboxTabsTests
     [InlineData(TaskFilter.Open, true, true, false)]
     [InlineData(TaskFilter.Closed, true, false, false)]
     [InlineData(TaskFilter.Snoozed, true, false, false)]
+    [InlineData(TaskFilter.OpenAndClosed, true, false, false)]
     public void Tabs_apply_unless_words_an_id_closed_or_snoozed(TaskFilter filter, bool searchBlank, bool foundById, bool tabbed) =>
         Assert.Equal(tabbed, InboxTabs.TabsApply(filter, searchBlank, foundById));
 

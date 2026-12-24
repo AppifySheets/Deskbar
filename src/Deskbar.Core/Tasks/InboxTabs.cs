@@ -30,7 +30,8 @@ namespace Deskbar.Core.Tasks;
 //   * stopped on the usage limit: no field holds it. The app's session poll writes it as the task's status line
 //     (ClaudeSessions.NoteLimits) and takes it back once the limit has reset; the caller passes that test in.
 //
-// While the search box has text, a search by id found a task, or the status filter is Closed or Snoozed, the tabs do not
+// While the search box has text, a search by id found a task, or the status filter is Closed, Snoozed, Waiting on others
+// or Open and closed (Deskbar task 43592bc5), the tabs do not
 // apply (TabsApply): the Inbox lists the matches in the List's order, in one list.
 //
 // A FOURTH TAB, ALL (the owner: "let's add all tasks here as well"), holds every line the other three hold, each once. It
@@ -405,8 +406,10 @@ public static class InboxTabs
     /// Whether the three tabs apply: not while the search box has words, not while a search by id found a task, and not
     /// under the Closed or Snoozed status filter. Then the Inbox lists the matches in one list.
     /// </summary>
+    // Nor under Open and closed (Deskbar task 43592bc5): under the tabs a project's tasks are folded behind its line, so the
+    // closed ones he asked for would have been out of sight. One flat list, as for a person's chip (task 8de0db06).
     public static bool TabsApply(TaskFilter filter, bool searchBlank, bool foundById) =>
-        searchBlank && !foundById && filter is not (TaskFilter.Closed or TaskFilter.Snoozed or TaskFilter.WaitingOnOthers);
+        searchBlank && !foundById && filter is not (TaskFilter.Closed or TaskFilter.Snoozed or TaskFilter.WaitingOnOthers or TaskFilter.OpenAndClosed);
 
     /// <summary>
     /// The Inbox's lines from the List's groups (see the header).

@@ -111,9 +111,11 @@ public sealed partial class TasksBoard : IDisposable
     // How long a line just closed stays, struck through with Undo: the bar's own window, so the two agree.
     static readonly TimeSpan UndoWindow = FloatingBar.UndoWindow;
 
-    // The chips' order, the open view's group order with Open first and Closed last.
+    // The chips' order, the open view's group order with Open first and Closed last, then Open and closed, which is both,
+    // and the two out-of-view ones that show only while they hold something.
     static readonly IReadOnlyList<TaskFilter> FilterOrder =
-        [TaskFilter.Open, TaskFilter.WaitingOnYou, TaskFilter.Done, TaskFilter.InProgress, TaskFilter.Backlog, TaskFilter.Closed, TaskFilter.Snoozed, TaskFilter.WaitingOnOthers];
+        [TaskFilter.Open, TaskFilter.WaitingOnYou, TaskFilter.Done, TaskFilter.InProgress, TaskFilter.Backlog, TaskFilter.Closed, TaskFilter.OpenAndClosed,
+            TaskFilter.Snoozed, TaskFilter.WaitingOnOthers];
 
     readonly TasksWindow window;
     readonly TasksPanel panel;
@@ -746,6 +748,8 @@ public sealed partial class TasksBoard : IDisposable
             ShowSubtasks = ShowSubtasks,
             // The "Text" tick beside the search box (task b1db5946; SearchInText).
             SearchInText = SearchInText,
+            // The "Closed" tick beside it (Deskbar task 43592bc5; SearchInClosed).
+            SearchInClosed = SearchInClosed,
             // The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c; FilterWaitingForMerge).
             FilterWaitingForMerge = FilterWaitingForMerge,
             // A paired server's machine chip, and the server filter's own chip × (Deskbar task 5602b339).
@@ -1889,6 +1893,26 @@ public sealed partial class TasksBoard : IDisposable
     }
 
     /// <summary>
+    /// The "Closed" tick beside "Text" (Deskbar task 43592bc5, Petre: "when searching, add a checkbox next to text for
+    /// searching inside closed as well"): ticked, the typed words find closed tasks too, listed after the matches of the
+    /// status filter in force. Saved at once and kept across opens and restarts (AppState.TasksPanel.SearchInClosed). With
+    /// the box empty it changes nothing: the Open and closed chip is the way to list closed tasks without a search.
+    /// </summary>
+    public void SearchInClosed(bool on)
+    {
+        var was = SearchesClosed;
+        _ = manager.SaveTasksPanel(PanelState with { SearchInClosed = on });
+        // Unticked on a closed task's page that only the tick let through: back to the matches, as unticking "Text" does.
+        if (was && !on)
+            LeaveOpenPageIf(t => t.Status == TaskStatus.Closed && !TaskViews.Lists(filter, t) && !search.MatchesId(t) && !search.MatchesPullRequest(t));
+        Refresh();
+    }
+
+    // Whether the "Closed" tick adds closed tasks to the list now: only to a search, and only under a status filter that
+    // does not list them already.
+    bool SearchesClosed => PanelState.SearchInClosed && !search.IsBlank && filter is not (TaskFilter.Closed or TaskFilter.OpenAndClosed);
+
+    /// <summary>
     /// The toolbar's "Subtasks" checkbox (task 173ef268): ticked, subtasks are drawn under their parent; unticked, they
     /// fold into the parent's line, which counts them (TaskViews.FoldSubtasks has the rule). Saved at once and kept
     /// across opens and restarts (AppState.TasksPanel.HideSubtasks), so the redraw reads it back from the state.
@@ -2297,7 +2321,10 @@ public sealed partial class TasksBoard : IDisposable
     void LetPastFilters(Guid id) =>
         tasks.Board.Tasks.TryFirst(t => t.Id == id).Tap(task =>
         {
-            if (!TaskViews.Lists(filter, task)) filter = TaskViews.FilterListing(task);
+            // A closed task the search lists by its "Closed" tick is on the list already (Deskbar task 43592bc5): switching to
+            // the Closed filter would take the open matches away around it.
+            var listedBySearch = task.Status == TaskStatus.Closed && SearchesClosed && search.Admits(task);
+            if (!listedBySearch && !TaskViews.Lists(filter, task)) filter = TaskViews.FilterListing(task);
             if (!Resolve(where).Admits(task)) where = TaskWorkspaceFilter.All;
             if (!assigneeFilter.Admits(task)) assigneeFilter = TaskAssigneeFilter.All;
             if (goals is not null && !goalFilter.Admits(task, goals.Board)) goalFilter = TaskGoalFilter.All;
@@ -2921,13 +2948,14 @@ public sealed partial class TasksBoard : IDisposable
         }
         // THE PEOPLE CHIPS (Deskbar task 8de0db06): everyone with a task under the other filters. The number is what All lists
         // after the click, so under the Open status it takes in the tasks waiting on others and the snoozed ones, which All
-        // draws in sections of their own (WaitingBelow, SnoozedBelow). A search lists its open matches only, and another
-        // status its own tasks.
+        // draws in sections of their own (WaitingBelow, SnoozedBelow). A search lists its open matches, and the closed ones
+        // under its "Closed" tick (Deskbar task 43592bc5), and another status its own tasks.
         IReadOnlyList<PersonChip> PersonChips()
         {
             if (!InboxShown) return [];
             IReadOnlyList<TaskFilter> listedStatuses = filter == TaskFilter.Open && InboxTabs.TabsApply(filter, search.IsBlank, foundById: false)
                 ? [TaskFilter.Open, TaskFilter.WaitingOnOthers, TaskFilter.Snoozed]
+                : SearchesClosed ? [filter, TaskFilter.Closed]
                 : [filter];
             var underOthers = HostFilter.Narrow(
                 WaitingForMergeOnly.Narrow(ClaudeWorking.Narrow(anyPerson, claudeFilter, Busy), waitingForMerge, MarkWaitsForMerge), hostFilter);
@@ -2977,7 +3005,14 @@ public sealed partial class TasksBoard : IDisposable
         var listedBoard = pinsNeverHide && whole.Tasks.Any(t => KeptPinned(t, shown) && !admittedIds.Contains(t.Id))
             ? new TaskBoard(whole.Tasks.Where(t => admittedIds.Contains(t.Id) || KeptPinned(t, shown)).ToArray())
             : board;
-        var filtered = TaskViews.Grouped(listedBoard, filter, shown, assigneeFilter, split, Hollow, pinsNeverHide ? t => KeptPinned(t, shown) : null);
+        var byStatus = TaskViews.Grouped(listedBoard, filter, shown, assigneeFilter, split, Hollow, pinsNeverHide ? t => KeptPinned(t, shown) : null);
+        // CLOSED TASKS BESIDE THE OPEN ONES (Deskbar task 43592bc5): under the Open and closed filter, and in a search with the
+        // "Closed" tick on, whose closed matches go after the status filter's own. Either way only the latest closed ones
+        // are drawn (TaskViews.ClosedBesideOpen has why), and ClosedNote says so when some are left out.
+        var closedBeside = SearchesClosed || filter == TaskFilter.OpenAndClosed;
+        var (filtered, closedCount) = !closedBeside ? (byStatus, 0) : TaskViews.LatestClosed(
+            SearchesClosed ? byStatus.Concat(TaskViews.Grouped(listedBoard, TaskFilter.Closed, shown, assigneeFilter)).ToArray() : byStatus);
+        var closedNote = closedCount > TaskViews.ClosedBesideOpen ? $"the latest {TaskViews.ClosedBesideOpen} of {closedCount} closed" : "";
         var filteredIds = filtered.SelectMany(g => g.Tasks).Select(t => t.Id).ToHashSet();
         var foundById = search.Found(whole, t => filteredIds.Contains(t.Id));
         var grouped = foundById.Match(found => TaskViews.Everywhere(found, Hollow), () => filtered);
@@ -3020,10 +3055,10 @@ public sealed partial class TasksBoard : IDisposable
         // A subtask of a snoozed parent folds as well (task 4c01747c, TaskViews.UnderSnoozedParent), only under a parent
         // these filters admit, so the Snoozed chip leads to it. Not while words are typed in the search box (the parent
         // is off the list then too, so a subtask the words found would vanish), and not in the Snoozed view, which lists
-        // snoozed tasks: there a snoozed subtask whose own parent is awake must keep its line.
+        // snoozed tasks: there a snoozed subtask whose own parent is awake must keep its line. Open and closed lists them too.
         // Nor under a person chip (Deskbar task 8de0db06): the snoozed parent may be with nobody, so it is not listed, and
         // the subtask its chip counted would be nowhere.
-        var snoozedFamily = search.IsBlank && filter != TaskFilter.Snoozed && PersonNow.HasNoValue
+        var snoozedFamily = search.IsBlank && filter is not (TaskFilter.Snoozed or TaskFilter.OpenAndClosed) && PersonNow.HasNoValue
             ? TaskViews.UnderSnoozedParent(whole, shown, assigneeFilter)
             : new HashSet<Guid>();
         // A subtask nested under a parent whose thread is open moves into that thread (task 452487b4, TaskViews.IntoOpenThreads):
@@ -3054,7 +3089,8 @@ public sealed partial class TasksBoard : IDisposable
         // and the List sorts again as soon as it is wide enough to show the header. The width is the one the view's Slim is set
         // from further down (its `width`).
         var groups = TaskSorts.Sorted(listed, nested, TasksPanelLayout.Slim(dockedWidth.GetValueOrDefault(PanelState.Width)) ? TaskSort.Own : PanelState.Sort)
-            .Select(g => new TaskGroupView(g.Kind, TaskViews.GroupName(g.Kind), g.Tasks.Select(Row).Select(row => WithLinedSubtasks(row with
+            .Select(g => new TaskGroupView(g.Kind,
+                TaskViews.GroupName(g.Kind) + (g.Kind == TaskGroupKind.Closed && closedNote.Length > 0 ? $", {closedNote}" : ""), g.Tasks.Select(Row).Select(row => WithLinedSubtasks(row with
             {
                 Nested = nested.Contains(row.Id),
                 Subtasks = row.Subtasks.Where(sub => !drawnUnderParents.Contains(sub.Id)).ToArray(),
@@ -3111,8 +3147,9 @@ public sealed partial class TasksBoard : IDisposable
             // The setting is Petre's and the width never changes it: a panel too narrow for the Matrix shows the List and
             // leaves AppState.TasksMatrix as it is, so widening it again brings the Matrix back.
             // A search by id shows the List even under the Matrix setting: the Matrix has no Closed or Snoozed cell, and
-            // the task asked for could be either (task 6e4dc116).
-            Matrix = manager.State.TasksMatrix && matrixAllowed && foundById.HasNoValue && !InboxShown,
+            // the task asked for could be either (task 6e4dc116). Nor while closed tasks are listed beside the open ones
+            // (Deskbar task 43592bc5), for the same reason.
+            Matrix = manager.State.TasksMatrix && matrixAllowed && foundById.HasNoValue && !closedBeside && !InboxShown,
             MatrixAllowed = matrixAllowed,
             Slim = TasksPanelLayout.Slim(width),
             Cells = heldCells,
@@ -3125,6 +3162,8 @@ public sealed partial class TasksBoard : IDisposable
             AssigneeFilterLabel = AssigneeFilterLabel(),
             Search = search.Text,
             SearchesText = PanelState.SearchInText,
+            SearchesClosed = PanelState.SearchInClosed,
+            ClosedNote = closedNote,
             ClaudeFilter = claudeFilter,
             ClaudeCount = ClaudeCount(ClaudeSessionFilter.Any),
             ClaudeWorkingCount = ClaudeCount(ClaudeSessionFilter.Working),
@@ -3673,6 +3712,7 @@ public sealed partial class TasksBoard : IDisposable
         TaskFilter.Backlog => TaskViews.StatusName(TaskStatus.Backlog),
         TaskFilter.Snoozed => "Snoozed",
         TaskFilter.WaitingOnOthers => TaskViews.StatusName(TaskStatus.WaitingOnOthers),
+        TaskFilter.OpenAndClosed => "Open and closed",
         _ => TaskViews.StatusName(TaskStatus.Closed),
     };
 
@@ -3685,6 +3725,7 @@ public sealed partial class TasksBoard : IDisposable
         TaskFilter.Backlog => "Nothing in the backlog.",
         TaskFilter.Snoozed => "Nothing snoozed. Every task is back in view.",
         TaskFilter.WaitingOnOthers => "Nothing waits on others.",
+        TaskFilter.OpenAndClosed => "No tasks, open or closed.",
         _ => "Nothing closed.",
     };
 
@@ -4338,6 +4379,16 @@ internal sealed partial record TasksView(IReadOnlyList<TaskFilterChip> Filters, 
     /// </summary>
     public bool SearchesText { get; init; }
 
+    /// <summary>Whether the "Closed" tick beside it is on (Deskbar task 43592bc5, TasksBoard.SearchInClosed), read from the saved panel state too.</summary>
+    public bool SearchesClosed { get; init; }
+
+    /// <summary>
+    /// "the latest 200 of 2310 closed" while closed tasks are listed beside open ones and the older are left out
+    /// (TaskViews.ClosedBesideOpen); "" otherwise. The Inbox says it after its Matches caption; the List's Closed caption has it in
+    /// its own words.
+    /// </summary>
+    public string ClosedNote { get; init; } = "";
+
     /// <summary>
     /// The three-way Claude switch (task 10b49554): which part is on (Off for none), and how many tasks each part would
     /// show under every other filter: every task with a live session, the working ones, the idle ones.
@@ -4678,6 +4729,9 @@ internal sealed partial record TasksWindowActions(
 
     /// <summary>The "Text" tick beside the search box (task b1db5946): true looks for the words in every text of a task, false in its title only. None, the tick does nothing.</summary>
     public Action<bool>? SearchInText { get; init; }
+
+    /// <summary>The "Closed" tick beside it (Deskbar task 43592bc5): true lets a search find closed tasks too. None, the tick does nothing.</summary>
+    public Action<bool>? SearchInClosed { get; init; }
 
     /// <summary>The Filter sheet's "Waiting for merge" chip (Deskbar task 4d890f8c): true shows only the tasks waiting for a merge, false all. None, no chip.</summary>
     public Action<bool>? FilterWaitingForMerge { get; init; }

@@ -251,6 +251,11 @@ public partial class TasksBoardTests
         t.Controller.Filter(TaskFilter.Closed);
         Assert.Equal(["Closed"], t.Window.Headers);
         Assert.Equal([closed], t.Window.Keys);
+
+        // Or beside the open ones (Deskbar task 43592bc5).
+        Click(ButtonNamed(t.Window, "Filter: Open and closed 5"));
+        Assert.Equal(["Waiting on you", "Claude working", "IV  Not urgent, not important", "Closed"], t.Window.Headers);
+        Assert.Equal([asking, done, working, note, closed], t.Window.Keys);
     });
 
     // Since step 2 of the project assistant design the panel's manager line is never drawn: each project's line shows its

@@ -357,7 +357,9 @@ public partial class TasksWindow
                 captions.Add(InboxTabs.CaptionOf(section.Section).Caption);
                 Rows.Children.Add(InboxWorkspaceGroups.SectionFoldKey(section.Section) is { HasValue: true, Value: var key }
                     ? FoldingSectionCaption(section, key, foldedSection, Rows.Children.Count > 0)
-                    : SectionCaption(section.Section, section.Count, Rows.Children.Count > 0, underWorkspace));
+                    : SectionCaption(section.Section, section.Count, Rows.Children.Count > 0, underWorkspace,
+                        // How many closed tasks a list of both leaves out (Deskbar task 43592bc5).
+                        section.Section == InboxSection.Matches ? view.ClosedNote : ""));
             }
             if (foldedSection) continue;
             var row = Drawn(line);
@@ -981,9 +983,11 @@ public partial class TasksWindow
     // workspace's block rather than the tab, so it is indented to sit under the workspace's name, a size smaller, and
     // without the plain words: "a pull request waits for you" repeated in every workspace would only add noise, and the
     // top-level caption of an ungrouped list still carries them.
-    static UIElement SectionCaption(InboxSection section, int count, bool afterAnother, bool underWorkspace = false)
+    static UIElement SectionCaption(InboxSection section, int count, bool afterAnother, bool underWorkspace = false, string note = "")
     {
-        var (caption, words) = InboxTabs.CaptionOf(section);
+        var (caption, own) = InboxTabs.CaptionOf(section);
+        // The caption's own words, or a note about this list in their place.
+        var words = note.Length > 0 ? note : own;
         var left = underWorkspace ? 24 : 10;
         // Tighter since task 74062a9a ("make it a bit more compact", pick B of docs/superpowers/mockups/
         // 2026-12-13-compact-task-list.html): a caption sits closer to the lines it heads. It was 8/6 above and 4 below under a
@@ -1266,7 +1270,8 @@ public partial class TasksWindow
     UIElement HidingRow(TasksView view, InboxView inbox)
     {
         var row = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        var only = Text("Only", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(0, 0, 6, 0));
+        // "Showing open and closed tasks": that status filter leaves nothing out (Deskbar task 43592bc5), so "Only" would be wrong.
+        var only = Text(view.Filters.Any(f => f.On && f.Filter == TaskFilter.OpenAndClosed) ? "Showing" : "Only", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(0, 0, 6, 0));
         row.Children.Add(only);
         view.HidingFilters.ToList().ForEach(chip =>
         {

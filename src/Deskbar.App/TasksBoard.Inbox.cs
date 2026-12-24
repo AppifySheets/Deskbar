@@ -484,6 +484,9 @@ public sealed partial class TasksBoard
     // session", "Only Waiting on you", "Only Sparrow", "Only assigned to me", "Only goal: Ship 2.7".
     string HidingLabel(InboxFilter shown) => shown switch
     {
+        // It adds tasks rather than hiding any, so it reads after "Showing" (TasksWindow.HidingRow): the chip is still how he
+        // sees, with the sheet folded, that the list is not the usual one, and how he turns it off.
+        InboxFilter.Status when filter == TaskFilter.OpenAndClosed => "open and closed tasks",
         InboxFilter.Status => FilterName(filter),
         InboxFilter.Claude => claudeFilter switch
         {
