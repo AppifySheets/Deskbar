@@ -185,7 +185,7 @@ public partial class TasksWindow
         return button;
     }
 
-    // A click on a project's head. Open only for the draw (the page of one of its tasks is open, FoldedNow), it is not saved
+    // A click on a project's head, or on With others' caption (FoldingSectionCaption, its key in the project's place). Open only for the draw (the page of one of its tasks is open, FoldedNow), it is not saved
     // open, so folding it means leaving that page (review finding: the click did nothing before).
     void FoldProject(Guid project, bool folded)
     {

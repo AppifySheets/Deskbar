@@ -201,6 +201,25 @@ public class InboxWorkspaceGroupsTests
         Assert.All(lines, l => Assert.False(InboxWorkspaceGroups.Folded(l, new HashSet<Guid> { Iam, Guid.Empty })));
     }
 
+    // Deskbar task f61c239a: With others folds under a key of its own, its nested subtasks with it. Pinned and the workspaces
+    // below are untouched, a workspace's fold does not hide it, and a search's lines (Matches) are never behind it.
+    [Fact]
+    public void With_others_folds_by_itself()
+    {
+        var others = Line(InboxSection.WithOthers, Iam);
+        var othersChild = Line(InboxSection.WithOthers, Iam, nested: true);
+        var pinned = Line(InboxSection.Pinned, Iam);
+        var question = Line(InboxSection.Questions, Iam);
+        var arranged = Arrange(others, othersChild, pinned, question);
+        var folded = new HashSet<Guid> { InboxWorkspaceGroups.WithOthersKey };
+
+        Assert.Equal([others.Id, othersChild.Id], arranged.Where(l => InboxWorkspaceGroups.Folded(l, folded)).Select(l => l.Id));
+        Assert.Equal([InboxWorkspaceGroups.WithOthersKey], InboxWorkspaceGroups.FoldsHiding(arranged[0], folded, GroupOf));
+        Assert.Empty(InboxWorkspaceGroups.FoldsHiding(arranged[2], folded, GroupOf));
+        Assert.False(InboxWorkspaceGroups.Folded(arranged[0], new HashSet<Guid> { Iam }));
+        Assert.False(InboxWorkspaceGroups.Folded(Line(InboxSection.Matches, Iam), folded));
+    }
+
     // Task 0392de7b: the bar's groups over the workspaces. Deskbar and iam.ge in one group, "Other" on its own after them.
     static readonly Guid Family = Guid.NewGuid(), Other = Guid.NewGuid();
     static readonly IReadOnlyList<Guid> GroupedOrder = [Deskbar, Iam, Other];

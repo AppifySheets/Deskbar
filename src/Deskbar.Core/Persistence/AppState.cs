@@ -935,6 +935,7 @@ public sealed record AppState(
     // restarts like the Filter sheet's boxes. Here and not in TasksPanelState because that record is compared by value
     // (WorkspaceManager.SaveTasksPanel, and a loaded one against the one saved), and a list inside it compares by reference,
     // so a reload would never equal what was saved. An empty default, so an older file loads with nothing folded.
+    // Also holds InboxWorkspaceGroups.WithOthersKey while the With others section is folded (Deskbar task f61c239a).
     public IReadOnlyList<Guid> InboxFoldedWorkspaces { get; init; } = [];
 
     // The projects (step 1 of the project assistant design, 2026-12-16; Tasks/TaskProjects.cs has the model): since Deskbar
