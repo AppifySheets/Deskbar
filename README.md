@@ -1195,7 +1195,8 @@ When memory runs out, Deskbar starts a second investigator the same way. Two thi
 average going over the busy threshold (whether or not Deskbar holds its work for it), and Claude Code stopping a
 session's command for low memory. CPU alone trips nothing. Deskbar adds a task with a snapshot of the programs holding
 most, the largest processes and which Claude session and task started each, and starts a small Sonnet session on it with
-no MCP servers of its own. It looks at logs and command lines for why, and ends what a Claude session started and left
+no MCP servers of its own. It looks at logs and command lines for why (it may read any
+file except `.env` files and Claude Code's credentials, and change none), and ends what a Claude session started and left
 idle with `deskbar.cmd memory stop`. It refuses a process that has a window (or has one under it), a `claude.exe`
 process, Deskbar itself, and one whose parent chain has no Claude session. Each stop is checked again just before it
 runs, so it also refuses when something new started under the process, or a window opened, since the check. A server a
@@ -1206,7 +1207,8 @@ manager); a window or a session is never stopped that way, so you close
 those. One investigation is open at a time, with 30 minutes of quiet after it closes, and four a day at most
 (`memory-investigations-per-day`). Past the four, a trip still writes its snapshot on a task but starts no session; at
 0 a trip starts nothing at all. `memory investigate [<note>]` starts one by hand, skipping the cap and the quiet gap
-(even at 0), and it counts toward the day's four for later trips, and `memory processes` prints the snapshot now. `memory-investigator-model` picks the
+(even at 0), and it counts toward the day's four for later trips, and `memory processes` prints the snapshot now
+(`memory processes <pid>` shows one process with what started it and what runs under it, `memory processes <name>` every process of a program). `memory-investigator-model` picks the
 model. A new memory alarm closes the earlier memory alarms from the last two days that are still open (an old one often sits
 on a question that has gone stale), with a Deskbar line on each saying which alarm took its place. It leaves a pinned
 one, a snoozed one, one you have replied to and one with a pull request; the usage alarm is unchanged.

@@ -213,7 +213,16 @@ public static class ClaudeChat
     //     what a pasted key or hash-like token looks like. A path stays readable because `.` and `\` end a run.
     // The label shows `***` where a value was. This is a filter, not a guarantee: a secret written as a bare word of
     // fewer than 32 characters, with no keyword before it, cannot be told from any other word.
-    internal static string? Redact(string? label)
+    internal static string? Redact(string? label) => Redact(label, Base64Run);
+
+    /// <summary>
+    /// The same for a whole command line someone reads to learn what a process is (ProcessLook). A run of characters is
+    /// broken at '-' and '_' too: a session id and a folder such as "fix-memory-investigator-start-and-look2" are long runs
+    /// with them, and they are what such a line is read for. A key's own long stretches are still masked.
+    /// </summary>
+    internal static string RedactCommandLine(string commandLine) => Redact(commandLine, PlainRun) ?? "";
+
+    static string? Redact(string? label, Regex longRun)
     {
         if (string.IsNullOrEmpty(label)) return label;
         var text = Authorization.Replace(label, "$1***");
@@ -224,7 +233,7 @@ public static class ClaudeChat
         text = SetxValue.Replace(text, "$1***");
         text = NamedValue.Replace(text, "$1***");
         text = HexRun.Replace(text, "***");
-        return Base64Run.Replace(text, match => match.Value.Any(char.IsDigit) && match.Value.Any(char.IsLetter) ? "***" : match.Value);
+        return longRun.Replace(text, match => match.Value.Any(char.IsDigit) && match.Value.Any(char.IsLetter) ? "***" : match.Value);
     }
 
     // The words that make a name a secret's. Also found inside longer names (Authorization, X-Api-Key, API_TOKEN, DB_PASSWORD,
@@ -255,6 +264,7 @@ public static class ClaudeChat
     static readonly Regex UserInfo = new(@"((?:[a-zA-Z][a-zA-Z0-9+.-]*://)?[^\s:/@""']+:)[^\s@/""']+(?=@)", RegexOptions.Compiled);
     static readonly Regex HexRun = new(@"\b[0-9a-fA-F]{32,}\b", RegexOptions.Compiled);
     static readonly Regex Base64Run = new(@"[A-Za-z0-9+_-]{32,}", RegexOptions.Compiled);
+    static readonly Regex PlainRun = new(@"[A-Za-z0-9+]{32,}", RegexOptions.Compiled);
 
     // The file's own name: everything after the last / or \, so the folder (a path on this PC, usually long and
     // private) never reaches the page. Both separators are handled by hand because the path in a transcript is the

@@ -15,8 +15,8 @@ namespace Deskbar.Core.Tasks;
 //
 // Choosing a workspace's Claude folder in a folder picker IS Petre answering it: he named that folder, for that purpose,
 // a moment ago. So this writes the yes for him. The same holds for a folder picked from a task's Start Claude pick list
-// or Windows' folder picker behind it (task f77ad68c, ClaudeTaskActions.Start's `trust`). Nothing else in Deskbar trusts
-// a folder: a folder a task merely guessed (ClaudeStart.NewTaskFolders) and handed over without a list, or one named
+// or Windows' folder picker behind it (task f77ad68c, ClaudeTaskActions.Start's `trust`). Deskbar also
+// trusts the empty folders it makes for its own investigators (TrustRetryingCli's `own`). Nothing else in Deskbar trusts a folder for a start: a folder a task merely guessed (ClaudeStart.NewTaskFolders) and handed over without a list, or one named
 // through the pipe, still gets the terminal and the prompt.
 //
 // THE KEY IS CASE-SENSITIVE. Claude Code looks a folder up by the exact text of its working directory, and the same
