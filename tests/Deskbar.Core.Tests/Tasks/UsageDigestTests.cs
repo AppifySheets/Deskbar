@@ -27,10 +27,10 @@ public sealed class UsageDigestTests
     // The morning: four limit resumes at the window's start, 400K each and two reads ($3.36 each, an empty wake); a stall
     // ask at 06:05 that reloads 200K and works on for ten calls ($2.00, not empty); five typed calls ($0.25); a call before
     // the burst that only the window's line counts.
-    static DigestInput Morning(Maybe<decimal> k, UsageWindow? window = null) =>
+    static DigestInput Morning(decimal k = 1.85m, UsageWindow? window = null) =>
         new(Trip, WindowStart,
             window ?? new UsageWindow(0.10, WindowStart.AddHours(5), "allowed", Trip),
-            k,
+            new ReckoningRate(k, "learned"),
             [new UsageTrip(Trip, "fast-burn", "18 points in 15 minutes")],
             [
                 new DigestSession("ls1", "a7604100 \"Find what used 64%\"", @"C:\Users\x\.claude\projects\p\ls1.jsonl"),
@@ -50,7 +50,7 @@ public sealed class UsageDigestTests
     [Fact]
     public void The_burst_is_split_by_the_road_that_woke_each_call()
     {
-        var rows = UsageDigest.ByCause(Morning(Maybe.From(1.85m)));
+        var rows = UsageDigest.ByCause(Morning());
 
         Assert.Equal(["limit-resume", "stall-ask", "typed"], rows.Select(r => r.Cause));
         var resumes = rows[0];
@@ -66,7 +66,7 @@ public sealed class UsageDigestTests
     [Fact]
     public void The_top_sessions_carry_their_label_their_reload_and_their_transcript()
     {
-        var top = UsageDigest.Top(Morning(Maybe.From(1.85m)));
+        var top = UsageDigest.Top(Morning());
 
         Assert.Equal(6, top.Count);
         var first = top[0];
@@ -87,7 +87,7 @@ public sealed class UsageDigestTests
     [Fact]
     public void Empty_wakes_are_deskbars_own_short_and_costly()
     {
-        var empty = UsageDigest.EmptyWakes(Morning(Maybe.From(1.85m)));
+        var empty = UsageDigest.EmptyWakes(Morning());
 
         Assert.Equal(["ls1", "ls2", "ls3", "ls4"], empty.Select(w => w.SessionId).Order());
         Assert.All(empty, w => Assert.Equal(3, w.Calls));
@@ -103,7 +103,7 @@ public sealed class UsageDigestTests
         static DigestCall Compaction(string session) =>
             new(session, Call("c-" + session, WindowStart.AddMinutes(5), written1h: 1_000_000) with { Compaction = true }, "stall-ask",
                 Maybe.From(WindowStart.AddMinutes(4)));
-        var before = Morning(Maybe.From(1.85m));
+        var before = Morning();
         var after = before with { Calls = [.. before.Calls, Compaction("st1"), Compaction("alone")] };
 
         Assert.Equal(UsageDigest.EmptyWakes(before), UsageDigest.EmptyWakes(after));
@@ -119,7 +119,7 @@ public sealed class UsageDigestTests
     [Fact]
     public void A_wake_still_working_at_the_trip_is_not_empty()
     {
-        var input = Morning(Maybe.From(1.85m)) with { At = WindowStart.AddSeconds(65).AddMinutes(3) };
+        var input = Morning() with { At = WindowStart.AddSeconds(65).AddMinutes(3) };
 
         Assert.Empty(UsageDigest.EmptyWakes(input));
     }
@@ -128,45 +128,25 @@ public sealed class UsageDigestTests
     [Fact]
     public void A_wake_under_a_point_is_not_listed()
     {
-        var input = Morning(Maybe.From(10m));
+        var input = Morning(10m);
 
         Assert.Empty(UsageDigest.EmptyWakes(input));
-    }
-
-    // k unknown: the window's spend on this machine over the reading, $15.69 over 10 points. The $8 call from before the
-    // window began is not in it.
-    [Fact]
-    public void Without_k_it_is_estimated_from_the_reading()
-    {
-        var k = UsageDigest.DollarsPerPoint(Morning(Maybe<decimal>.None)).Value;
-
-        Assert.True(k.Estimated);
-        Assert.Equal(1.569m, k.Dollars);
-    }
-
-    [Fact]
-    public void Without_k_and_with_a_low_or_stale_reading_there_is_none()
-    {
-        var low = Morning(Maybe<decimal>.None, new UsageWindow(0.02, WindowStart.AddHours(5), "allowed", Trip));
-        var stale = Morning(Maybe<decimal>.None, new UsageWindow(0.90, WindowStart.AddMinutes(10), "allowed", Trip));
-
-        Assert.True(UsageDigest.DollarsPerPoint(low).HasNoValue);
-        Assert.True(UsageDigest.DollarsPerPoint(stale).HasNoValue);
     }
 
     [Fact]
     public void The_markdown_holds_every_table_in_local_time()
     {
-        var text = UsageDigest.Markdown(Morning(Maybe.From(1.85m)), TimeZoneInfo.Utc);
+        var text = UsageDigest.Markdown(Morning(), TimeZoneInfo.Utc);
 
         Assert.Contains("Window: 05:58 to 10:58, 10% used as read at 06:16", text);
-        Assert.Contains("k: $1.85 per point.", text);
+        Assert.Contains("Points: dollars without cache reads, at $1.85 a point (learned).", text);
+        Assert.Contains("The tables below cover 05:58 to 06:16", text);
         Assert.Contains("- 06:16 fast-burn: 18 points in 15 minutes", text);
         Assert.Contains("Burst 05:58 to 06:16: 28 calls by 6 sessions", text);
-        Assert.Contains("| limit-resume | 4 | 12 | $13.44 (7.3 pt) | 86% |", text);
-        Assert.Contains("| a7604100 \"Find what used 64%\" | limit-resume | 3 | 400K ($3.20 (1.7 pt)) | $3.36 (1.8 pt) | `C:\\Users\\x\\.claude\\projects\\p\\ls1.jsonl` |", text);
+        Assert.Contains("| limit-resume | 4 | 12 | $13.44 (6.9 pt) | 86% |", text);
+        Assert.Contains("| a7604100 \"Find what used 64%\" | limit-resume | 3 | 400K ($3.20 (1.7 pt)) | $3.36 (1.7 pt) | `C:\\Users\\x\\.claude\\projects\\p\\ls1.jsonl` |", text);
         Assert.Contains("Cold reloads (100K or more written in one call): 5,", text);
-        Assert.Contains("Empty wakes (Deskbar's own, 7 calls or fewer, a point or more): 4, $13.44 (7.3 pt).", text);
+        Assert.Contains("Empty wakes (Deskbar's own, 7 calls or fewer, a point or more): 4, $13.44 (6.9 pt).", text);
         Assert.Contains("- 06:00 limit-resume woke ls2: 3 calls", text);
         Assert.Contains("Spent elsewhere: not measured.", text);
     }
@@ -174,13 +154,11 @@ public sealed class UsageDigestTests
     [Fact]
     public void The_markdown_without_a_reading_says_so()
     {
-        var input = Morning(Maybe<decimal>.None) with { FiveHour = null, SpentElsewhere = Maybe.From(12.5) };
+        var input = Morning() with { FiveHour = null, SpentElsewhere = Maybe.From(12.5) };
 
         var text = UsageDigest.Markdown(input, TimeZoneInfo.Utc);
 
         Assert.Contains("Window: no current reading of the five-hour window.", text);
-        Assert.Contains("k: not known yet", text);
-        Assert.Contains("| limit-resume | 4 | 12 | $13.44 | 86% |", text);
         Assert.Contains("Spent elsewhere: the reading rose 12.5 points", text);
     }
 
@@ -242,7 +220,7 @@ public sealed class UsageDigestTests
     [Fact]
     public void A_wake_with_a_working_turn_end_follow_up_is_not_empty()
     {
-        var morning = Morning(Maybe.From(1.85m));
+        var morning = Morning();
         DigestInput Following(params string[] keys) => morning with
         {
             Calls = morning.Calls.Select(c => keys.Contains(c.Call.Key) ? c with { FollowUp = true } : c).ToList(),
@@ -252,34 +230,29 @@ public sealed class UsageDigestTests
         Assert.Equal(["ls1", "ls2", "ls3", "ls4"], UsageDigest.EmptyWakes(Following("ls1-2")).Select(w => w.SessionId).Order());
     }
 
-    // Report #159: with the audit's rate the digest counts points as cache writes at it, as the audit does. 400K at 2.0
-    // per million is 0.8 of a point, under the empty-wake line, whatever k would have said.
+    // Reports #159, #188 and #201: one spend, one figure. A session writes 402K in a window whose learned $0.51 a point
+    // counts another computer's points too. The alarm, its task's title, the digest and the audit all say 2.7 points, and
+    // the alarm does not trip on the 6.3 that rate would make.
     [Fact]
-    public void Given_the_audits_rate_the_digest_counts_points_at_it()
+    public void The_alarm_its_title_the_digest_and_the_audit_give_one_figure()
     {
-        var input = Morning(Maybe.From(1.85m)) with { PointsPerMillion = Maybe.From(2.0) };
+        var at = Trip.AddMinutes(-5);
+        var calls = new[] { new DigestCall("s1", Call("r", at, written1h: 402_000), "queued-start", Maybe.From(at)) };
+        var checks = UsageAlarm.Check(new AlarmInput(Trip, new(0.51m, "learned over 180 min and 85 points"),
+            new UsageLedger(calls.Select(c => c.Call)), calls, []), null);
+        var runaway = checks.Single(c => c.Signal == UsageSignal.Runaway);
+        var trip = UsageAlarm.TripOf(runaway, Trip);
 
-        Assert.Empty(UsageDigest.EmptyWakes(input));
-        Assert.Equal(0.8 * 3, UsageDigest.PointsOf(input, input.Calls.Where(c => c.SessionId is "ls1" or "ls2" or "ls3")).Value, 6);
-        Assert.Contains("Points: cache writes at 2.0 per million tokens", UsageDigest.Markdown(input, TimeZoneInfo.Utc));
-    }
-
-    // Report #188: 402K written at the 1-hour price is $3.22, 6.3 points at the alarm's $0.51 a point and 3.9 at the
-    // audit's 9.7 per million. The digest says both are the same calls, and why.
-    [Fact]
-    public void A_trip_priced_differently_is_priced_again_at_the_digests_rate()
-    {
-        var spent = UsageSpend.Of([Call("r", Trip, written1h: 402_000)]);
-        string Text(ReckoningRate rate, Maybe<double> perMillion) => UsageDigest.Markdown(Morning(Maybe<decimal>.None) with
-        {
-            Trips = [new UsageTrip(Trip, "runaway", "one session spent 6.3 points in 15 minutes (cold)", new AlarmSpend(spent, rate))],
-            PointsPerMillion = perMillion,
-        }, TimeZoneInfo.Utc);
-
-        Assert.Contains("The same calls are 3.9 points at this digest's rate. The alarm's 6.3 counts dollars without cache reads, "
-            + "at $0.51 a point (learned in the window before).", Text(new(0.51m, UsageReckoning.FromBefore), Maybe.From(9.7)));
-        // $3.216 at $0.825 a point is 3.9 as well: nothing to explain.
-        Assert.DoesNotContain("The same calls", Text(new(0.825m, "learned"), Maybe.From(9.7)));
+        Assert.False(runaway.Tripped);
+        Assert.Contains("one session spent 2.7 points", UsageInvestigations.Title(trip, TimeZoneInfo.Utc));
+        var digest = UsageDigest.Markdown(Morning() with { Rate = trip.Rate!, Trips = [trip], Calls = calls }, TimeZoneInfo.Utc);
+        Assert.Contains("| queued-start | 1 | 1 | $3.22 (2.7 pt) | 100% |", digest);
+        // The meter's 16 points would not change the audit's rate: the trip's is given.
+        var audit = UsageAudit.Build(new AuditInput(WindowStart, Trip, true, [], calls,
+            [new UsageEvent(Trip, UsageEventKind.Reading, Maybe<Guid>.None, "Read 16% of the five-hour window (resets 10:58)")],
+            Maybe<DateTimeOffset>.None, Rate: trip.Rate));
+        Assert.Equal(runaway.Value, audit.Explained, 9);
+        Assert.Equal(trip.Rate, audit.Rate);
     }
 
     static string User(string prompt, DateTimeOffset at, bool sidechain = false) =>

@@ -97,7 +97,6 @@ public sealed class UsageAlarmTests
         // 59K at $8 a million is $0.472, 0.4 of a point.
         Assert.Equal("one session spent 0.4 points in 15 minutes (cold), besides one cold reload of 1000K tokens in a turn you started, not counted",
             resumed.Summary);
-        Assert.Equal(59_000, resumed.Spent!.Spent.Written);
 
         // A compaction started beside the reload that came back first (Deskbar task ee8fa37d): its session was idle all the same.
         var compaction = Typed("compaction", 6, 0, 320_000);
@@ -113,18 +112,42 @@ public sealed class UsageAlarmTests
     }
 
     // Report #188: the rate can come from the window before and be far off this one's, so the words say so, and the trip
-    // carries what it counted for the digest to price again.
+    // carries it for the digest and the audit to count at.
     [Fact]
-    public void A_burn_at_the_rate_of_the_window_before_says_so_and_its_trip_carries_the_spend()
+    public void A_burn_at_the_rate_of_the_window_before_says_so_and_its_trip_carries_the_rate()
     {
-        var before = UsageReckoning.RateFor(Maybe<ReckoningRate>.None, Maybe.From(new ReckoningRate(0.51m, "learned over 40 min and 9 points")));
+        var before = UsageReckoning.RateFor(Maybe<ReckoningRate>.None, Maybe.From(new ReckoningRate(2.1m, "learned over 40 min and 9 points")));
         var burn = Of(UsageAlarm.Check(Input(Morning()) with { Rate = before }, null), UsageSignal.FastBurn);
 
         Assert.EndsWith(", at the rate of the window before", burn.Summary);
         var trip = UsageAlarm.TripOf(burn, At);
-        Assert.Equal(before, trip.Spent!.Rate);
-        Assert.Equal(3_200_000, trip.Spent.Spent.Written);
-        Assert.Contains("at $0.51 a point (learned in the window before), so the digest's points", UsageInvestigations.FurtherTrip(trip, TimeZoneInfo.Utc));
+        Assert.Equal(before, trip.Rate);
+        Assert.EndsWith(" Counted at $2.10 a point (learned in the window before).", UsageInvestigations.FurtherTrip(trip, TimeZoneInfo.Utc));
+    }
+
+    // Report #201: a rate under the default counts another computer's points against this one's dollars, so the alarm
+    // counts at the default and says so; a rate above it is this window's own and stays.
+    [Fact]
+    public void A_rate_under_the_default_is_raised_to_it()
+    {
+        AlarmCheck Burn(decimal rate) =>
+            Of(UsageAlarm.Check(Input(Morning()) with { Rate = new(rate, "learned over 180 min and 85 points") }, null), UsageSignal.FastBurn);
+
+        Assert.Equal("21.7 points in 15 minutes, at the default rate", Burn(0.51m).Summary);
+        Assert.Equal(UsageReckoning.Floored, Burn(0.51m).Rate!.Source);
+        Assert.Equal(25.60 / 3, Burn(3m).Value, 3);
+    }
+
+    // A session whose transcripts sit in two project folders lists each call twice; it spent them once.
+    [Fact]
+    public void A_call_listed_twice_counts_once()
+    {
+        DigestCall[] calls = [.. Wake("twice", "limit-resume", At.AddMinutes(-10), 400_000, 2), .. Wake("twice", "limit-resume", At.AddMinutes(-9), 100_000, 0)];
+        DigestCall[] once = [.. calls.DistinctBy(c => c.Call.Key)];
+        AlarmCheck Check(UsageSignal signal, DigestCall[] list) => Of(UsageAlarm.Check(Input(list), null), signal);
+
+        Assert.Equal(Check(UsageSignal.Runaway, once).Value, Check(UsageSignal.Runaway, [.. once, .. once]).Value);
+        Assert.Equal(Check(UsageSignal.EmptyWakes, once).Summary, Check(UsageSignal.EmptyWakes, [.. once, .. once]).Summary);
     }
 
     // Deskbar task 45dfd9b3: the storm holds only Deskbar's own roads, so it counts only reloads in turns Deskbar woke.

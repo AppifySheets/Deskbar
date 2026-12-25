@@ -173,6 +173,29 @@ public static class UsageReckoning
     /// <summary>Whether a rate is high enough to reckon with (see <see cref="MinRate"/>).</summary>
     public static bool Plausible(ReckoningRate rate) => rate.DollarsPerPoint >= MinRate;
 
+    /// <summary>The source of a rate <see cref="Counting"/> raised to the default.</summary>
+    public const string Floored = "the default: this window's own rate is lower, so something else spent from it too";
+
+    /// <summary>
+    /// The rate spending is SHOWN and judged at: the usage alarm's points, its task's title, the digest and the audit under
+    /// it (Deskbar-reports #201). It is the reckoning's rate, never below the default.
+    /// </summary>
+    /// <remarks>
+    /// The estimate and the pace keep the learned rate as it is, because they predict the meter, and other computers move
+    /// the meter too. What a session here spent is another question: use elsewhere only pulls a learned rate down (MinRate's
+    /// remarks), and each dollar here then reads as several points. Measured on IT-PC094 over 42 windows, 2026-12-12 to
+    /// 12-25: busy windows it had mostly to itself taught $1.90 to $3 a point, while one shared with another computer
+    /// taught $0.51 (85 points on $44), so 6.8 points in an alarm could be under 3 on the meter.
+    /// </remarks>
+    public static ReckoningRate Counting(ReckoningRate rate) =>
+        rate.DollarsPerPoint < Default.DollarsPerPoint ? new(Default.DollarsPerPoint, Floored) : rate;
+
+    /// <summary>What calls cost in points at a rate: their dollars without cache reads (UsageSpend.Units) over it.</summary>
+    public static double PointsOf(IEnumerable<UsageCall> calls, ReckoningRate rate) => PointsOf(UsageSpend.Of(calls).Units, rate);
+
+    /// <summary>A rate in words: "$2.10 a point (learned over 52 min and 9 points)".</summary>
+    public static string Words(ReckoningRate rate) => $"{Dollars(rate.DollarsPerPoint)} a point ({rate.Source})";
+
     /// <summary>How long the five-hour window is: a window's start is its reset less this.</summary>
     public static readonly TimeSpan Window = TimeSpan.FromHours(5);
 
@@ -386,7 +409,8 @@ public static class UsageReckoning
     // one point anyway).
     static double Points(UsageWindow window) => Math.Round(window.Utilization * 100, 2);
 
-    static double PointsOf(decimal units, ReckoningRate rate) =>
+    /// <summary>The points an amount of the reckoning's unit makes at a rate.</summary>
+    public static double PointsOf(decimal units, ReckoningRate rate) =>
         rate.DollarsPerPoint <= 0m ? 0 : (double)(units / rate.DollarsPerPoint);
 
     static string Dollars(decimal dollars) => "$" + dollars.ToString("0.00", CultureInfo.InvariantCulture);

@@ -18,33 +18,22 @@ namespace Deskbar.Core.Tasks;
 // call's cause from the wake ledger (WakeLedger.Attribute over the turn starts ClaudeTurns reads), labels each session
 // by its task, and hands it all here.
 //
-// POINTS. The window's own unit is a percent of it (a "point"); what a call costs is in dollars at API prices. k, the
-// dollars per point, belongs to the pacing design's dead reckoning (pacing step 2), which is not built yet. Until it is,
-// the digest works k out itself when the reading is high enough to make it meaningful: this machine's spend since the
-// window began over the points the reading says are used. That is high when claude.ai or another computer spent from the
-// same window (the "spent elsewhere" signal is the one that sees it), and the digest says it is an estimate. Below
-// EstimateFrom it shows dollars only.
+// POINTS. The window's own unit is a percent of it (a "point"); what a call costs is in dollars at API prices. A point here
+// is dollars without cache reads at one rate (UsageReckoning.Counting): the rate the trip was counted at, which the audit
+// under the digest takes too, so the alarm, its task's title and both comments give one figure for one spend (reports
+// #159, #188 and #201). The dollars shown beside the points include the cache reads.
 
 /// <summary>
 /// What started an investigation: a burst signal that tripped, when, and its numbers in words ("18 points in 15
-/// minutes"). The usage alarm (the design's section 2, a later step) will make these; until then `usage investigate`
-/// makes one by hand, with the signal <see cref="UsageTrip.Manual"/>. <paramref name="Spent"/> is what the summary's points
-/// were counted from, for the signals that measure a stretch of spending; none for the others and for a trip by hand.
+/// minutes"). The usage alarm makes these, and `usage investigate` makes one by hand, with the signal
+/// <see cref="UsageTrip.Manual"/>. <paramref name="Rate"/> is the rate the summary's points were counted at, which the
+/// digest and the audit take over; none for a trip by hand, whose digest takes the audit's.
 /// </summary>
-public sealed record UsageTrip(DateTimeOffset At, string Signal, string Summary, AlarmSpend? Spent = null)
+public sealed record UsageTrip(DateTimeOffset At, string Signal, string Summary, ReckoningRate? Rate = null)
 {
     /// <summary>The signal of a trip made by hand with `usage investigate`.</summary>
     public const string Manual = "manual";
 }
-
-/// <summary>
-/// The calls behind a trip's points, summed, and the rate the alarm priced them at. The alarm and the digest do not count
-/// points alike: the alarm takes dollars without cache reads at the reckoning's rate, which it needs to agree with the
-/// estimate it runs beside, and the digest takes cache writes at the audit's rate, which the audit under it uses (report
-/// #159). With this the digest can price the very calls the trip counted and say why its figure is another one (report
-/// #188: 6.4 points in the trip, 3.9 in its digest, and nothing to say they were the same spend).
-/// </summary>
-public sealed record AlarmSpend(UsageSpend Spent, ReckoningRate Rate);
 
 /// <summary>
 /// One call of a session, with the name of the road that woke the turn it belongs to (WakeLedger.CauseName: "limit-resume",
@@ -61,25 +50,21 @@ public sealed record DigestSession(string SessionId, string Label, string Transc
 /// <summary>
 /// Everything the digest is made of. <paramref name="BurstFrom"/> to <paramref name="At"/> is the burst the tables look at;
 /// <paramref name="Calls"/> may reach back to the window's start, which only the window's own line uses.
-/// <paramref name="DollarsPerPoint"/> is the pacing design's k when it is known; none lets the digest estimate it.
+/// <paramref name="Rate"/> is what every point here is counted at: the trip's own rate, else the audit's.
 /// <paramref name="SpentElsewhere"/> is the points the reading rose beyond this machine's transcripts, when the alarm measured it.
-/// <paramref name="PointsPerMillion"/> is the usage audit's rate for the same window (UsageAudit.RateOf), when the audit is
-/// posted beside the digest: then the digest's points are cache writes at that rate, the audit's own, so the two comments
-/// agree on every point and on which wakes were empty (report #159, Deskbar task a133662d). None: points come from k.
 /// </summary>
 public sealed record DigestInput(
     DateTimeOffset At,
     DateTimeOffset BurstFrom,
     UsageWindow? FiveHour,
-    Maybe<decimal> DollarsPerPoint,
+    ReckoningRate Rate,
     IReadOnlyList<UsageTrip> Trips,
     IReadOnlyList<DigestSession> Sessions,
     IReadOnlyList<DigestCall> Calls,
-    Maybe<double> SpentElsewhere,
-    Maybe<double> PointsPerMillion = default);
+    Maybe<double> SpentElsewhere);
 
 /// <summary>One row of the table by cause: how many sessions, calls and dollars the road's wakes spent in the burst.</summary>
-public sealed record DigestCauseRow(string Cause, int Sessions, int Calls, decimal Dollars, double Share, long Written = 0);
+public sealed record DigestCauseRow(string Cause, int Sessions, int Calls, decimal Dollars, double Share, double Points);
 
 /// <summary>
 /// One row of the top sessions: its label, the cause it spent most under, its calls, the cache its first call in the burst
@@ -88,11 +73,11 @@ public sealed record DigestCauseRow(string Cause, int Sessions, int Calls, decim
 /// </summary>
 public sealed record DigestSessionRow(
     string SessionId, string Label, string Cause, int Calls, long FirstWritten, decimal FirstDollars, decimal Dollars, string Transcript,
-    long Written = 0);
+    double FirstPoints, double Points);
 
 /// <summary>One wake of Deskbar's own that ended within <see cref="UsageDigest.EmptyWakeCalls"/> calls and still cost a point or more.</summary>
 public sealed record DigestEmptyWake(string SessionId, string Label, string Cause, DateTimeOffset WokenAt, int Calls, decimal Dollars,
-    double Points = 0);
+    double Points);
 
 public static class UsageDigest
 {
@@ -116,9 +101,6 @@ public static class UsageDigest
     /// wakes would otherwise all look empty, having made one or two calls by the moment of the trip.
     /// </summary>
     public static readonly TimeSpan StillWorking = TimeSpan.FromMinutes(2);
-
-    /// <summary>The share of the window the reading must show before k is estimated from it (see the header).</summary>
-    public const double EstimateFrom = 0.05;
 
     /// <summary>
     /// The causes that are Petre's own doing, never Deskbar's: a turn he typed, his click, his comment, his message to the
@@ -148,21 +130,7 @@ public static class UsageDigest
     public static IReadOnlyList<DigestCall> InBurst(DigestInput input) =>
         input.Calls.Where(c => c.Call.At >= input.BurstFrom && c.Call.At <= input.At).ToList();
 
-    /// <summary>
-    /// The dollars per point: the given k, or the window's spend on this machine over the points the reading shows used
-    /// (an estimate, see the header); none while the reading is missing, stale (the window reset since) or too low.
-    /// </summary>
-    public static Maybe<(decimal Dollars, bool Estimated)> DollarsPerPoint(DigestInput input) =>
-        input.DollarsPerPoint.HasValue
-            ? Maybe.From((input.DollarsPerPoint.Value, false))
-            : input.FiveHour is { } window && !window.ResetBy(input.At) && window.Utilization >= EstimateFrom
-              && WindowDollars(input, window) is var spent && spent > 0
-                ? Maybe.From((spent / (decimal)(window.Utilization * 100), true))
-                : Maybe<(decimal, bool)>.None;
-
-    // What this machine spent since the window began, up to the digest's moment.
-    static decimal WindowDollars(DigestInput input, UsageWindow window) => WindowCalls(input, window).Sum(c => c.Call.Dollars);
-
+    // What this machine called since the window began, up to the digest's moment.
     static IReadOnlyList<DigestCall> WindowCalls(DigestInput input, UsageWindow window) =>
         input.Calls.Where(c => c.Call.At >= window.ResetsAt - Window && c.Call.At <= input.At).ToList();
 
@@ -173,7 +141,7 @@ public static class UsageDigest
         var total = burst.Sum(c => c.Call.Dollars);
         return burst.GroupBy(c => c.Cause)
             .Select(g => new DigestCauseRow(g.Key, g.Select(c => c.SessionId).Distinct().Count(), g.Count(),
-                g.Sum(c => c.Call.Dollars), total == 0 ? 0 : (double)(g.Sum(c => c.Call.Dollars) / total), g.Sum(c => c.Call.Written)))
+                g.Sum(c => c.Call.Dollars), total == 0 ? 0 : (double)(g.Sum(c => c.Call.Dollars) / total), PointsOf(input, g)))
             .OrderByDescending(row => row.Dollars).ThenBy(row => row.Cause, StringComparer.Ordinal)
             .ToList();
     }
@@ -192,7 +160,8 @@ public static class UsageDigest
                 var main = calls.GroupBy(c => c.Cause).OrderByDescending(byCause => byCause.Sum(c => c.Call.Dollars)).First().Key;
                 var session = meta.GetValueOrDefault(g.Key);
                 return new DigestSessionRow(g.Key, session?.Label ?? Short(g.Key), main, calls.Count, first.Map(c => c.Written).GetValueOrDefault(0), first.Map(c => c.Dollars).GetValueOrDefault(0),
-                    calls.Sum(c => c.Call.Dollars), session?.Transcript ?? "", calls.Sum(c => c.Call.Written));
+                    calls.Sum(c => c.Call.Dollars), session?.Transcript ?? "",
+                    first.Map(c => UsageReckoning.PointsOf([c], input.Rate)).GetValueOrDefault(0), PointsOf(input, calls));
             })
             .OrderByDescending(row => row.Dollars).ThenBy(row => row.SessionId, StringComparer.Ordinal)
             .Take(TopSessions)
@@ -215,28 +184,19 @@ public static class UsageDigest
     /// <summary>The calls a turn-end follow-up makes when it does something (a command and the reply after it): see IsEmpty.</summary>
     public const int FollowUpWork = 2;
 
-    /// <summary>
-    /// What calls cost in points: cache writes at the audit's rate when the digest has it (the input's PointsPerMillion),
-    /// else dollars over k, else none (k unknown and no rate).
-    /// </summary>
-    public static Maybe<double> PointsOf(DigestInput input, IEnumerable<DigestCall> calls)
-    {
-        var list = calls.ToList();
-        return input.PointsPerMillion.HasValue
-            ? Maybe.From(list.Sum(c => c.Call.Written) / 1_000_000.0 * input.PointsPerMillion.Value)
-            : DollarsPerPoint(input).Map(k => (double)(list.Sum(c => c.Call.Dollars) / k.Dollars));
-    }
+    /// <summary>What calls cost in points, at the input's rate.</summary>
+    public static double PointsOf(DigestInput input, IEnumerable<DigestCall> calls) =>
+        UsageReckoning.PointsOf(calls.Select(c => c.Call), input.Rate);
 
     /// <summary>
     /// The wakes of Deskbar's own in the burst that the empty-wake rule (<see cref="IsEmpty"/>) calls empty, the costliest
-    /// first. Points as <see cref="PointsOf"/> counts them; with neither a rate nor k, a dollar stands for a point.
+    /// first.
     /// Deskbar's own means the audit's side (UsageAudit.SideOf), so the manager's relay of the user's words is the user's
     /// in both comments.
     /// </summary>
     public static IReadOnlyList<DigestEmptyWake> EmptyWakes(DigestInput input)
     {
         var labels = input.Sessions.ToDictionary(s => s.SessionId, s => s.Label, StringComparer.Ordinal);
-        double Points(IReadOnlyList<DigestCall> calls) => PointsOf(input, calls).GetValueOrDefault((double)calls.Sum(c => c.Call.Dollars));
         // A wake's calls are taken from the whole list, not the burst's: one that began before the burst and went on into
         // it made more calls than the burst shows.
         return input.Calls
@@ -245,7 +205,7 @@ public static class UsageDigest
             .GroupBy(c => (c.SessionId, WokenAt: c.WokenAt.Value))
             .Where(g => g.Key.WokenAt >= input.BurstFrom && g.Key.WokenAt <= input.At)
             .Select(g => (Wake: g.Key, Calls: g.ToList()))
-            .Select(w => (w.Wake, w.Calls, Points: Points(w.Calls)))
+            .Select(w => (w.Wake, w.Calls, Points: PointsOf(input, w.Calls)))
             .Where(w => IsEmpty(w.Calls.Count, w.Points, w.Calls.Count(c => c.FollowUp), w.Calls.Max(c => c.Call.At), input.At))
             .Select(w => new DigestEmptyWake(w.Wake.SessionId, labels.GetValueOrDefault(w.Wake.SessionId) ?? Short(w.Wake.SessionId),
                 w.Calls[0].Cause, w.Wake.WokenAt, w.Calls.Count, w.Calls.Sum(c => c.Call.Dollars), w.Points))
@@ -260,18 +220,9 @@ public static class UsageDigest
     /// </summary>
     public static string Markdown(DigestInput input, TimeZoneInfo zone)
     {
-        var k = DollarsPerPoint(input);
-        // Dollars, and the points beside them: cache writes at the audit's rate when the digest has it (so the audit posted
-        // beside it shows the same points, report #159), else dollars over k, else none.
-        string Money(decimal dollars, long written) =>
-            input.PointsPerMillion.Match(
-                rate => $"${dollars:0.00} ({written / 1_000_000.0 * rate:0.0} pt)",
-                () => k.Match(found => $"${dollars:0.00} ({(double)(dollars / found.Dollars):0.0} pt)", () => $"${dollars:0.00}"));
-        string Spent(IReadOnlyCollection<DigestCall> calls) => Money(calls.Sum(c => c.Call.Dollars), calls.Sum(c => c.Call.Written));
-        // An empty wake's worth: its dollars and the points the rule judged it by, the points only when they are known at all
-        // (with neither rate nor k a dollar stood in for a point, which is no point to show).
-        string Worth(decimal dollars, double points) =>
-            input.PointsPerMillion.HasValue || k.HasValue ? $"${dollars:0.00} ({points:0.0} pt)" : $"${dollars:0.00}";
+        // Dollars with the cache reads in them, and the points beside them.
+        string Money(decimal dollars, double points) => $"${dollars:0.00} ({points:0.0} pt)";
+        string Spent(IReadOnlyCollection<DigestCall> calls) => Money(calls.Sum(c => c.Call.Dollars), PointsOf(input, calls));
         string Time(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, zone).ToString("HH:mm", CultureInfo.InvariantCulture);
 
         var burst = InBurst(input);
@@ -289,21 +240,17 @@ public static class UsageDigest
             ? $"Window: {Time(window.ResetsAt - Window)} to {Time(window.ResetsAt)}, {window.Percent}% used as read at {Time(window.ReadAt)}, "
               + $"{Spent(WindowCalls(input, window))} spent on this machine since it began."
             : "Window: no current reading of the five-hour window.");
-        text.AppendLine(input.PointsPerMillion.HasValue
-            ? $"Points: cache writes at {input.PointsPerMillion.Value:0.0} per million tokens, the rate the usage audit below counts in, so both agree."
-            : k.Match(
-            found => found.Estimated
-                ? $"k: about ${found.Dollars:0.00} per point, estimated as this machine's spend over the reading (high if anything else spent from the window)."
-                : $"k: ${found.Dollars:0.00} per point.",
-            () => "k: not known yet (the reading is missing or under 5%), so amounts are in dollars only."));
+        text.AppendLine($"Points: dollars without cache reads, at {UsageReckoning.Words(input.Rate)}. The alarm and the usage audit below count at the same rate.");
         text.AppendLine();
 
         text.AppendLine("Trips:");
         input.Trips.ToList().ForEach(trip =>
         {
             text.AppendLine($"- {Time(trip.At)} {trip.Signal}: {trip.Summary}");
-            Repriced(input, trip).Tap(line => text.AppendLine($"  {line}"));
         });
+        // The alarm measures fifteen minutes at most for a stretch of spending and leaves a typed resume's reload out, so a
+        // session's total in the tables is rightly the larger one; unsaid, it reads as a third price for one spend.
+        text.AppendLine($"The tables below cover {Time(input.BurstFrom)} to {Time(input.At)} and every call in it, so they can show more than a trip's own stretch.");
         text.AppendLine();
 
         text.AppendLine($"Burst {Time(input.BurstFrom)} to {Time(input.At)}: {burst.Count} calls by "
@@ -314,7 +261,7 @@ public static class UsageDigest
             text.AppendLine("| Woken by | Sessions | Calls | Spent | Share |");
             text.AppendLine("|---|--:|--:|--:|--:|");
             causes.ToList().ForEach(row =>
-                text.AppendLine($"| {row.Cause} | {row.Sessions} | {row.Calls} | {Money(row.Dollars, row.Written)} | {row.Share * 100:0}% |"));
+                text.AppendLine($"| {row.Cause} | {row.Sessions} | {row.Calls} | {Money(row.Dollars, row.Points)} | {row.Share * 100:0}% |"));
             text.AppendLine();
         }
 
@@ -325,7 +272,7 @@ public static class UsageDigest
             text.AppendLine("| Session | Woken by | Calls | First call wrote | Spent | Transcript |");
             text.AppendLine("|---|---|--:|--:|--:|---|");
             top.ToList().ForEach(row => text.AppendLine(
-                $"| {Cell(row.Label)} | {row.Cause} | {row.Calls} | {Tokens(row.FirstWritten)} ({Money(row.FirstDollars, row.FirstWritten)}) | {Money(row.Dollars, row.Written)} | `{Cell(row.Transcript)}` |"));
+                $"| {Cell(row.Label)} | {row.Cause} | {row.Calls} | {Tokens(row.FirstWritten)} ({Money(row.FirstDollars, row.FirstPoints)}) | {Money(row.Dollars, row.Points)} | `{Cell(row.Transcript)}` |"));
             text.AppendLine();
         }
 
@@ -337,32 +284,13 @@ public static class UsageDigest
         if (compactions.Count > 0) text.AppendLine($"Compactions' own calls: {compactions.Count}, {Spent(compactions)}.");
         text.AppendLine(empty.Count == 0
             ? $"Empty wakes (Deskbar's own, {EmptyWakeCalls} calls or fewer, a point or more): none."
-            : $"Empty wakes (Deskbar's own, {EmptyWakeCalls} calls or fewer, a point or more): {empty.Count}, {Worth(empty.Sum(w => w.Dollars), empty.Sum(w => w.Points))}.");
+            : $"Empty wakes (Deskbar's own, {EmptyWakeCalls} calls or fewer, a point or more): {empty.Count}, {Money(empty.Sum(w => w.Dollars), empty.Sum(w => w.Points))}.");
         empty.Take(TopSessions).ToList().ForEach(w =>
-            text.AppendLine($"- {Time(w.WokenAt)} {w.Cause} woke {Cell(w.Label)}: {w.Calls} calls, {Worth(w.Dollars, w.Points)}"));
+            text.AppendLine($"- {Time(w.WokenAt)} {w.Cause} woke {Cell(w.Label)}: {w.Calls} calls, {Money(w.Dollars, w.Points)}"));
         text.Append(input.SpentElsewhere.Match(
             points => $"Spent elsewhere: the reading rose {points:0.0} points beyond what this machine's transcripts explain.",
             () => "Spent elsewhere: not measured."));
         return text.ToString();
-    }
-
-    /// <summary>
-    /// The line under a trip whose points this digest counts differently: the same calls at the digest's own rate, and what
-    /// the alarm priced them at (<see cref="AlarmSpend"/>). None when the trip carries no spend, when the digest has no
-    /// points at all, or when both figures read the same.
-    /// </summary>
-    static Maybe<string> Repriced(DigestInput input, UsageTrip trip)
-    {
-        if (trip.Spent is not { Rate.DollarsPerPoint: > 0m } counted) return Maybe<string>.None;
-        string Shown(double points) => points.ToString("0.0", CultureInfo.InvariantCulture);
-        var alarm = Shown((double)(counted.Spent.Units / counted.Rate.DollarsPerPoint));
-        // The digest's two ways of counting, as PointsOf has them.
-        var here = input.PointsPerMillion.HasValue
-            ? Maybe.From(UsageAudit.PointsOf(counted.Spent.Written, input.PointsPerMillion.Value))
-            : DollarsPerPoint(input).Map(k => (double)(counted.Spent.Dollars / k.Dollars));
-        return here.Map(Shown).Where(points => points != alarm)
-            .Map(points => $"The same calls are {points} points at this digest's rate. The alarm's {alarm} counts dollars without cache reads, at "
-                + $"${counted.Rate.DollarsPerPoint.ToString("0.00", CultureInfo.InvariantCulture)} a point ({counted.Rate.Source}).");
     }
 
     // "412K", "1.2M": a token count a person can read at a glance.

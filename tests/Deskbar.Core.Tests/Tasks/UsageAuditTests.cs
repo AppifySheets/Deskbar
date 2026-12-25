@@ -47,7 +47,7 @@ public sealed class UsageAuditTests
                 // Before the ledger: 100K typed, which is "unknown".
                 Call("d1", At(16, 10), 100_000, WakeLedger.Typed),
                 // A reserve resume at 19:10 that reloads 300K cold and stops after two more calls: not compacted, and
-                // nothing to do. 300K is 2.91 points.
+                // nothing to do. 300K is 2.03 points.
                 Call("a1", At(19, 10), 300_000, "reserve-resume", At(19, 10)),
                 Call("a1", At(19, 11), 0, "reserve-resume", At(19, 10)),
                 Call("a1", At(19, 12), 0, "reserve-resume", At(19, 10)),
@@ -82,11 +82,17 @@ public sealed class UsageAuditTests
             ],
             Maybe.From(LedgerFrom));
 
+    // What the fixture's cache writes cost: $8 a million at Opus 5.5's 1-hour price (plain input is $4), over the default rate.
+    static double Points(long written, long input = 0) =>
+        UsageReckoning.PointsOf((written * 8m + input * 4m) / 1_000_000m, UsageReckoning.Default);
+
     [Fact]
-    public void Points_are_cache_writes_at_the_fit()
+    public void Points_are_dollars_without_cache_reads_at_the_rate()
     {
-        Assert.Equal(9.7, UsageAudit.PointsOf(1_000_000), 6);
-        Assert.Equal(2.91, UsageAudit.PointsOf(300_000), 6);
+        var read = Call("a1", At(19, 0), 300_000, "typed") is var made ? made with { Call = made.Call with { Read = 5_000_000 } } : made;
+        var report = UsageAudit.Build(Evening() with { Calls = [read] });
+
+        Assert.Equal(2.40 / 1.18, report.Explained, 6);
     }
 
     [Fact]
@@ -117,8 +123,8 @@ public sealed class UsageAuditTests
         var report = UsageAudit.Build(Evening());
 
         // Yours: the comment's 500K. Unknown: the pre-ledger 100K. Deskbar's: everything else.
-        Assert.Equal(UsageAudit.PointsOf(500_000), report.PointsOf(AuditSide.Yours), 6);
-        Assert.Equal(UsageAudit.PointsOf(100_000), report.PointsOf(AuditSide.Unknown), 6);
+        Assert.Equal(Points(500_000), report.PointsOf(AuditSide.Yours), 6);
+        Assert.Equal(Points(100_000), report.PointsOf(AuditSide.Unknown), 6);
         Assert.Equal(report.Explained - report.PointsOf(AuditSide.Yours) - report.PointsOf(AuditSide.Unknown),
             report.PointsOf(AuditSide.Deskbar), 6);
         Assert.Equal(AuditSide.Deskbar, UsageAudit.SideOf(UsageAudit.KeepWarm));
@@ -200,9 +206,9 @@ public sealed class UsageAuditTests
             Calls =
             [
                 .. evening.Calls,
-                // A watch nudge at 17:30 that writes 110K over two calls and stops: nothing to do, and no other suspect.
+                // A watch nudge at 17:30 that writes 170K over two calls and stops: nothing to do, and no other suspect.
                 Call("b1", At(17, 30), 110_000, "watch-nudge", At(17, 30)),
-                Call("b1", At(17, 31), 0, "watch-nudge", At(17, 30)),
+                Call("b1", At(17, 31), 60_000, "watch-nudge", At(17, 30)),
             ],
         };
 
@@ -217,17 +223,18 @@ public sealed class UsageAuditTests
         var report = UsageAudit.Build(Evening());
 
         // Keep-warm's cost is its ping's own call (10K written), not the log's rounded "cost 0.1 points".
-        Assert.Equal(new AuditKeepWarm(1, 1, UsageAudit.PointsOf(10_000), 0), report.KeepWarm);
+        Assert.Equal(new AuditKeepWarm(1, 1, Points(10_000), 0), report.KeepWarm);
         Assert.Equal(1, report.Compaction.Count);
-        // The resume's first call after it (20K at 19:33), and apart from it the compaction's own call.
-        Assert.Equal(UsageAudit.PointsOf(20_000), report.Compaction.Points, 6);
-        Assert.Equal(new AuditOwnCalls(1, UsageAudit.PointsOf(180_000), 180_000, 1_000, 2_000), report.Compaction.Own);
-        Assert.Equal(UsageAudit.PointsOf(160_000), report.Compaction.Saved, 6);
+        // The resume's first call after it (20K at 19:33), and apart from it the compaction's own call
+        // ($1.44 written and $0.008 of plain input).
+        Assert.Equal(Points(20_000), report.Compaction.Points, 6);
+        Assert.Equal(new AuditOwnCalls(1, Points(180_000, 2_000), 180_000, 1_000, 2_000), report.Compaction.Own);
+        Assert.Equal(Points(160_000), report.Compaction.Saved, 6);
         // The meter first read 85% or more at 19:20; after it Deskbar's own spent the compaction and the busy resume
         // (180K + 20K + 50K) and you the comment (500K).
         Assert.Equal(At(19, 20), report.Pace.CrossedAt.Value);
-        Assert.Equal(UsageAudit.PointsOf(250_000), report.Pace.DeskbarPast, 6);
-        Assert.Equal(UsageAudit.PointsOf(500_000), report.Pace.YoursPast, 6);
+        Assert.Equal(Points(250_000, 2_000), report.Pace.DeskbarPast, 6);
+        Assert.Equal(Points(500_000), report.Pace.YoursPast, 6);
     }
 
     // Deskbar-reports #188: an automatic compaction is in the transcript only, so it is counted from there; the one Deskbar
@@ -275,7 +282,7 @@ public sealed class UsageAuditTests
 
         Assert.Equal(before.Avoidable, after.Avoidable);
         Assert.Equal(before.ByTask.Sum(r => r.Reloads), after.ByTask.Sum(r => r.Reloads));
-        Assert.Equal(UsageAudit.PointsOf(319_630), after.ByCause.Single(r => r.Cause == "watch-nudge").Points, 6);
+        Assert.Equal(Points(319_630, 2_000), after.ByCause.Single(r => r.Cause == "watch-nudge").Points, 6);
         Assert.Equal(2, after.Compaction.Own!.Count);
     }
 
@@ -285,7 +292,7 @@ public sealed class UsageAuditTests
         var text = UsageAudit.Markdown(UsageAudit.Build(Evening()), "Usage audit 12-01 16:00 to 21:00", TimeZoneInfo.Utc);
 
         Assert.StartsWith("Usage audit 12-01 16:00 to 21:00 (last read 95%).", text);
-        Assert.Contains("9.7 points per million", text);
+        Assert.Contains("at $1.18 a point (the default)", text);
         Assert.Contains("the meter rose 95.0, so", text);
         Assert.Contains("| Deskbar's own |", text);
         Assert.Contains("| Unknown (before the wake ledger) |", text);
@@ -294,10 +301,10 @@ public sealed class UsageAuditTests
         Assert.Contains("1 large reload not compacted first", text);
         // a1's reserve resume is listed as the reload it was, not a second time as a wake with nothing to do.
         Assert.DoesNotContain("19:10 reserve-resume woke aaaaaaaa", text);
-        // The ping's own call, 10K written: 0.097 points, to two decimals.
-        Assert.Contains("Keep-warm: 1 ping to 1 task, 0.10 points; 1 cold reload it should have caught (above).", text);
+        // The ping's own call, 10K written: 0.068 points, to two decimals.
+        Assert.Contains("Keep-warm: 1 ping to 1 task, 0.07 points; 1 cold reload it should have caught (above).", text);
         Assert.Contains("Compaction: 1 before a resume", text);
-        Assert.Contains("The compactions' own calls (subagents' included), 1 in this range and counted above, cost 1.7 points: 180K written, 1K read from the cache and 2K sent uncached", text);
+        Assert.Contains("The compactions' own calls (subagents' included), 1 in this range and counted above, cost 1.2 points: 180K written, 1K read from the cache and 2K sent uncached", text);
         Assert.Contains("Pace: the meter read 85% or more from 19:20", text);
         Assert.DoesNotContain("—", text);
     }
@@ -313,9 +320,9 @@ public sealed class UsageAuditTests
         Assert.EndsWith("No calls on this machine in this range.", text);
     }
 
-    // REPORT #159. A watch-nudge wake writing 128K over three calls, beside 7M of the user's own work, in a whole window
-    // the meter read at 16%. At the fit's 9.7 the transcripts explain about 69 points, far above the meter, so the rate is
-    // scaled to it and the wake is worth about 0.29 of a point: not empty, in the audit and in the digest given its rate.
+    // REPORT #159. A watch-nudge wake writing 168K over three calls, beside 7M of the user's own work, in a whole window
+    // the meter read at 16%. At the default rate the transcripts explain about 49 points, far above the meter, so the rate is
+    // scaled to it and the wake is worth about 0.38 of a point: not empty, in the audit and in the digest given its rate.
     static AuditInput Nudged(IReadOnlyList<UsageEvent> events, int followUps = 0) =>
         new(From, To, true,
             [
@@ -324,7 +331,7 @@ public sealed class UsageAuditTests
             ],
             [
                 Call("w1", At(17, 0), 128_000, "watch-nudge", At(17, 0)),
-                Call("w1", At(17, 1), 0, "watch-nudge", At(17, 0)) with { FollowUp = followUps >= 2 },
+                Call("w1", At(17, 1), 40_000, "watch-nudge", At(17, 0)) with { FollowUp = followUps >= 2 },
                 Call("w1", At(17, 2), 0, "watch-nudge", At(17, 0)) with { FollowUp = followUps >= 1 },
                 .. Enumerable.Range(0, 7).Select(i => Call("d1", At(18, i), 1_000_000, "user-comment", At(18, 0))),
             ],
@@ -339,12 +346,12 @@ public sealed class UsageAuditTests
         var input = Nudged(Sixteen);
         var report = UsageAudit.Build(input);
 
-        Assert.Equal(UsageAudit.PointsPerMillion * 16 / UsageAudit.PointsOf(7_128_000), report.Rate, 6);
+        Assert.Equal(7.168m * 8m / 16m, report.Rate.DollarsPerPoint, 6);
         Assert.Equal(16, report.Explained, 6);
         Assert.DoesNotContain(report.Avoidable, a => a.Kind == AuditSuspect.NothingToDo);
-        var digest = new DigestInput(To, From, null, Maybe<decimal>.None, [], [], input.Calls, Maybe<double>.None, Maybe.From(report.Rate));
+        var digest = new DigestInput(To, From, null, report.Rate, [], [], input.Calls, Maybe<double>.None);
         Assert.Empty(UsageDigest.EmptyWakes(digest));
-        Assert.Contains("ran high and is scaled to the meter", UsageAudit.Markdown(report, "Usage audit", TimeZoneInfo.Utc));
+        Assert.Contains("a point (scaled to the meter over this range). The default $1.18 would explain 48.6 here against a meter rise of 16.0.", UsageAudit.Markdown(report, "Usage audit", TimeZoneInfo.Utc));
     }
 
     // Calls after the range's last reading are not set against its rise: the meter has not seen them yet.
@@ -354,18 +361,18 @@ public sealed class UsageAuditTests
         var input = Nudged(Sixteen);
         var later = input with { Calls = [.. input.Calls, Call("d1", At(20, 0), 5_000_000, "user-comment", At(20, 0))] };
 
-        Assert.Equal(UsageAudit.Build(input).Rate, UsageAudit.Build(later).Rate, 9);
+        Assert.Equal(UsageAudit.Build(input).Rate, UsageAudit.Build(later).Rate);
     }
 
     // A meter above the sum is never scaled up to: the gap may be another computer's.
     [Fact]
     public void A_fit_that_runs_low_keeps_its_rate()
     {
-        Assert.Equal(UsageAudit.PointsPerMillion, UsageAudit.Build(Evening()).Rate);
-        Assert.Equal(UsageAudit.PointsPerMillion, UsageAudit.Build(Nudged([])).Rate);
+        Assert.Equal(UsageReckoning.Default, UsageAudit.Build(Evening()).Rate);
+        Assert.Equal(UsageReckoning.Default, UsageAudit.Build(Nudged([])).Rate);
     }
 
-    // Unscaled (no reading), the same wake is 1.24 points and empty in both comments; with a turn-end follow-up that
+    // Unscaled (no reading), the same wake is 1.14 points and empty in both comments; with a turn-end follow-up that
     // worked (two calls), in neither; one that only stopped (one call) changes nothing.
     [Theory]
     [InlineData(0, true)]
@@ -375,7 +382,7 @@ public sealed class UsageAuditTests
     {
         var input = Nudged([], followUps);
         var report = UsageAudit.Build(input);
-        var digest = new DigestInput(To, From, null, Maybe<decimal>.None, [], [], input.Calls, Maybe<double>.None, Maybe.From(report.Rate));
+        var digest = new DigestInput(To, From, null, report.Rate, [], [], input.Calls, Maybe<double>.None);
 
         Assert.Equal(empty, report.Avoidable.Any(a => a.Kind == AuditSuspect.NothingToDo && a.SessionId == "w1"));
         Assert.Equal(empty, UsageDigest.EmptyWakes(digest).Any(w => w.SessionId == "w1"));
