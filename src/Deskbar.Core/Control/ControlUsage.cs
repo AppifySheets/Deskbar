@@ -886,9 +886,11 @@ public static class ControlUsage
                 "look into what holds the memory: Deskbar adds a task in the Deskbar workspace with a snapshot of the\n"
                 + "      programs holding most and which Claude session started each, and starts its memory investigator on\n"
                 + "      it, which frees what a session left idle or asks you. While one is open, a line goes on its task instead"),
-            new("memory", "processes [--session <session>]",
+            new("memory", "processes [<pid>|<name>] [--session <session>]",
                 "the memory snapshot taken now: memory in use, the programs holding most, the largest processes with their\n"
-                + "      command lines and which Claude session and task owns each. --session is accepted and ignored"),
+                + "      command lines and which Claude session and task owns each. With a process id: that process, what\n"
+                + "      started it and what runs under it; with a program's name: every process of it. --session is\n"
+                + "      accepted and ignored"),
             new("memory", "stop <pid> [--approved] --session <session>",
                 "for the memory investigator only: end that process and everything under it, if a Claude session started it\n"
                 + "      and it has no window. --approved is for a pid named in the investigator's question that the user replied to"),

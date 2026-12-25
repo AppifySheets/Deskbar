@@ -2817,7 +2817,7 @@ public partial class App : Application
                 // and the pipe's `memory investigate`, `memory processes` and `memory stop`.
                 MemoryInvestigatorFolder = Core.Tasks.MemoryInvestigator.FolderIn(AppPaths.NewStateDir),
                 MemoryInvestigate = note => memoryInvestigations?.Investigate(note) ?? Result.Failure<string>(ClaudeActionsNotReady),
-                MemoryProcesses = () => memoryInvestigations?.Processes() ?? Result.Failure<string>(ClaudeActionsNotReady),
+                MemoryProcesses = which => memoryInvestigations?.Processes(which) ?? Result.Failure<string>(ClaudeActionsNotReady),
                 MemoryStop = (pid, approved, session) => memoryInvestigations?.Stop(pid, approved, session) ?? Result.Failure<string>(ClaudeActionsNotReady),
                 // Step 2 of the project assistant design: there is no single manager to alert, so the investigation's task
                 // carries its finding, as it does on a machine with no manager (RemoteControl.Usage, RemoteControl.Memory).
@@ -3162,12 +3162,16 @@ public partial class App : Application
             ? configured
             : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
         // Every resume these sessions run (the keeper's, a comment's wake, a move back to this PC) that Claude Code refuses
-        // as untrusted writes the folder's yes again and retries once (TrustRetryingCli, task 528da72f); starts pass through.
+        // as untrusted writes the folder's yes again and retries once (TrustRetryingCli, task 528da72f). So does a start in the
+        // two investigators' own folders, which Deskbar makes itself (Deskbar-reports #200); every other start passes through.
         // Around it, a start's or resume's message too long for a command line goes through a file (LongMessageCli, Deskbar-reports #178).
         claudeSessions = new ClaudeSessions(tasks!, manager,
             new LongMessageCli(new TrustRetryingCli(new Deskbar.Windows.Claude.ClaudeCli(),
                     folder => Deskbar.Hosting.ClaudeTrustFile.Accept(Deskbar.Hosting.ClaudeTrustFile.DefaultPath, folder),
-                    ClickTrace.On ? ClickTrace.Write : null),
+                    ClickTrace.On ? ClickTrace.Write : null,
+                    // Exactly these two folders, not anything under them: both starts pass FolderIn's own text.
+                    own: folder => folder.Equals(Core.Tasks.MemoryInvestigator.FolderIn(AppPaths.NewStateDir), StringComparison.OrdinalIgnoreCase)
+                        || folder.Equals(Core.Tasks.UsageInvestigator.FolderIn(AppPaths.NewStateDir), StringComparison.OrdinalIgnoreCase)),
                 AppPaths.NewStateDir, ClickTrace.On ? ClickTrace.Write : null),
             new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher)),
             folder => (EditorFolder.Best(folder, manager.KnownWindows
@@ -3973,7 +3977,7 @@ public partial class App : Application
         memoryInvestigations = new MemoryInvestigationActions(manager, tasks!, claudeSessions, claudeActions,
             new Deskbar.Windows.Monitoring.ProcessMemory(), AppPaths.NewStateDir,
             Path.Combine(AppPaths.NewStateDir, ControlCommandLine.ShimName),
-            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), uiScheduler,
+            uiScheduler,
             trace: ClickTrace.On ? ClickTrace.Write : null);
         claudeSessions.MemoryTrips
             .ObserveOn(uiScheduler)

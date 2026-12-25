@@ -40,21 +40,31 @@ public static class MemoryInvestigator
     ];
 
     // What the session must never read, on top of ManagerSession.InvestigatorDisallowedTools: Claude Code's credentials and any .env file
-    // (spec section 3: the reads reach the user profile, so these two are denied by name).
-    static readonly IReadOnlyList<string> DeniedReads = ["Read(~/.claude/.credentials.json)", "Read(**/.env*)"];
+    // (spec section 3), wherever they are. THE LEADING "//" MATTERS: a rule path without it is taken from the session's own
+    // folder, so the `Read(**/.env*)` used until Deskbar-reports #200 covered only the investigator's empty folder and left
+    // every .env under the user profile readable. Probed 2026-12-25 on Claude Code 2.1.358 in dontAsk with these forms beside
+    // bare Read, Glob and Grep: the Read of such a file was refused, Grep refused it by name and skipped it in a folder
+    // search, Glob did not list it, and Bash was refused
+    // `cat` and `head` on it. So the Read rule covers them all.
+    static readonly IReadOnlyList<string> DeniedReads = ["Read(//**/.credentials.json)", "Read(//**/.env*)"];
 
     /// <summary>
     /// `claude --bg` for the investigator, run in its folder (section 3). As UsageInvestigator.StartArguments: the model by
     /// the setting, Remote Control held off, no MCP servers (--strict-mcp-config), permission mode dontAsk so anything not
-    /// listed is refused rather than asked. The allow list is the spec's: the shim verbs above, `claude agents --json`, and
-    /// Read, Glob and Grep on each of <paramref name="readRoots"/> (the user profile and the working folder of every Claude
-    /// session that owns a holder in the snapshot, known at the trip) and on <paramref name="ownFolder"/>, each in the path
-    /// form PicturesRule produces. Why reads at all: on 2026-12-05 the cause was found in a program's own logs, not in
-    /// Deskbar's. Editing, other Bash, the Agent tool and the web stay disallowed (the manager's list), plus the two
-    /// credentials reads, so its cost and reach stay bounded. A wake's resume is bare and keeps these limits.
+    /// listed is refused rather than asked. The allow list is the shim verbs above, `claude agents --json`, and Read, Glob
+    /// and Grep on any file. Why reads at all: on 2026-12-05 the cause was found in a program's own logs, not in Deskbar's.
+    /// Everything it may run only reads, apart from the shim's own verbs. Editing, other Bash, the Agent tool and the web
+    /// stay disallowed (the manager's list), plus the secrets in DeniedReads. A wake's resume is bare and keeps these limits.
     /// </summary>
-    public static IReadOnlyList<string> StartArguments(string model, string shimPath, IReadOnlyList<string> readRoots,
-        string ownFolder, string firstMessage)
+    // WHY READS ARE NOT KEPT TO FOLDERS (Deskbar-reports #200). They were, to the user profile and the holding sessions'
+    // folders, while the brief sends the session to "that program's own logs and cache folders", which are as often under
+    // ProgramData, Program Files or another drive. A Glob there was refused (reproduced 2026-12-25, Claude Code 2.1.358),
+    // so it could not look where it was told to. The profile it could always read is the most private part of the disk, so
+    // the folders kept little back; the manager reads any file the same way (ManagerSession.ReadRules).
+    //
+    // NO RULE FOR POWERSHELL, tasklist or wmic, which the same report asked for: a rule for PowerShell or wmic cannot be kept
+    // to reading. `memory processes <pid>|<name>` answers what such a query would (ProcessLook), and the brief says so.
+    public static IReadOnlyList<string> StartArguments(string model, string shimPath, string firstMessage)
     {
         var shim = shimPath.Replace('\\', '/');
         return
@@ -62,11 +72,7 @@ public static class MemoryInvestigator
             "--bg", "--model", model, "--settings", ClaudeStart.RemoteControlOff, $"--name={Name}", "--strict-mcp-config",
             "--permission-mode", "dontAsk",
             "--allowedTools",
-            // PicturesRule gives Read(<posix path>/**). Claude Code matches Glob and Grep against that Read rule; it accepts
-            // Glob(path) and Grep(path) rules but never matches them, so the two extra rules per root are harmless belt and
-            // braces kept from the plan, and the Read rule is what actually lets Glob and Grep search under the root.
-            .. readRoots.Append(ownFolder).Select(ManagerSession.PicturesRule)
-                .SelectMany(read => new[] { read, read.Replace("Read(", "Glob("), read.Replace("Read(", "Grep(") }),
+            "Read", "Glob", "Grep",
             .. Verbs.Select(verb => $"Bash({shim} {verb}:*)"),
             "Bash(claude agents --json)",
             "--disallowedTools", .. ManagerSession.InvestigatorDisallowedTools, .. DeniedReads,
@@ -100,9 +106,11 @@ public static class MemoryInvestigator
             $"1. Read the snapshot: Deskbar's first line on your task, with `{shim} task show {id}`. It is code, not a guess: memory now, "
             + "the programs holding most, the largest processes with their command lines, and which Claude session and task owns each.",
             "2. For each large holder decide: working (a build or test run of a live session) or idle and swollen. Use its command line and "
-            + "that program's own logs and cache folders (Read, Glob, Grep: a server's log folder under the user profile, the repository "
-            + "beside it), never a whole large file; read tails and search for what you need. `claude agents --json` lists the live Claude "
-            + "sessions, to tell a running session's process from one whose session is gone.",
+            + "that program's own logs and cache folders (Read, Glob and Grep work on any folder of this PC: a server's log folder under the user profile, "
+            + "the repository beside it), never a whole large file; read tails and search for what you need. "
+            + $"For more on one process, `{shim} memory processes <pid> --session <id>` shows its command line, what started it and what runs under it; "
+            + $"`{shim} memory processes <name> --session <id>` shows every process of that program. PowerShell, tasklist and wmic are refused, so do not try them. "
+            + "`claude agents --json` lists the live Claude sessions, to tell a running session's process from one whose session is gone.",
             "3. Stop what a session started and left idle: "
             + $"`{shim} memory stop <pid> --session <id>`. It refuses what it must not stop and says why. Then `{shim} memory processes --session <id>` "
             + "to see what came back and what memory is now.",

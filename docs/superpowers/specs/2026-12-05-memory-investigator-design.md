@@ -108,7 +108,8 @@ As the usage investigator (section 4 of its design), with these differences:
   on 2026-12-05 the cause was found in a program's own logs (`~/.serena/logs`) and its cache folder in the repository, not
   in Deskbar's. My call on their reach: the user profile, plus the working folder of every Claude session that owns a
   holder in the snapshot (known at the trip, so the start arguments can name them), with Claude Code's credentials file
-  and `.env` files denied. No editing, no other Bash, no Agent tool, no web.
+  and `.env` files denied. (Since 2026-12-25, Deskbar-reports #200, the reads reach any folder and the denied files are denied
+  everywhere; `memory processes <pid>|<name>` stands in for the process queries its mode refuses.) No editing, no other Bash, no Agent tool, no web.
 - The brief: read the snapshot; decide for each large holder whether it is working (a build, a test run of a live session)
   or idle and swollen; use logs and command lines to find why; stop what is session-started and idle with `memory stop`;
   run `memory processes` to confirm what came back; then one of the endings below.

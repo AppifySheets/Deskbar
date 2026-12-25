@@ -21,8 +21,7 @@ public sealed class MemoryInvestigatorTests
     static UsageTrip Trip(string signal, string summary = "96% in use") => new(t0, signal, summary);
 
     static IReadOnlyList<string> Args() =>
-        MemoryInvestigator.StartArguments("sonnet", @"C:\State\deskbar.cmd", [@"C:\Users\u", @"C:\repos\a"],
-            @"C:\State\memory-investigator", "the brief");
+        MemoryInvestigator.StartArguments("sonnet", @"C:\State\deskbar.cmd", "the brief");
 
     static IReadOnlyList<string> Between(IReadOnlyList<string> args, string from, string to) =>
         args.Skip(args.ToList().IndexOf(from) + 1).TakeWhile(a => a != to).ToList();
@@ -47,22 +46,19 @@ public sealed class MemoryInvestigatorTests
     }
 
     [Fact]
-    public void StartArguments_scope_reads_to_the_given_roots_and_deny_credentials()
+    public void StartArguments_read_any_folder_and_deny_secrets_everywhere()
     {
         var args = Args();
         var allowed = Between(args, "--allowedTools", "--disallowedTools");
         var disallowed = Between(args, "--disallowedTools", "--");
 
-        // Read, Glob and Grep per root, in the path form Claude Code matches (PicturesRule's).
-        var readRule = ManagerSession.PicturesRule(@"C:\Users\u");
-        Assert.Contains(readRule, allowed);
-        Assert.Contains(readRule.Replace("Read(", "Glob("), allowed);
-        Assert.Contains(readRule.Replace("Read(", "Grep("), allowed);
-        Assert.Contains(ManagerSession.PicturesRule(@"C:\repos\a").Replace("Read(", "Grep("), allowed);
-        // Its own folder is readable too.
-        Assert.Contains(ManagerSession.PicturesRule(@"C:\State\memory-investigator"), allowed);
-        Assert.Contains("Read(~/.claude/.credentials.json)", disallowed);
-        Assert.Contains("Read(**/.env*)", disallowed);
+        // Deskbar-reports #200: a Glob in a log folder outside the profile was refused, though the brief sends it there.
+        new[] { "Read", "Glob", "Grep" }.ToList().ForEach(tool => Assert.Contains(tool, allowed));
+        // Anchored with "//": without it a rule covers only the session's own empty folder.
+        Assert.Contains("Read(//**/.credentials.json)", disallowed);
+        Assert.Contains("Read(//**/.env*)", disallowed);
+        // Nothing that could do more than read is let in for looking at processes.
+        Assert.DoesNotContain(allowed, a => a.Contains("powershell", StringComparison.OrdinalIgnoreCase) || a.Contains("wmic", StringComparison.OrdinalIgnoreCase));
         ManagerSession.DisallowedTools.ToList().ForEach(tool => Assert.Contains(tool, disallowed));
     }
 
@@ -93,6 +89,9 @@ public sealed class MemoryInvestigatorTests
         Assert.Contains("task done --session <id>", brief);
         Assert.Contains("at most three numbered options", brief);
         Assert.Contains("never a whole large file", brief);
+        // How to look at one process, in place of the PowerShell query its mode refuses (Deskbar-reports #200).
+        Assert.Contains($"{Shim} memory processes <pid> --session <id>", brief);
+        Assert.Contains($"{Shim} memory processes <name> --session <id>", brief);
         Assert.Contains("never edit a file, touch git, change a setting", brief);
     }
 

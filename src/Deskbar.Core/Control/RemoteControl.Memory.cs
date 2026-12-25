@@ -9,7 +9,8 @@ namespace Deskbar.Core.Control;
 // A sibling of RemoteControl.Usage.cs, and it borrows that file's rules rather than repeating them.
 //
 //   memory investigate [<note>]                   a trip by hand: the snapshot on a new task, and an investigator session on it
-//   memory processes [--session <id>]             the snapshot taken now, as text (--session is accepted and ignored)
+//   memory processes [<pid>|<name>] [--session <id>]  the snapshot taken now, as text, or a closer look at one process
+//                                                 or program (ProcessLook); --session is accepted and ignored
 //   memory stop <pid> [--approved] --session <id> end a process tree the guard allows (MemoryStops.Check)
 //   memory alert <text>|- --session <id>          the investigator's one alert, which wakes the manager to put it to the user
 //   memory-investigator-model [<model>]           the investigator's model (sonnet until set)
@@ -28,12 +29,13 @@ public sealed partial class RemoteControl
         WithSessions(c => c.MemoryInvestigate(string.Join(' ', note).Trim())
             .Match(said => Success(new { memory = said }), ControlReply.Fail));
 
-    // `memory processes [--session <id>]`: the brief and the SessionStart line tell the investigator to pass --session to
-    // every memory command, so it is taken off and ignored here (the snapshot is the same whoever asks); anything else after
-    // it is a mistake and gets the usage line rather than being dropped.
+    // `memory processes [<pid>|<name>] [--session <id>]`: the brief and the SessionStart line tell the investigator to pass --session to
+    // every memory command, so it is taken off and ignored here (the snapshot is the same whoever asks); what is
+    // left is one process id or program name ("Memory Compression" has a space, so the words are joined), "" for the whole
+    // snapshot. A word that looks like an option is a mistake and gets the usage line rather than being searched for.
     ControlReply MemoryProcessesCommand(string[] rest) =>
-        SplitSession(rest) is (var extra, _) && extra.Length == 0
-            ? WithSessions(c => c.MemoryProcesses().Match(text => Said(text), ControlReply.Fail))
+        SplitSession(rest) is (var words, _) && !words.Any(word => word.StartsWith('-'))
+            ? WithSessions(c => c.MemoryProcesses(string.Join(' ', words).Trim()).Match(text => Said(text), ControlReply.Fail))
             : ControlReply.Fail(ControlUsage.LineFor("memory"));
 
     // The two checks `memory stop` and `memory alert` share, in the order the session reads their refusals: the folder

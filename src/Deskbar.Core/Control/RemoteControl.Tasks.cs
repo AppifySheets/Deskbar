@@ -2027,10 +2027,10 @@ public sealed record TaskSessionCommands(
     public Func<string, Result<string>> MemoryInvestigate { get; init; } = _ => Result.Failure<string>("The memory investigator is not available in this copy of Deskbar");
 
     /// <summary>
-    /// `memory processes`: the memory snapshot taken fresh (MemorySnapshot), as the text the investigator reads. An init
-    /// property for the same reason as Transcript; the default refuses.
+    /// `memory processes [<pid>|<name>]`: the memory snapshot taken fresh (MemorySnapshot) for "", else a closer look at that
+    /// process or program (ProcessLook), as the text the investigator reads. An init property for the same reason as Transcript; the default refuses.
     /// </summary>
-    public Func<Result<string>> MemoryProcesses { get; init; } = () => Result.Failure<string>("The memory investigator is not available in this copy of Deskbar");
+    public Func<string, Result<string>> MemoryProcesses { get; init; } = _ => Result.Failure<string>("The memory investigator is not available in this copy of Deskbar");
 
     /// <summary>
     /// `memory stop <pid> [--approved] --session <id>`: the process id, whether `--approved` was given, and the caller's

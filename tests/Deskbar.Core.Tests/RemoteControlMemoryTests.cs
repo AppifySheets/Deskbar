@@ -30,6 +30,7 @@ public sealed class RemoteControlMemoryTests
     readonly List<string> alerts = [];
     readonly List<WakeReason> alertReasons = [];
     int processed;
+    readonly List<string> looked = [];
 
     sealed class MemoryTaskStore : ITaskStore
     {
@@ -53,7 +54,7 @@ public sealed class RemoteControlMemoryTests
                     InvestigatorFolder = UsageDir,
                     MemoryInvestigatorFolder = MemoryDir,
                     MemoryInvestigate = note => { investigated.Add(note); return Result.Success("Task 1234 holds the investigation"); },
-                    MemoryProcesses = () => { processed++; return Result.Success("memory 96% in use"); },
+                    MemoryProcesses = which => { processed++; looked.Add(which); return Result.Success("memory 96% in use"); },
                     MemoryStop = (pid, approved, session) => { stops.Add((pid, approved, session)); return Result.Success($"stopped {pid}"); },
                     ManagerAlert = (text, reason) => { alertReasons.Add(reason); if (!managerToday) return Result.Failure("there is no manager session today"); alerts.Add(text); return Result.Success(); },
                 })
@@ -165,9 +166,20 @@ public sealed class RemoteControlMemoryTests
     }
 
     [Fact]
-    public void Processes_refuses_stray_words()
+    public void Processes_hands_a_pid_or_a_name_to_the_app()
     {
-        var refused = Run(Started(), "memory", "processes", "now");
+        var manager = Started();
+        Run(manager, "memory", "processes", "1234", "--session", "abc");
+        Run(manager, "memory", "processes", "Memory", "Compression");
+        Run(manager, "memory", "processes");
+
+        Assert.Equal(["1234", "Memory Compression", ""], looked);
+    }
+
+    [Fact]
+    public void Processes_refuses_an_option_it_does_not_know()
+    {
+        var refused = Run(Started(), "memory", "processes", "--all");
 
         Assert.NotEqual(ControlReply.Ok, refused.ExitCode);
         Assert.Equal(0, processed);

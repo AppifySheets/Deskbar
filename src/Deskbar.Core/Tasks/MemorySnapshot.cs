@@ -146,8 +146,17 @@ public sealed record MemorySnapshot(
 
     static string Gb(long bytes) => (bytes / GiB).ToString("0.0", CultureInfo.InvariantCulture) + " GB";
 
+    // Megabytes, for ProcessLook's rows: under one process most of what runs is far below 0.1 GB.
+    internal static string Mb(long bytes) => bytes >= GiB ? Gb(bytes) : (bytes / (1024d * 1024)).ToString("0", CultureInfo.InvariantCulture) + " MB";
+
+    // A command line as a table cell; an empty one could not be read.
+    internal static string CommandLineCell(string commandLine) => commandLine.Length > 0 ? Cell(commandLine) : "(not readable)";
+
+    // The stop guard's verdict as a table cell.
+    internal static string Stop(Result stoppable) => stoppable.IsSuccess ? "stoppable" : "not stoppable: " + Cell(stoppable.Error);
+
     // "3h 12m", "5d", "12m"; "?" when the start is unknown.
-    static string Age(DateTimeOffset at, DateTimeOffset? started) =>
+    internal static string Age(DateTimeOffset at, DateTimeOffset? started) =>
         started is not { } s ? "?" : (at - s) switch
         {
             var d when d.TotalDays >= 1 => $"{(int)d.TotalDays}d",
@@ -156,9 +165,9 @@ public sealed record MemorySnapshot(
         };
 
     // Table cells must stay on one line and cannot hold a pipe.
-    static string Cell(string text) => text.Replace("|", "\\|").Replace("\r", " ").Replace("\n", " ");
+    internal static string Cell(string text) => text.Replace("|", "\\|").Replace("\r", " ").Replace("\n", " ");
 
-    static string OwnerText(Maybe<ClaudeOwner> owner) =>
+    internal static string OwnerText(Maybe<ClaudeOwner> owner) =>
         owner.HasNoValue ? "no Claude session" : OwnerText(owner.Value);
 
     static string OwnerText(ClaudeOwner owner) =>
@@ -197,7 +206,7 @@ public sealed record MemorySnapshot(
         text.AppendLine("|---|---|---|---|---|---|---|");
         Top.ToList().ForEach(r => text.AppendLine(
             $"| {r.Process.ProcessId} | {Cell(r.Process.Name)} | {Gb(r.Process.PrivateBytes)} | {Age(At, r.Process.Started)} | {Cell(OwnerText(r.Owner))} | "
-            + $"{(r.Stoppable.IsSuccess ? "stoppable" : "not stoppable: " + Cell(r.Stoppable.Error))} | {(r.CommandLine.Length > 0 ? Cell(r.CommandLine) : "(not readable)")} |"));
+            + $"{Stop(r.Stoppable)} | {CommandLineCell(r.CommandLine)} |"));
         text.AppendLine();
 
         text.AppendLine("| Claude session | Everything under it |");

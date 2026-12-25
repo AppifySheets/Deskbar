@@ -15,9 +15,12 @@ namespace Deskbar.Core.Tasks;
 // which the server already repairs for its own starts the same way (RemoteHosting: write the yes again, wait a moment,
 // retry once). Petre decided on 2026-12-17 ("Trust and retry on any resume") that every resume does the same.
 //
-// ONLY RESUMES. A fresh start (`claude --bg` without --resume) keeps the rule in ClaudeTrust's header: Deskbar trusts a
-// folder for a start only when the user picked it, and otherwise the start's own failure asks (TrustQuestion). So this
-// wrapper passes every other call through untouched.
+// RESUMES, AND STARTS IN DESKBAR'S OWN FOLDERS. A fresh start (`claude --bg` without --resume) keeps the rule in ClaudeTrust's
+// header: Deskbar trusts a folder for a start only when the user picked it, and otherwise the start's own failure asks
+// (TrustQuestion). So a start in any other folder passes through untouched. The exception is `own` (Deskbar-reports #200):
+// the memory and usage investigators' folders, which Deskbar makes itself under its state folder, holding nothing. There is
+// nothing of anyone's in them to distrust and nobody picks them, yet on every new PC the first investigation failed with
+// "Workspace not trusted" and waited for someone to answer a prompt about a folder they had never heard of.
 //
 // The trust write is ClaudeTrustFile's in the app, which refuses a drive's root and the home folder: when it refuses or
 // fails, nothing is retried and the first failure stands, with Claude's own words, as before. One retry only: a second
@@ -26,10 +29,11 @@ public sealed class TrustRetryingCli(
     IClaudeCli inner,
     Func<string, Result> trust,
     Action<string>? trace = null,
-    Func<TimeSpan, Task>? delay = null) : IClaudeCli
+    Func<TimeSpan, Task>? delay = null,
+    Func<string, bool>? own = null) : IClaudeCli
 {
     /// <summary>
-    /// How long a resume refused as untrusted waits after the yes is written again before its one retry: long enough for a
+    /// How long a call refused as untrusted waits after the yes is written before its one retry: long enough for a
     /// session's save that raced the write to have landed, short against a resume's launch (the server's value, task
     /// c39f48cc).
     /// </summary>
@@ -40,17 +44,18 @@ public sealed class TrustRetryingCli(
     public async Task<Result<string>> Run(IReadOnlyList<string> arguments, string? workingDirectory, TimeSpan timeout)
     {
         var first = await inner.Run(arguments, workingDirectory, timeout).ConfigureAwait(false);
-        if (first.IsSuccess || !IsResume(arguments) || string.IsNullOrEmpty(workingDirectory)
+        if (first.IsSuccess || string.IsNullOrEmpty(workingDirectory)
+            || !(IsResume(arguments) || own?.Invoke(workingDirectory) == true)
             || !ClaudeTrust.RefusedAsUntrusted(first.Error))
             return first;
         var folder = workingDirectory;
         var trusted = trust(folder);
         if (trusted.IsFailure)
         {
-            trace?.Invoke($"claude cli: resume refused as untrusted in {folder}, and the yes could not be written again ({trusted.Error}); not retried");
+            trace?.Invoke($"claude cli: refused as untrusted in {folder}, and the yes could not be written again ({trusted.Error}); not retried");
             return first;
         }
-        trace?.Invoke($"claude cli: resume refused as untrusted in {folder}; trusted it again, retrying once");
+        trace?.Invoke($"claude cli: refused as untrusted in {folder}; trusted it, retrying once");
         await wait(RetryDelay).ConfigureAwait(false);
         return await inner.Run(arguments, workingDirectory, timeout).ConfigureAwait(false);
     }
