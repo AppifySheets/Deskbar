@@ -1644,6 +1644,109 @@ public sealed class RepoWatchRedMainTests
         Assert.Contains(step.Nudges, n => n.Text.Contains("Main is green again: build passed on main at bad0000."));
     }
 
+    // Main went red on two checks and the fix's run has passed one of them. The other one is still running there and hides
+    // its own failure on the commit below, so nothing looks failed: the green waits until it finishes. A skipped, cancelled
+    // or renamed one (null: main has no such check any more) never finishes under its name, so it does not hold main red.
+    [Theory]
+    [InlineData(CheckState.Running, false)]
+    [InlineData(CheckState.Failed, false)]
+    [InlineData(CheckState.Passed, true)]
+    [InlineData(CheckState.Other, true)]
+    [InlineData(null, true)]
+    public void ARedCheckStillRunningHoldsTheGreenBack(CheckState? windows, bool green)
+    {
+        var (board, ids) = Board(Pr1);
+        var fix = windows is { } state
+            ? MainAt("fix0000001", ("core", CheckState.Passed), ("windows", state))
+            : MainAt("fix0000001", ("core", CheckState.Passed), ("windows-2025", CheckState.Running));
+
+        var step = Poll(RedOnCoreAndWindows(ids[0], "windows"), board, Open(Pr1, HeadChecks.Pending, fix));
+
+        Assert.Equal(green, !step.State.RedMains.ContainsKey(Repository));
+        Assert.Equal(green ? 1 : 0, step.Nudges.Count(n => n.Text.Contains("Main is green again")));
+    }
+
+    // The same wait when the fix's run sits below a docs-only head, and when a matrix job runs a red value under another
+    // name. A run on the commit before the break says nothing about the red one, so it holds nothing back.
+    [Theory]
+    [InlineData("fix0000001", "windows (net10)", false)]
+    [InlineData("fix0000001", "windows (net9, net10)", false)]
+    [InlineData("fix0000001", "windows (net9)", true)]
+    [InlineData("old0000001", "windows (net9, net10)", true)]
+    public void OnlyARunOfTheRedCheckOnTheRedCommitOrAboveHoldsTheGreenBack(string ranOn, string name, bool green)
+    {
+        var (board, ids) = Board(Pr1);
+        var main = new MainFacts("main", "docs000001",
+        [
+            new MainCheck("core", "https://x/core", CheckState.Passed) { Commit = "fix0000001" },
+            new MainCheck(name, "https://x/windows", CheckState.Running) { Commit = ranOn },
+        ])
+        {
+            Recent = [new RecentCommit("docs000001", []), new RecentCommit("fix0000001", []), new RecentCommit("bad0000001", []), new RecentCommit("old0000001", [])],
+        };
+
+        var step = Poll(RedOnCoreAndWindows(ids[0], "windows (net10)"), board, Open(Pr1, HeadChecks.Pending, main));
+
+        Assert.Equal(green, !step.State.RedMains.ContainsKey(Repository));
+    }
+
+    // "windows" failed at the first red commit, then "core" at a newer one that did not run "windows": the red main's Head is
+    // the newer one. "windows", repeated on its own commit, still has to finish before main is green.
+    [Fact]
+    public void ARedCheckRepeatedOnTheFirstRedCommitHoldsTheGreenBack()
+    {
+        var (board, ids) = Board(Pr1);
+        var state = RedOnCoreAndWindows(ids[0], "windows");
+        var moved = state with { RedMains = new Dictionary<string, RedMain> { [Repository] = state.RedMains[Repository] with { Head = "bad0000002" } } };
+        MainFacts Main(CheckState windows) => new("main", "fix0000001",
+        [
+            new MainCheck("core", "https://x/core", CheckState.Passed),
+            new MainCheck("windows", "https://x/windows", windows) { Commit = "bad0000001" },
+        ])
+        {
+            Recent = [new RecentCommit("fix0000001", []), new RecentCommit("bad0000002", []), new RecentCommit("bad0000001", [])],
+        };
+
+        Assert.True(Poll(moved, board, Open(Pr1, HeadChecks.Pending, Main(CheckState.Running))).State.RedMains.ContainsKey(Repository));
+        Assert.Empty(Poll(moved, board, Open(Pr1, HeadChecks.Pending, Main(CheckState.Passed))).State.RedMains);
+    }
+
+    // As GitHub answers it, with the failed "windows" on the commit below. A running or queued one holds the green back; a
+    // job that waits for a person's approval can wait for weeks, so it does not.
+    [Theory]
+    [InlineData("IN_PROGRESS", false)]
+    [InlineData("QUEUED", false)]
+    [InlineData("WAITING", true)]
+    public void AJobWaitingForApprovalDoesNotHoldTheGreenBack(string status, bool green)
+    {
+        var (board, ids) = Board(Pr1);
+        var json = """
+            {"data":{"repository":{
+            "p1":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":{"target":{"oid":"fix0000001"}}},
+            "defaultBranchRef":{"name":"main","target":{"oid":"fix0000001",
+            "statusCheckRollup":{"contexts":{"nodes":[
+            {"__typename":"CheckRun","name":"core","status":"COMPLETED","conclusion":"SUCCESS","detailsUrl":"https://x/core"},
+            {"__typename":"CheckRun","name":"windows","status":"STATUS","conclusion":null,"detailsUrl":"https://x/windows"}]}},
+            "history":{"nodes":[
+            {"oid":"fix0000001"},
+            {"oid":"bad0000001","statusCheckRollup":{"contexts":{"nodes":[
+            {"__typename":"CheckRun","name":"windows","status":"COMPLETED","conclusion":"FAILURE","detailsUrl":"https://x/red"}]}}}]}}}}}}
+            """.Replace("\"STATUS\"", $"\"{status}\"");
+
+        var step = Poll(RedOnCoreAndWindows(ids[0], "windows"), board, [.. RepoWatch.ParseRepository([Pr1], json).Value]);
+
+        Assert.Equal(green, !step.State.RedMains.ContainsKey(Repository));
+    }
+
+    static RepoWatchState RedOnCoreAndWindows(Guid owner, string windows) => RepoWatchState.Empty with
+    {
+        RedMains = new Dictionary<string, RedMain>
+        {
+            [Repository] = new RedMain("main", "bad0000001", ["core", windows], "https://x/core", Now.AddMinutes(-20))
+                { Head = "bad0000001", Owner = owner },
+        },
+    };
+
     // An include: leg beside the failed one, in the same run below a docs-only head, does not hide that failure (review
     // finding): only a check from a nearer commit, or the head's own, covers one below it.
     const string IncludeLegBesideAFailedLeg = """
