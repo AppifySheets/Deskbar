@@ -1772,7 +1772,7 @@ public sealed partial class RemoteControl
                 .Bind(text => service.Create(text.Title, Here(), service.NewSession(session, folder ?? ""), text.Description))
                 .Map(t => service.Board.Tasks.First(x => x.Id == t.Id))
                 .Match(t => Success(Created(t)), ControlReply.Fail),
-            ["status-line", var text] => Progressed(Own().Bind(t => service.SetStatusLine(t.Id, text).Map(() => t))),
+            ["status-line", var text] => Progressed(Own().Bind(t => service.SetSessionLine(t.Id, text).Map(() => t))),
             // THE SORT-OUT SESSION HANDS ITS TASK OFF (sort-out session design, step 7; SessionHandOff in
             // RemoteControl.Tasks.cs): files the task in the workspace, detaches this session and starts the repo session in
             // the folder. Refused, changing nothing, for any session but the live sort-out session of a task being sorted out.

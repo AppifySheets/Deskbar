@@ -107,6 +107,49 @@ public class TaskBoardTests
         Assert.Equal(line, Get(board.Join(id1, Session("s1"), clock).Value, id1).StatusLine);
     }
 
+    // Deskbar-reports #203: a waiting start's line covers the one a session wrote, and the next session's join gives it back.
+    [Theory]
+    [InlineData("Waits for A to start it.")]
+    [InlineData("Waits for a server: A is busy (CPU 92%).")]
+    [InlineData("Starting on A…")]
+    [InlineData("Started on this PC: no server had room.")]
+    [InlineData("Stopped on the usage limit on A; starts again by itself at Thu 24 Dec 06:00, or sooner once Claude answers there again.")]
+    public void A_join_gives_back_the_line_a_session_wrote(string covering)
+    {
+        var board = Note(TaskBoard.Empty, id1, ws).SetSessionLine(id1, "Last reminder 09:00", clock).Value
+            .SetStatusLine(id1, covering, clock).Value;
+
+        var joined = board.Join(id1, Session("s1"), clock).Value;
+
+        Assert.Equal("Last reminder 09:00", Get(joined, id1).StatusLine);
+        Assert.True(Get(joined, id1).ShowsCarriedLine);
+        // Said again by the new session, it is that session's word; once more changes nothing.
+        var said = joined.SetSessionLine(id1, "Last reminder 09:00", clock).Value;
+        Assert.False(Get(said, id1).ShowsCarriedLine);
+        Assert.Same(said, said.SetSessionLine(id1, "Last reminder 09:00", clock).Value);
+        // Cleared by the session, nothing is left to give back.
+        Assert.True(Get(said.SetSessionLine(id1, "", clock).Value, id1).SessionLine.HasNoValue);
+    }
+
+    // A session that comes back to its task finds its own line there, not an earlier run's.
+    [Fact]
+    public void A_resumed_session_keeps_its_line_as_its_own()
+    {
+        var board = Claudes(TaskBoard.Empty, id1, ws, "s1").SetSessionLine(id1, "PR 12 open", clock).Value.SessionEnded("s1", clock);
+
+        Assert.False(Get(board.Join(id1, Session("s1"), clock).Value, id1).ShowsCarriedLine);
+        Assert.True(Get(board.Join(id1, Session("s2"), clock).Value, id1).ShowsCarriedLine);
+    }
+
+    // Reopened by hand, finished work starts afresh: its last line is not given back.
+    [Fact]
+    public void A_reopened_task_forgets_the_line_its_session_wrote()
+    {
+        var board = Note(TaskBoard.Empty, id1, ws).SetSessionLine(id1, "Merged, released", clock).Value.Close(id1, clock).Value;
+
+        Assert.True(Get(board.Reopen(id1, clock).Value, id1).SessionLine.HasNoValue);
+    }
+
     // The session's own `task join` after it was already claimed, or any join again while it is live, changes nothing.
     [Fact]
     public void A_join_by_a_session_already_live_keeps_the_line()

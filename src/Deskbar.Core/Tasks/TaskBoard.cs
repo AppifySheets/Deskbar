@@ -171,8 +171,12 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             Status = t.Status == TaskStatus.WaitingOnYou ? t.Status : TaskStatus.InProgress,
             // Ruling 57: the session works on it now, so it is Claude's; a task still waiting on Petre stays his.
             Assignee = t.Status == TaskStatus.WaitingOnYou ? t.Assignee : Assignee.Claude,
-            // The first sign a session is on the task says so at once (WorkingLine, Deskbar task 4d3c26c6).
+            // The first sign a session is on the task says so at once (WorkingLine, Deskbar task 4d3c26c6), or gives back the
+            // line an earlier session wrote, when a waiting start's line had covered it (Deskbar-reports #203).
             StatusLine = WorkingLine.OnJoin(t, session.Id).GetValueOrDefault(t.StatusLine),
+            // That line is an earlier run's until this session writes one. Not when this session was on the task before (a
+            // resume, a move to another PC) or another one works on it now: the line may be theirs, and stays as it was.
+            SessionLine = t.Sessions.Any(s => s.Id == session.Id || s.IsLive) ? t.SessionLine : t.SessionLine.Map(line => line with { Carried = true }),
             UpdatedAt = now,
         } : was)).Map(joined => joined.WithoutSessionElsewhere(session.Id, id, now));
 
@@ -281,6 +285,27 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         (text ?? "").Trim() is var line && Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true } task && task.StatusLine == line
             ? this
             : ChangeOpen(id, t => t with { StatusLine = line, UpdatedAt = now });
+
+    /// <summary>
+    /// The line a session wrote itself (`task status-line`): the status line, remembered as the session's
+    /// (<see cref="TaskItem.SessionLine"/>), so Deskbar's own lines about a start do not lose it (Deskbar-reports #203). An
+    /// empty one forgets it. The same line again returns this same board, except the first time a new session says it: the
+    /// line is then that session's word too, no longer only carried over.
+    /// </summary>
+    public Result<TaskBoard> SetSessionLine(Guid id, string text, DateTimeOffset now) =>
+        SetStatusLine(id, text, now).Bind(board =>
+            ((text ?? "").Trim() is { Length: > 0 } line ? Maybe.From(new SessionLine(line)) : Maybe<SessionLine>.None) is var own
+            && board.Tasks.First(t => t.Id == id).SessionLine == own
+                ? Result.Success(board)
+                : board.ChangeOpen(id, t => t with { SessionLine = own, UpdatedAt = now }));
+
+    /// <summary>
+    /// Deskbar's line about a session on a server (<paramref name="text"/>, "Running on ..." or "Ran on ... and ended"), or
+    /// the line a session of the task wrote when there is one: that line may be what the next run reads its state from, so
+    /// it comes back instead of being replaced (Deskbar-reports #203).
+    /// </summary>
+    public Result<TaskBoard> SetHostedLine(Guid id, string text, DateTimeOffset now) =>
+        SetStatusLine(id, Tasks.FirstOrDefault(t => t.Id == id) is { SessionLine: { HasValue: true } own } ? own.Value.Text : text, now);
 
     /// <summary>
     /// A status line Deskbar rewords in place without the task counting as touched (task f60e7e6f, the reason a carry-on
@@ -1479,7 +1504,10 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     // repeat, comes back as it is. The assignee goes to Claude only when it lands in Backlog or In progress (a status set
     // by hand to Waiting on you or Done is his). The caller then snoozes it in a second step (SleepUntilNextRun).
     static TaskItem Resumed(TaskItem was, TaskItem after, DateTimeOffset at, TimeZoneInfo? zone) =>
-        was.IsOpen || !after.Repeat.HasValue ? after
+        was.IsOpen ? after
+        // Finished work taken up again: its last line ("Merged, released") is over, so no later start brings it back
+        // (TaskItem.SessionLine). A repeat keeps its line, which its next run may read (Deskbar-reports #203).
+        : !after.Repeat.HasValue ? after with { SessionLine = Maybe<SessionLine>.None }
         : after with
         {
             NextRun = after.Repeat.Value.Schedule.Next(at, zone ?? TimeZoneInfo.Local),
@@ -1628,6 +1656,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
         {
             Status = TaskStatus.WaitingOnOthers,
             StatusLine = clean,
+            // Written by the session, so it is the line a later start gives back, not the one before it.
+            SessionLine = new SessionLine(clean),
             QuestionSetAside = Maybe<string>.None,
             WaitsForSubtasks = false,
             ReopenedByReply = Maybe<DateTimeOffset>.None,
@@ -1646,6 +1676,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
                     Status = TaskStatus.InProgress,
                     Assignee = t.IsClaudes ? Assignee.Claude : t.Assignee,
                     StatusLine = line,
+                    // What the session wrote before the answer no longer says where the task stands.
+                    SessionLine = Maybe<SessionLine>.None,
                     UpdatedAt = now,
                 }).GetValueOrDefault(this)
             : this;
@@ -2501,6 +2533,8 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             Status = ResumedByReply(t, sessionId, reply) ? TaskStatus.InProgress : t.Status,
             Assignee = ResumedByReply(t, sessionId, reply) ? Assignee.Claude : t.Assignee,
             StatusLine = ResumedByReply(t, sessionId, reply) ? ReopenedLine : t.StatusLine,
+            // The finished work's last line is over, so no later start brings it back (TaskItem.SessionLine).
+            SessionLine = ResumedByReply(t, sessionId, reply) ? Maybe<SessionLine>.None : t.SessionLine,
             ReopenedByReply = ResumedByReply(t, sessionId, reply) ? now : t.ReopenedByReply,
         }));
 
