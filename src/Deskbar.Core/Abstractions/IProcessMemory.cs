@@ -9,11 +9,15 @@ namespace Deskbar.Core.Abstractions;
 public interface IProcessMemory
 {
     // Every process on the machine with its private bytes, parent, start time and whether it owns a visible top-level
-    // window. A process that cannot be read still appears (name and bytes), with no parent and no start time.
+    // window. A process of another account appears with all of that too: Windows' process list tells it without access.
     IReadOnlyList<ProcessSample> Sample();
 
-    // The process's command line, or None when it cannot be read (gone, elevated, protected).
+    // The process's command line, or None when it cannot be read (gone, protected, another account).
     Maybe<string> CommandLineOf(int processId);
+
+    // Why Windows would not let Deskbar end the process, or None when it would. Asked per process, not in Sample: it opens
+    // the process, and only the few in a tree being judged matter.
+    Maybe<EndBlock> EndBlockOf(ProcessSample process);
 
     // The text of the session file Claude Code keeps for a claude process, or None when there is none or it cannot be read.
     // Whether it is about that very process is for ClaudeSessionFile.For to say.

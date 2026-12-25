@@ -21,7 +21,11 @@ namespace Deskbar.Core.Tasks;
 // reads the command line only of processes named claude, which keeps it to one command-line read per claude process per snapshot (ProcessTree.CommandLineOf, a PEB read, memoized in Build).
 
 /// <summary>One process as the snapshot sees it. Name is as System.Diagnostics.Process gives it, usually without ".exe".</summary>
-public sealed record ProcessSample(int ProcessId, string Name, int ParentProcessId, long PrivateBytes, DateTimeOffset? Started, bool OwnsVisibleWindow);
+public sealed record ProcessSample(int ProcessId, string Name, int ParentProcessId, long PrivateBytes, DateTimeOffset? Started, bool OwnsVisibleWindow)
+{
+    /// <summary>The Windows sign-in session it runs in: 0 for services, one of its own for each person signed in. Not a Claude session.</summary>
+    public int WindowsSession { get; init; }
+}
 
 /// <summary>The Claude session a process runs under: the claude process that named it, the session id and its Deskbar task, if Deskbar knows it.</summary>
 public sealed record ClaudeOwner(int ClaudeProcessId, string SessionId, Maybe<TaskItem> Task);
@@ -173,8 +177,10 @@ public sealed record MemorySnapshot(
     {
         var text = new StringBuilder();
         var local = TimeZoneInfo.ConvertTime(At, zone);
+        // Down to the second: with minutes only, two readings within a minute carried one heading over different figures, and the
+        // later one read as the earlier (Deskbar-reports #199).
         text.AppendLine(string.Create(CultureInfo.InvariantCulture,
-            $"**Memory snapshot {local:yyyy-MM-dd HH:mm}:** {MemoryPercent:0}% in use of {TotalGb:0.0} GB, two-minute average {AverageForTrip:0}%."));
+            $"**Memory snapshot {local:yyyy-MM-dd HH:mm:ss}:** {MemoryPercent:0}% in use of {TotalGb:0.0} GB, two-minute average {AverageForTrip:0}%."));
         text.AppendLine();
         // Private memory is what a process has committed, in RAM or paged out, so the tables can add up to more than the
         // percentage in use, and processes that exit can free a lot of it without that percentage moving (report #167).
@@ -191,7 +197,7 @@ public sealed record MemorySnapshot(
         text.AppendLine("|---|---|---|---|---|---|---|");
         Top.ToList().ForEach(r => text.AppendLine(
             $"| {r.Process.ProcessId} | {Cell(r.Process.Name)} | {Gb(r.Process.PrivateBytes)} | {Age(At, r.Process.Started)} | {Cell(OwnerText(r.Owner))} | "
-            + $"{(r.Stoppable.IsSuccess ? "stoppable" : "not stoppable: " + Cell(r.Stoppable.Error))} | {Cell(r.CommandLine)} |"));
+            + $"{(r.Stoppable.IsSuccess ? "stoppable" : "not stoppable: " + Cell(r.Stoppable.Error))} | {(r.CommandLine.Length > 0 ? Cell(r.CommandLine) : "(not readable)")} |"));
         text.AppendLine();
 
         text.AppendLine("| Claude session | Everything under it |");

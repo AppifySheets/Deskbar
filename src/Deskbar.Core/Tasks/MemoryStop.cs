@@ -13,7 +13,7 @@ namespace Deskbar.Core.Tasks;
 //
 //   HARD RULES, which nothing lifts, not even `--approved`:
 //     no such process, Deskbar itself, a Claude Code process, a system process, a window anywhere in the tree,
-//     a member whose start time could not be read.
+//     a member whose start time could not be read, a member Windows does not let Deskbar end.
 //   TWO THE USER MAY LIFT, by answering a question that names the pid (Approved reads that answer from the thread):
 //     no Claude session started it, it came back after a stop.
 //
@@ -25,6 +25,9 @@ public sealed record StopRecord(string SessionId, string ProgramName, DateTimeOf
 
 /// <summary>What a passing check hands the App layer: the process, its whole tree (parents first), the tree's private bytes and the owning session if any.</summary>
 public sealed record StopPlan(int ProcessId, IReadOnlyList<int> Tree, long Bytes, Maybe<ClaudeOwner> Owner);
+
+/// <summary>Why Windows does not let Deskbar end a process: it runs with the services, for another person signed in, or with more rights.</summary>
+public enum EndBlock { Service, OtherSignIn, MoreRights }
 
 public static class MemoryStops
 {
@@ -42,6 +45,19 @@ public static class MemoryStops
 
     static string Bare(string name) => name.Replace(".exe", "", StringComparison.OrdinalIgnoreCase);
 
+    // Why a member cannot be ended and what the user can do instead (Deskbar-reports #197, #198: a bare refusal left the
+    // investigator with nothing to tell them). A virtual machine's memory is held by a process named vmmem or vmmemWSL, which
+    // even an administrator cannot end: only shutting the machine down frees it.
+    static string BlockedWords(ProcessSample process, EndBlock block) =>
+        $"{Bare(process.Name)} (pid {process.ProcessId}) " + (Bare(process.Name).StartsWith("vmmem", StringComparison.OrdinalIgnoreCase)
+            ? "is the memory of a virtual machine (WSL, Docker or Hyper-V), which Deskbar cannot end: the user frees it by shutting that machine down (wsl --shutdown for WSL)"
+            : block switch
+            {
+                EndBlock.Service => "runs as a Windows service or in the background under another account, so Deskbar has no right to end it: an administrator can stop it in services.msc, or in Task Manager run as administrator",
+                EndBlock.OtherSignIn => "belongs to someone else signed in on this PC, so Deskbar has no right to end it: they can close it, or an administrator can end it in Task Manager",
+                _ => "runs as administrator or under another account, so Deskbar has no right to end it: the user can end it in Task Manager run as administrator",
+            });
+
     static bool Is(ProcessSample process, string name) => Bare(process.Name).Equals(name, StringComparison.OrdinalIgnoreCase);
 
     // Session ids meet in two lengths (the pty host names only 8 characters), so either may be the prefix of the other.
@@ -51,7 +67,7 @@ public static class MemoryStops
     public static Result<StopPlan> Check(
         int processId, IReadOnlyDictionary<int, ProcessSample> byPid, Func<int, Maybe<string>> commandLineOf, TaskBoard board,
         int ownProcessId, bool approved, IReadOnlyList<StopRecord> recent, DateTimeOffset now,
-        Func<ProcessSample, Maybe<ClaudeSessionFile>>? sessionFileOf = null)
+        Func<ProcessSample, Maybe<ClaudeSessionFile>>? sessionFileOf = null, Func<ProcessSample, Maybe<EndBlock>>? endBlockOf = null)
     {
         if (!byPid.TryGetValue(processId, out var process)) return Result.Failure<StopPlan>($"no process {processId}");
 
@@ -82,6 +98,13 @@ public static class MemoryStops
         // Refusing here, as a hard rule, keeps the snapshot from labelling as "needs approval" something no approval can stop.
         if (members.FirstOrDefault(p => p.Started is null) is { } unread)
             return Result.Failure<StopPlan>($"{Bare(unread.Name)} (pid {unread.ProcessId}) has no readable start time, so it cannot be stopped safely");
+
+        // Nor can one Windows does not let Deskbar end, whatever the user answers here: say why, and how they can do it.
+        // Asked member by member and only now, because each answer opens the process.
+        var blocked = members
+            .Select(member => (Member: member, Block: endBlockOf?.Invoke(member) ?? Maybe<EndBlock>.None))
+            .FirstOrDefault(x => x.Block.HasValue);
+        if (blocked.Block.HasValue) return Result.Failure<StopPlan>(BlockedWords(blocked.Member, blocked.Block.Value));
 
         // The two the user may lift. With approval neither is asked.
         if (!approved)
