@@ -85,11 +85,24 @@ public static partial class RepoWatch
     static bool FailedAtOrAbove(MainFacts main, string mergeCommit) =>
         FailedOn(main).Any(c => Depth(main, RanOn(main, c)) <= Depth(main, mergeCommit));
 
-    // Main is green again for this red main: nothing failed on the head, and one of the checks that went red passed there.
-    // Requiring the same check is what keeps a docs-only merge (build skipped) from calling main green. "The same check"
-    // reads a matrix job's changing name (Covers, below).
-    static bool GreenFor(RedMain red, MainFacts main) =>
-        FailedOn(main).Count == 0 && main.Checks.Any(c => c.State == CheckState.Passed && red.Checks.Any(n => Covers(c.Name, n)));
+    // Main is green again for this red main: nothing failed on the head, and one of the checks that went red passed since.
+    static bool GreenFor(RedMain red, MainFacts main) => FailedOn(main).Count == 0 && PassedSince(red, main).Count > 0;
+
+    // The red main's checks that passed on a commit containing the red one: on that commit itself (its run repeated) or on
+    // one above it. Requiring the same check is what keeps a docs-only merge (build skipped) from calling main green. "The
+    // same check" reads a matrix job's changing name (Covers, below).
+    // Why the commit counts (Deskbar-reports #204, 2026-12-24): main.Checks can borrow a check from below the red commit.
+    // personalized-health's main went red at 603b4fd on "Tests (L6.2)". While the fix 985e424 still ran its own "Tests
+    // (L6.2)", that running check hid the red one of the same name below it (MainOf), but not the wider "Tests (L3.1, L5.1,
+    // L6.2)" that had passed on 4bfd756, the commit BEFORE the break. That old pass covered the red check with no failure
+    // in sight, and the owner was told main was green.
+    // A red commit that is no longer among the recent ones is older than all of them (Depth), so any pass there is above it.
+    // "Above" is the place in main's history, which means "contains" where main is linear (rebase or squash merges). With merge
+    // commits GitHub can list a branch's commit above one it does not contain; Depth has that limit everywhere it is used.
+    static IReadOnlyList<MainCheck> PassedSince(RedMain red, MainFacts main) =>
+        main.Checks
+            .Where(c => c.State == CheckState.Passed && red.Checks.Any(n => Covers(c.Name, n)) && Depth(main, RanOn(main, c)) <= Depth(main, red.Head))
+            .ToArray();
 
     // A MATRIX JOB RENAMES ITSELF FROM RUN TO RUN (Deskbar-reports #160 and #161, 2026-12-19). personalized-health's Build
     // runs its tests as a matrix job named after the levels a push touches: run 50536979067 on f8f43ae failed
@@ -643,7 +656,7 @@ public static partial class RepoWatch
     static IReadOnlyList<WatchNudge> GreenNudges(TaskBoard board, RedMain red, MainFacts head)
     {
         // The checks that passed, by the name they ran under now (a matrix job's may differ from the red one's, Covers).
-        var passing = head.Checks.Where(c => c.State == CheckState.Passed && red.Checks.Any(n => Covers(c.Name, n))).ToArray();
+        var passing = PassedSince(red, head);
         var passed = Joined(passing.Select(c => c.Name).Distinct().ToArray());
         // The commit whose run passed (RanOn, task b2b6e226's review): a docs-only head on top of it ran nothing.
         var at = passing.FirstOrDefault() is { } pass ? RanOn(head, pass) : head.Head;
