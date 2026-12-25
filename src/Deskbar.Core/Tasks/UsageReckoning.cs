@@ -174,7 +174,7 @@ public static class UsageReckoning
     public static bool Plausible(ReckoningRate rate) => rate.DollarsPerPoint >= MinRate;
 
     /// <summary>The source of a rate <see cref="Counting"/> raised to the default.</summary>
-    public const string Floored = "the default: this window's own rate is lower, so something else spent from it too";
+    public const string Floored = "the default; the learned rate is lower, which usually means something else spent from the window too";
 
     /// <summary>
     /// The rate spending is SHOWN and judged at: the usage alarm's points, its task's title, the digest and the audit under

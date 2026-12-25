@@ -57,8 +57,8 @@ public sealed class UsageDigestTests
         Assert.Equal(4, resumes.Sessions);
         Assert.Equal(12, resumes.Calls);
         Assert.Equal(13.44m, resumes.Dollars);
-        // 13.44 of 15.69: the call from before the burst is not in it.
-        Assert.Equal(13.44 / 15.69, resumes.Share, 3);
+        // $12.80 of $14.65, cache reads left out as in the points: the call from before the burst is not in it.
+        Assert.Equal(12.80 / 14.65, resumes.Share, 3);
         Assert.Equal(2.00m, rows[1].Dollars);
         Assert.Equal(0.25m, rows[2].Dollars);
     }
@@ -143,7 +143,7 @@ public sealed class UsageDigestTests
         Assert.Contains("The tables below cover 05:58 to 06:16", text);
         Assert.Contains("- 06:16 fast-burn: 18 points in 15 minutes", text);
         Assert.Contains("Burst 05:58 to 06:16: 28 calls by 6 sessions", text);
-        Assert.Contains("| limit-resume | 4 | 12 | $13.44 (6.9 pt) | 86% |", text);
+        Assert.Contains("| limit-resume | 4 | 12 | $13.44 (6.9 pt) | 87% |", text);
         Assert.Contains("| a7604100 \"Find what used 64%\" | limit-resume | 3 | 400K ($3.20 (1.7 pt)) | $3.36 (1.7 pt) | `C:\\Users\\x\\.claude\\projects\\p\\ls1.jsonl` |", text);
         Assert.Contains("Cold reloads (100K or more written in one call): 5,", text);
         Assert.Contains("Empty wakes (Deskbar's own, 7 calls or fewer, a point or more): 4, $13.44 (6.9 pt).", text);
@@ -228,6 +228,26 @@ public sealed class UsageDigestTests
 
         Assert.Equal(["ls2", "ls3", "ls4"], UsageDigest.EmptyWakes(Following("ls1-1", "ls1-2")).Select(w => w.SessionId).Order());
         Assert.Equal(["ls1", "ls2", "ls3", "ls4"], UsageDigest.EmptyWakes(Following("ls1-2")).Select(w => w.SessionId).Order());
+    }
+
+    // Report #201: just after a reset the burst reaches into the window before, which the audit's range does not.
+    [Fact]
+    public void A_burst_that_began_before_the_reset_says_what_the_audit_leaves_out()
+    {
+        var text = UsageDigest.Markdown(Morning() with { BurstFrom = WindowStart.AddMinutes(-25) }, TimeZoneInfo.Utc);
+
+        Assert.Contains("The audit starts at the reset, 05:58, so it leaves out what came before it.", text);
+        Assert.DoesNotContain("The audit starts", UsageDigest.Markdown(Morning(), TimeZoneInfo.Utc));
+    }
+
+    // A fork repeats its parent's calls: the parent, given first, keeps them.
+    [Fact]
+    public void A_call_a_fork_copied_counts_once_for_its_parent()
+    {
+        var parent = Wake("parent", "typed", Trip, 200_000, 1).ToList();
+        var fork = parent.Select(c => c with { SessionId = "fork" }).Append(new DigestCall("fork", Call("own", Trip), "typed", Maybe<DateTimeOffset>.None));
+
+        Assert.Equal(["parent", "parent", "fork"], UsageDigest.Once(parent.Concat(fork)).Select(c => c.SessionId));
     }
 
     // Reports #159, #188 and #201: one spend, one figure. A session writes 402K in a window whose learned $0.51 a point

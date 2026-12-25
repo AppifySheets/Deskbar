@@ -128,7 +128,7 @@ public sealed partial class UsageInvestigationActions
         ReckoningRate? rate = null)
     {
         read ??= Transcripts(range.From);
-        var calls = read.SelectMany(t => UsageDigest.CallsOf(t.SessionId, t.Lines, entries, range.From)).ToList();
+        var calls = UsageDigest.Once(read.SelectMany(t => UsageDigest.CallsOf(t.SessionId, t.Lines, entries, range.From)));
         var spending = calls.Select(c => c.SessionId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var auditSessions = read.Where(t => spending.Contains(t.SessionId))
             .Select(t => who.TryGetValue(t.SessionId, out var known)

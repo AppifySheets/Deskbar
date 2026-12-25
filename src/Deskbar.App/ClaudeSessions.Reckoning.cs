@@ -184,7 +184,8 @@ public sealed partial class ClaudeSessions
                     group.SelectMany(transcript => reckoner.TurnStartsOf(transcript.Path)).Order().ToArray(),
                     group.SelectMany(transcript => reckoner.RewritesOf(transcript.Path)).ToHashSet(StringComparer.Ordinal),
                     // The turn-end hook's follow-ups, charged to the wake before them (report #159, WakeLedger.Attribute).
-                    group.SelectMany(transcript => reckoner.FollowUpsOf(transcript.Path)).ToHashSet()),
+                    group.SelectMany(transcript => reckoner.FollowUpsOf(transcript.Path)).ToHashSet(),
+                    group.Select(transcript => CreatedAt(transcript.Path)).Min()),
                 StringComparer.OrdinalIgnoreCase);
         var sessions = transcripts
             .Select(path => (Id: Path.GetFileNameWithoutExtension(path), Calls: reckoner.OwnCallsOf(path)))
