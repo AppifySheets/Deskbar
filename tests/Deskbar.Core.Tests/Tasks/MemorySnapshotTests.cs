@@ -49,6 +49,15 @@ public sealed class MemorySnapshotTests
         Func<int, Result>? stoppable = null) =>
         MemorySnapshots.Build(processes ?? Processes, commandLine ?? CommandLine, board ?? BoardWithSession(), 96, 63.8, 95, Now, stoppable ?? (_ => Result.Success()));
 
+    // Two readings within a minute must not carry the same heading (Deskbar-reports #199), and an unread command line says so.
+    [Fact]
+    public void Markdown_tells_the_second_and_an_unread_command_line()
+    {
+        var text = Build().Markdown(TimeZoneInfo.Utc);
+        Assert.StartsWith("**Memory snapshot 2026-12-05 15:00:00:** ", text);
+        Assert.Contains("| (not readable) |", text);
+    }
+
     [Fact]
     public void Owner_walks_through_shells_and_interpreters()
     {

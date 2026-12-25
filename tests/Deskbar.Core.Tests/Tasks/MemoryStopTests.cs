@@ -41,6 +41,7 @@ public sealed class MemoryStopTests
         P(80, "mystery", 11, started: false),   // a session's child whose start time could not be read
         P(81, "wrapper", 11),
         P(82, "inner", 81, started: false),     // ... and one under a readable parent
+        P(90, "vmmemWSL", 0),
     ];
 
     static readonly IReadOnlyDictionary<int, ProcessSample> ByPid = Processes.ToDictionary(p => p.ProcessId);
@@ -76,6 +77,30 @@ public sealed class MemoryStopTests
     [Fact]
     public void Member_without_start_time_refuses_the_tree() =>
         Assert.Equal("inner (pid 82) has no readable start time, so it cannot be stopped safely", Error(Check(81)));
+
+    // Windows' refusal comes with the reason and what the user can do, and no approval lifts it (Deskbar-reports #197, #198).
+    [Theory]
+    [InlineData(EndBlock.Service, "services.msc")]
+    [InlineData(EndBlock.OtherSignIn, "someone else signed in")]
+    [InlineData(EndBlock.MoreRights, "runs as administrator")]
+    public void A_process_windows_protects_is_refused_with_the_way_to_stop_it(EndBlock block, string says)
+    {
+        var error = Error(Blocked(30, 30, block));
+        Assert.StartsWith("node (pid 30) ", error);
+        Assert.Contains(says, error);
+    }
+
+    // The whole tree is ended, so one protected member refuses it, by its own name.
+    [Fact]
+    public void A_protected_member_refuses_the_tree() => Assert.StartsWith("python (pid 14) ", Error(Blocked(12, 14, EndBlock.MoreRights)));
+
+    [Fact]
+    public void A_virtual_machines_memory_is_freed_by_shutting_it_down() =>
+        Assert.Contains("wsl --shutdown", Error(Blocked(90, 90, EndBlock.MoreRights)));
+
+    static Result<StopPlan> Blocked(int pid, int protectedPid, EndBlock block) =>
+        MemoryStops.Check(pid, ByPid, CommandLine, Board, OwnPid, approved: true, [], Now,
+            endBlockOf: process => process.ProcessId == protectedPid ? block : Maybe<EndBlock>.None);
 
     [Fact]
     public void System_process_is_refused() => Assert.Equal("lsass is a system process", Error(Check(50)));

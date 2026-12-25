@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.InteropServices;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Abstractions;
@@ -13,20 +12,18 @@ namespace Deskbar.Windows.Monitoring;
 // there with fakes, which is why this file has no unit tests of its own.
 //
 // NEVER WMI. Win32_Process cost 656 ms per process on Petre's machine (see ProcessTree), and a sample touches several
-// hundred processes. Names and private bytes come from System.Diagnostics.Process, parent and start time from
-// ProcessTree.Of (NtQueryInformationProcess and GetProcessTimes, which also drops a parent whose pid was reused), command
-// lines from ProcessTree.CommandLineOf (a PEB read).
+// hundred processes. Names, private bytes, parents and start times come from ONE read of Windows' process list
+// (SystemProcessList), which answers for processes of other accounts too; command lines from ProcessCommandLine.
 //
 // WINDOW OWNERS come from ONE EnumWindows pass (visible top-level windows, their owning pids), not one call per process:
 // a process that owns a visible window is a program Petre is using, and MemoryStop never stops it. The EnumWindows
 // P/Invokes are the shared ones in NativeMethods, none of which takes a string, so CharSet does not arise.
 public sealed class ProcessMemory : IProcessMemory
 {
-    readonly ProcessTree _tree = new();
-
     // PROCESS_TERMINATE to end it, PROCESS_QUERY_LIMITED_INFORMATION to read its start time off the SAME handle.
     const uint PROCESS_TERMINATE = 0x0001;
     const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    const int ERROR_ACCESS_DENIED = 5;
 
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern SafeProcessHandle OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, uint pid);
@@ -39,15 +36,46 @@ public sealed class ProcessMemory : IProcessMemory
     [return: MarshalAs(UnmanagedType.Bool)]
     static extern bool TerminateProcess(SafeProcessHandle process, uint exitCode);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool ProcessIdToSessionId(uint processId, out uint sessionId);
+
     public IReadOnlyList<ProcessSample> Sample()
     {
         var windowOwners = VisibleWindowOwners();
-        return Process.GetProcesses()
-            .Select(process => SampleOf(process, windowOwners))
+        var rows = SystemProcessList.Read();
+        var startedAt = rows.ToDictionary(row => row.ProcessId, row => row.Started);
+
+        // A parent counts only when it is still there AND no younger than its child: Windows keeps the pid of a parent that
+        // exited, and a later process may have been given that number (the rule ProcessTree.Of has).
+        int ParentOf(SystemProcessList.Row row) =>
+            startedAt.TryGetValue(row.ParentProcessId, out var parent) && parent <= row.Started ? row.ParentProcessId : 0;
+
+        return rows
+            .Select(row => new ProcessSample(row.ProcessId, row.Name, ParentOf(row), row.PrivateBytes, row.Started, windowOwners.Contains(row.ProcessId)) { WindowsSession = row.SessionId })
             .ToArray();
     }
 
-    public Maybe<string> CommandLineOf(int processId) => _tree.CommandLineOf(processId);
+    // The second read needs fewer rights, so it answers for a process of the user's that runs as administrator.
+    public Maybe<string> CommandLineOf(int processId) =>
+        processId > 0 && (ProcessCommandLine.TryRead((uint)processId) ?? ProcessCommandLine.TryReadLimited((uint)processId)) is { } line
+            ? line
+            : Maybe<string>.None;
+
+    // Asks Windows for the very handle EndOne needs and closes it unused. Only a plain "access denied" is a block: any other
+    // failure means the process has gone, which the stop itself reports. Which kind of block it is comes from the sign-in
+    // session: Windows runs services in session 0, and each person signed in has a session of their own. The sample carries
+    // it, because ProcessIdToSessionId is refused for exactly the processes this is about (measured 2026-12-25).
+    public Maybe<EndBlock> EndBlockOf(ProcessSample process)
+    {
+        using var handle = OpenProcess(PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)process.ProcessId);
+        if (!handle.IsInvalid || Marshal.GetLastWin32Error() != ERROR_ACCESS_DENIED) return Maybe<EndBlock>.None;
+        return process.WindowsSession == OwnSession ? EndBlock.MoreRights
+            : process.WindowsSession == 0 ? EndBlock.Service
+            : EndBlock.OtherSignIn;
+    }
+
+    static readonly int OwnSession = ProcessIdToSessionId((uint)Environment.ProcessId, out var session) ? (int)session : 0;
 
     // <claude home>\sessions\<pid>.json, the home being CLAUDE_CONFIG_DIR when set, as Claude Code reads it. Claude rewrites
     // the file on every change of status, so it is opened without locking Claude out; a read that fails is no answer.
@@ -113,8 +141,7 @@ public sealed class ProcessMemory : IProcessMemory
             : Result.Success($"stopped partly: stopped {string.Join(", ", stopped)}; skipped {string.Join(", ", skipped)}");
     }
 
-    // Everything alive under the root in a fresh sample. Parent links come from ProcessTree.Of, which already drops a
-    // parent whose pid was reused, and SampleOf treats a row whose name changed mid-sample as unreadable (no parent).
+    // Everything alive under the root in a fresh sample, whose parent links already leave out a parent whose pid was reused.
     static IReadOnlyList<ProcessSample> LiveDescendants(int rootId, IReadOnlyList<ProcessSample> all)
     {
         var childrenOf = all.Where(p => p.ParentProcessId != 0).ToLookup(p => p.ParentProcessId);
@@ -135,32 +162,6 @@ public sealed class ProcessMemory : IProcessMemory
         if (!GetProcessTimes(handle, out var created, out _, out _, out _)) return (member, "start time unreadable");
         if (DateTimeOffset.FromFileTime(created) != member.Started) return (member, "pid reused by another process");
         return TerminateProcess(handle, 1) ? (member, null) : (member, $"terminate failed, error {Marshal.GetLastWin32Error()}");
-    }
-
-    ProcessSample SampleOf(Process process, ISet<int> windowOwners)
-    {
-        using (process)
-        {
-            // The name ProcessTree read from the pid must be the name Process.GetProcesses gave: when they differ the pid was
-            // reused mid-sample and the facts belong to another process, so the row is treated as unreadable.
-            var facts = _tree.Of(process.Id)
-                .Where(f => f.Name.Equals(process.ProcessName, StringComparison.OrdinalIgnoreCase));
-            return new ProcessSample(
-                process.Id,
-                process.ProcessName,
-                facts.HasValue ? facts.Value.ParentProcessId : 0,
-                PrivateBytesOf(process),
-                facts.HasValue ? facts.Value.Started : null,
-                windowOwners.Contains(process.Id));
-        }
-    }
-
-    // PrivateMemorySize64 comes from the system snapshot taken by GetProcesses and should not throw. The catch is belt and
-    // braces (0 sorts the row last) in case a platform reads it live.
-    static long PrivateBytesOf(Process process)
-    {
-        try { return process.PrivateMemorySize64; }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException) { return 0; }
     }
 
     // The pids owning at least one visible top-level window, from a single EnumWindows pass.

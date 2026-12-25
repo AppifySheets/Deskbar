@@ -116,6 +116,36 @@ public static class ProcessCommandLine
         }
     }
 
+    const int ProcessCommandLineInformation = 60;
+    const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+    [DllImport("ntdll.dll")]
+    static extern int NtQueryInformationProcess(nint process, int infoClass, nint buffer, int length, out int returned);
+
+    // The same line asked of Windows (Windows 8.1 and later) instead of read out of the process's memory. It needs only
+    // PROCESS_QUERY_LIMITED_INFORMATION, which Windows grants for a process of the same user that runs as administrator,
+    // where TryRead is refused. Null for anything that cannot be read, as TryRead.
+    public static string? TryReadLimited(uint pid)
+    {
+        var process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+        if (process == 0) return null;
+        // A UNICODE_STRING (16 bytes) followed by its text, which is at most 65,534 bytes.
+        const int size = 16 + 65536;
+        var buffer = Marshal.AllocHGlobal(size);
+        try
+        {
+            if (NtQueryInformationProcess(process, ProcessCommandLineInformation, buffer, size, out _) != 0) return null;
+            var bytes = (ushort)Marshal.ReadInt16(buffer);
+            var text = Marshal.ReadIntPtr(buffer, 8);
+            return bytes == 0 || text == 0 ? null : Marshal.PtrToStringUni(text, bytes / 2);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+            CloseHandle(process);
+        }
+    }
+
     static nint? ReadPointer(nint process, nint address) =>
         Read(process, address, 8) is { } bytes ? (nint)BitConverter.ToInt64(bytes) : null;
 

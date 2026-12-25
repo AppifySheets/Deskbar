@@ -173,7 +173,7 @@ public sealed class MemoryInvestigationActions : IDisposable
         var samples = processes.Sample();
         var byPid = samples.GroupBy(p => p.ProcessId).ToDictionary(g => g.Key, g => g.First());
         var earned = approved && MemoryStops.Approved(task, pid, recordSession);
-        return MemoryStops.Check(pid, byPid, Memoized(processes.CommandLineOf), tasks.Board, ownProcessId, earned, stops, now, SessionFiles())
+        return MemoryStops.Check(pid, byPid, Memoized(processes.CommandLineOf), tasks.Board, ownProcessId, earned, stops, now, SessionFiles(), processes.EndBlockOf)
             // A claimed approval that is not on the thread must not read as a plain "ask the user" the session already did.
             .MapError(error => approved && !earned
                 ? $"{error} (--approved was claimed, but no question of yours that names pid {pid} has a reply from the user after it on this task)"
@@ -316,8 +316,9 @@ public sealed class MemoryInvestigationActions : IDisposable
         var byPid = samples.GroupBy(p => p.ProcessId).ToDictionary(g => g.Key, g => g.First());
         var commandLineOf = Memoized(processes.CommandLineOf);
         var sessionFileOf = SessionFiles();
+        var endBlockOf = Memoized(pid => processes.EndBlockOf(byPid[pid]));
         return MemorySnapshots.Build(samples, commandLineOf, board, average, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / GiB, average, at,
-            id => StoppableWithoutApproval(MemoryStops.Check(id, byPid, commandLineOf, board, ownProcessId, approved: false, recent, at, sessionFileOf)),
+            id => StoppableWithoutApproval(MemoryStops.Check(id, byPid, commandLineOf, board, ownProcessId, approved: false, recent, at, sessionFileOf, process => endBlockOf(process.ProcessId))),
             sessionFileOf);
     }
 
