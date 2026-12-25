@@ -12,7 +12,8 @@ namespace Deskbar.Core.Tasks;
 //
 // Computed every 30 seconds, on the same sum the dead reckoning makes (UsageReckoning, pacing step 2): no reading, probe or
 // model call of its own. Every amount is points of the five-hour window, converted with the reckoning's rate k (dollars
-// without cache reads a point, see UsageReckoning's header for why that unit).
+// without cache reads a point, see UsageReckoning's header for why that unit), never below the default rate
+// (UsageReckoning.Counting). A trip carries that rate, and its digest and audit count at it (report #201).
 //
 //   signal           trips when (the default, each a setting: `usage-alarm <signal> <value>|off`)
 //   fast-burn        15 points or more in the last 15 minutes, this machine's transcripts
@@ -61,10 +62,10 @@ public sealed record AlarmInput(
     IReadOnlySet<string>? Rewrites = null);
 
 /// <summary>
-/// One signal at one moment: what it measured, what it trips at (none: off), and both in words. <paramref name="Spent"/> is
-/// what a signal that measures one stretch of spending added up, which its trip hands to the digest (<see cref="AlarmSpend"/>).
+/// One signal at one moment: what it measured, what it trips at (none: off), and both in words. <paramref name="Rate"/> is
+/// the rate its points were counted at, which its trip hands to the digest and the audit.
 /// </summary>
-public sealed record AlarmCheck(UsageSignal Signal, double Value, double? Threshold, string Summary, AlarmSpend? Spent = null)
+public sealed record AlarmCheck(UsageSignal Signal, double Value, double? Threshold, string Summary, ReckoningRate? Rate = null)
 {
     /// <summary>The signal is on and its value reached the threshold.</summary>
     public bool Tripped => Threshold is { } threshold && Value >= threshold - 1e-9;
@@ -172,8 +173,12 @@ public static class UsageAlarm
     // --- the check -----------------------------------------------------------------------------------------------------
 
     /// <summary>Every signal at <see cref="AlarmInput.At"/>, in the design's order, with the thresholds in force.</summary>
-    public static IReadOnlyList<AlarmCheck> Check(AlarmInput input, IReadOnlyDictionary<string, double?>? settings) =>
-        All.Select(signal => Measure(input, signal, Threshold(settings, signal))).ToList();
+    /// <remarks>Counted at UsageReckoning.Counting of the input's rate, which every check carries on to its trip.</remarks>
+    public static IReadOnlyList<AlarmCheck> Check(AlarmInput input, IReadOnlyDictionary<string, double?>? settings)
+    {
+        var counted = input with { Rate = UsageReckoning.Counting(input.Rate) };
+        return All.Select(signal => Measure(counted, signal, Threshold(settings, signal)) with { Rate = counted.Rate }).ToList();
+    }
 
     static AlarmCheck Measure(AlarmInput input, UsageSignal signal, double? threshold) =>
         signal switch
@@ -189,10 +194,8 @@ public static class UsageAlarm
     // Points this machine spent in the last 15 minutes.
     static AlarmCheck FastBurn(AlarmInput input, double? threshold)
     {
-        var spent = input.Ledger.Spend(input.At - BurnSpan, input.At);
-        var points = PointsOf(spent.Units, input.Rate);
-        return new(UsageSignal.FastBurn, points, threshold, Inv($"{points:0.0} points in 15 minutes{Priced(input.Rate)}"),
-            new AlarmSpend(spent, input.Rate));
+        var points = UsageReckoning.PointsOf(input.Ledger.Units(input.At - BurnSpan, input.At), input.Rate);
+        return new(UsageSignal.FastBurn, points, threshold, Inv($"{points:0.0} points in 15 minutes{Priced(input.Rate)}"));
     }
 
     // Calls in the last 10 minutes that wrote a whole conversation to the cache (the digest's ReloadTokens), counting only
@@ -250,16 +253,17 @@ public static class UsageAlarm
             .Select(g =>
             {
                 var resumed = SingleColdResume(g.ToList(), input);
-                var spent = UsageSpend.Of(g.Select(c => c.Call).Where(call => resumed.Map(r => r.Key != call.Key).GetValueOrDefault(true)));
-                return (Session: g.Key, Spent: spent, Resumed: resumed, Points: PointsOf(spent.Units, input.Rate));
+                // One call once, as in ReloadStorm: counted twice, a session in two project folders spent double here.
+                var spent = g.Select(c => c.Call).DistinctBy(call => call.Key)
+                    .Where(call => resumed.Map(r => r.Key != call.Key).GetValueOrDefault(true));
+                return (Session: g.Key, Resumed: resumed, Points: UsageReckoning.PointsOf(spent, input.Rate));
             })
             .OrderByDescending(s => s.Points)
             .TryFirst()
             .Match(
                 worst => new AlarmCheck(UsageSignal.Runaway, worst.Points, threshold,
                     Inv($"one session spent {worst.Points:0.0} points in 15 minutes ({Short(worst.Session)}){Priced(input.Rate)}")
-                    + worst.Resumed.Map(r => Inv($", besides one cold reload of {r.Written / 1000}K tokens in a turn you started, not counted")).GetValueOrDefault(""),
-                    new AlarmSpend(worst.Spent, input.Rate)),
+                    + worst.Resumed.Map(r => Inv($", besides one cold reload of {r.Written / 1000}K tokens in a turn you started, not counted")).GetValueOrDefault("")),
                 () => new AlarmCheck(UsageSignal.Runaway, 0, threshold, "no session spent anything in 15 minutes"));
 
     // The one cold reload among a session's calls that the user's own turn made; none when there is none, or more than one.
@@ -298,8 +302,10 @@ public static class UsageAlarm
             .Where(c => c.WokenAt.HasValue && !c.Call.Compaction && UsageAudit.SideOf(c.Cause) == AuditSide.Deskbar)
             .GroupBy(c => (c.SessionId, WokenAt: c.WokenAt.Value))
             .Where(g => g.Key.WokenAt >= input.At - EmptySpan && g.Key.WokenAt <= input.At)
-            .Select(g => (g.Key.SessionId, g.Key.WokenAt, Calls: g.Count(), Last: g.Max(c => c.Call.At),
-                FollowUps: g.Count(c => c.FollowUp), Points: PointsOf(UsageSpend.Of(g.Select(c => c.Call)).Units, input.Rate)))
+            // One call once, as in Runaway.
+            .Select(g => (g.Key, Calls: g.DistinctBy(c => c.Call.Key).ToList()))
+            .Select(g => (g.Key.SessionId, g.Key.WokenAt, Calls: g.Calls.Count, Last: g.Calls.Max(c => c.Call.At),
+                FollowUps: g.Calls.Count(c => c.FollowUp), Points: UsageReckoning.PointsOf(g.Calls.Select(c => c.Call), input.Rate)))
             // The one empty-wake rule the digest and the audit use too (report #159); its "a point" is EmptyWakePoints.
             .Where(w => UsageDigest.IsEmpty(w.Calls, w.Points / EmptyWakePoints, w.FollowUps, w.Last, input.At))
             .Select(w => (w.SessionId, w.WokenAt, w.Calls, w.Points))
@@ -333,7 +339,7 @@ public static class UsageAlarm
         var allowed = input.Readings.Where(r => r.Allows && !r.ResetBy(input.At)).OrderBy(r => r.ReadAt).ToArray();
         if (allowed.Length < 2 || !UsageReckoning.SameWindowAs(allowed[^2], allowed[^1])) return Maybe<(double, UsageWindow, UsageWindow, double)>.None;
         var (from, to) = (allowed[^2], allowed[^1]);
-        var explained = PointsOf(input.Ledger.Units(from.ReadAt, to.ReadAt), input.Rate);
+        var explained = UsageReckoning.PointsOf(input.Ledger.Units(from.ReadAt, to.ReadAt), input.Rate);
         return (Math.Max(0, Points(to) - Points(from) - explained), from, to, explained);
     }
 
@@ -358,7 +364,7 @@ public static class UsageAlarm
     }
 
     /// <summary>The trip a check makes: its signal's name and its numbers in words, as the investigator's title takes them.</summary>
-    public static UsageTrip TripOf(AlarmCheck check, DateTimeOffset at) => new(at, Name(check.Signal), check.Summary, check.Spent);
+    public static UsageTrip TripOf(AlarmCheck check, DateTimeOffset at) => new(at, Name(check.Signal), check.Summary, check.Rate);
 
     /// <summary>`usage-alarm test <signal>`: the trip a signal makes by hand, for the live check (no burst needed).</summary>
     public static UsageTrip Test(UsageSignal signal, DateTimeOffset at) =>
@@ -377,15 +383,12 @@ public static class UsageAlarm
 
     // --- helpers -------------------------------------------------------------------------------------------------------
 
-    static double PointsOf(decimal units, ReckoningRate rate) =>
-        rate.DollarsPerPoint <= 0m ? 0 : (double)(units / rate.DollarsPerPoint);
-
     // Said after a figure priced at the default rate, which no window has measured and which can be several times off
     // (Deskbar task 4ac85cbd: $1.18 against the window's $3.4 after a restart), so the investigator and the trip's title
-    // tell such a figure from a measured one. The rate of the window before is said too: it was measured, but not here, and
-    // in report #188 it was $0.51 a point and made 3.9 points read as 6.4. Empty at a rate this window taught.
+    // tell such a figure from a measured one. The rate of the window before is said too: it was measured, but not here. A
+    // rate raised to the default (UsageReckoning.Counting) is the default. Empty at a rate this window taught.
     static string Priced(ReckoningRate rate) =>
-        rate.Source == UsageReckoning.Default.Source ? ", at the default rate"
+        rate.Source == UsageReckoning.Default.Source || rate.Source == UsageReckoning.Floored ? ", at the default rate"
         : rate.Source == UsageReckoning.FromBefore ? ", at the rate of the window before"
         : "";
 

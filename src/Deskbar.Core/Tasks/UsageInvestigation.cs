@@ -211,14 +211,12 @@ public static class UsageInvestigations
 
     /// <summary>
     /// The Deskbar line a further trip adds to an open investigation (section 5): the new signal and its numbers, so the
-    /// session and Petre see the burst went on. A trip that carries its spend says how its points were counted: the digest
-    /// above it counts another way, and only the trip that opened the investigation is priced again there (report #188).
+    /// session and Petre see the burst went on. It names the rate its points were counted at: the digest above
+    /// is at the rate of the trip that opened the investigation, which the window may have moved since (report #201).
     /// </summary>
     public static string FurtherTrip(UsageTrip trip, TimeZoneInfo zone) =>
         $"Tripped again at {TimeZoneInfo.ConvertTime(trip.At, zone).ToString("HH:mm", CultureInfo.InvariantCulture)}: {trip.Signal}, {trip.Summary}."
-        + (trip.Spent is { } spent
-            ? $" The alarm counts dollars without cache reads, at ${spent.Rate.DollarsPerPoint.ToString("0.00", CultureInfo.InvariantCulture)} a point ({spent.Rate.Source}), so the digest's points for the same calls can differ."
-            : "");
+        + (trip.Rate is { } rate ? $" Counted at {UsageReckoning.Words(rate)}." : "");
 
     /// <summary>
     /// The open investigation whose session is <paramref name="sessionId"/>, alerted or not: what `memory stop` needs, since

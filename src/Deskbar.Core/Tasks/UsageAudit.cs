@@ -24,20 +24,18 @@ namespace Deskbar.Core.Tasks;
 // usage investigator's reader), names each call's cause from the wake ledger (UsageDigest.CallsOf) and hands it all
 // here; UsageAudits (UsageAudits.cs) picks the range and keeps the records.
 //
-// POINTS ARE CACHE WRITES. The digest (UsageDigest) weighs calls in dollars at API prices; the meter does not. On
-// 2026-11-29 (task 2da30d5d) a least-squares fit of the meter's three-minute rises against transcript tokens found it
-// follows cache WRITES at about 9.7 points per million tokens, with reads fitting at zero: 272M tokens read barely moved
-// it. So here a call costs its written tokens times PointsPerMillion, and output is left out as the fit left it out. The
-// meter's own rise over the range (from the usage log's readings) is shown beside the sum, and a gap ABOVE the sum is named
-// "from elsewhere" rather than scaled away: scaling it up would hide that another computer or claude.ai spent from the
-// same window.
+// POINTS ARE DOLLARS WITHOUT CACHE READS, over a rate in dollars a point: the reckoning's unit (UsageReckoning's header has
+// the measurement; the meter barely moves on reads) and the one the alarm and the digest count in. Until report #201 the
+// audit counted cache-write tokens, 9.7 points a million, and one spend had two prices. Against IT-PC094's meter over the
+// windows of 2026-12-12 to 12-25 it had mostly to itself, dollars did slightly better (R² 0.55 against 0.49).
+// The meter's own rise over the range (from the usage log's readings) is shown beside the sum, and a gap ABOVE the sum is
+// named "from elsewhere" rather than scaled away: scaling it up would hide that another computer or claude.ai spent from
+// the same window.
 //
-// A FIT THAT RUNS HIGH IS SCALED DOWN (report #159, Deskbar task a133662d). When the transcripts at 9.7 explain more than
-// the meter rose (72.6 against 16.0 in the report), nothing else can have spent the difference: the fit is simply high for
-// this window. Counting at 9.7 then called a 128K-write wake worth 1.2 points while the digest beside it, which reckons
-// from the reading, said 0.2, and the two comments disagreed on whether the wake was empty. So the range's rate
-// (RateOf) is 9.7 times rose over explained in that case, every row counts at it, the markdown names both figures (the
-// one number that says the fit is off stays visible), and the investigation hands the same rate to its digest.
+// THE RATE (RateOf). An investigation's audit counts at its trip's rate (AuditInput.Rate), so both comments, the alarm and
+// the title agree. Any other audit takes the default, and scales it when the transcripts explain more than the meter rose
+// (72.6 against 16.0 in report #159): nothing else can have spent the difference, so a point simply costs more in that
+// window. Every row counts at the scaled rate, and the markdown names both figures.
 //
 // CAUSES. A call's cause is the wake ledger's road for its turn (UsageDigest.CallsOf; "typed" when nothing of Deskbar's
 // woke it). Three corrections, because the ledger cannot know them:
@@ -56,7 +54,8 @@ public sealed record AuditSession(string SessionId, string Label, Maybe<Guid> Ta
 /// <paramref name="Calls"/> are every session's calls with their ledger cause, as UsageDigest.CallsOf names them;
 /// <paramref name="Events"/> the usage log's lines around the range (readings, keep-warm, compactions);
 /// <paramref name="LedgerFrom"/> the wake ledger's first entry, before which a "typed" call is "unknown";
-/// <paramref name="Boundaries"/> every compaction the sessions' transcripts record (ClaudeUsage.CompactionsOf), with its session.
+/// <paramref name="Boundaries"/> every compaction the sessions' transcripts record (ClaudeUsage.CompactionsOf), with its session;
+/// <paramref name="Rate"/> the rate to count at, an investigation's trip's own; none works it out (UsageAudit.RateOf).
 /// </summary>
 public sealed record AuditInput(
     DateTimeOffset From,
@@ -66,7 +65,8 @@ public sealed record AuditInput(
     IReadOnlyList<DigestCall> Calls,
     IReadOnlyList<UsageEvent> Events,
     Maybe<DateTimeOffset> LedgerFrom,
-    IReadOnlyList<(string SessionId, CompactBoundary Boundary)>? Boundaries = null);
+    IReadOnlyList<(string SessionId, CompactBoundary Boundary)>? Boundaries = null,
+    ReckoningRate? Rate = null);
 
 /// <summary>Which side of the line a cause falls on: Deskbar's own automation, the user's own work, or not known.</summary>
 public enum AuditSide { Deskbar, Yours, Unknown }
@@ -109,7 +109,7 @@ public sealed record AuditCompaction(int Count, double Points, long Before, long
 
 /// <summary>
 /// The compactions' own calls in the range (UsageCall.Compaction): how many, their points, the tokens they wrote and read,
-/// and <paramref name="Input"/>, what they sent as plain input, which the points leave out (the fit had next to none of it).
+/// and <paramref name="Input"/>, what they sent as plain input.
 /// </summary>
 public sealed record AuditOwnCalls(int Count, double Points, long Written, long Read, long Input);
 
@@ -130,22 +130,19 @@ public sealed record AuditReport(
     AuditKeepWarm KeepWarm,
     AuditCompaction Compaction,
     AuditPace Pace,
-    double Rate = UsageAudit.PointsPerMillion,
-    double Fitted = 0)
+    ReckoningRate Rate,
+    double AtDefault)
 {
-    // Rate: the points per million cache-write tokens every row counts at (UsageAudit.RateOf). Fitted: what the calls
-    // came to at the fit's own PointsPerMillion, shown beside the meter when the rate was scaled down to it.
+    // Rate: what every row counts at (UsageAudit.RateOf). AtDefault: what the calls come to at the default rate, shown
+    // beside the meter when the rate was scaled to it.
     /// <summary>The points one side spent in the range.</summary>
     public double PointsOf(AuditSide side) => ByCause.Where(r => r.Side == side).Sum(r => r.Points);
 }
 
 public static class UsageAudit
 {
-    /// <summary>
-    /// Meter points per million cache-write tokens: the 2026-11-29 fit (task 2da30d5d, refit the same afternoon to 9.7;
-    /// reads fit at zero). A refit changes this one line.
-    /// </summary>
-    public const double PointsPerMillion = 9.7;
+    /// <summary>The source of a rate RateOf scaled to the range's meter readings.</summary>
+    public const string Scaled = "scaled to the meter over this range";
 
     /// <summary>The cause of a keep-warm ping's turn (the usage log's keep-warm events; the ledger has no reason for it).</summary>
     public const string KeepWarm = "keep-warm";
@@ -194,31 +191,27 @@ public static class UsageAudit
     public static readonly IReadOnlySet<string> Yours =
         new HashSet<string>(UsageDigest.UsersOwn.Append("manager-relay"), StringComparer.Ordinal);
 
-    /// <summary>The points a number of cache-write tokens costs at the fit's rate.</summary>
-    public static double PointsOf(long written) => PointsOf(written, PointsPerMillion);
-
-    /// <summary>The points a number of cache-write tokens costs at <paramref name="rate"/> points per million.</summary>
-    public static double PointsOf(long written, double rate) => written / 1_000_000.0 * rate;
-
     /// <summary>
-    /// The range's rate, points per million cache-write tokens (A FIT THAT RUNS HIGH in the header): PointsPerMillion, scaled
-    /// down to the meter when the range's calls at that rate explain more than the meter rose. Never scaled up: a meter
+    /// The rate the range is counted at (THE RATE in the header): the input's own when it has one, else the default, raised
+    /// to the meter when the range's calls at the default explain more than the meter rose. Never lowered: a meter
     /// above the sum may be another computer's spend. Only calls up to the range's last reading are set against the rise
     /// (the meter has not seen the later ones yet, and an investigation runs right after a burst, review of the branch),
-    /// and a rise under <see cref="ScaleFrom"/> points leaves the fit alone: readings are whole percents, too coarse to
+    /// and a rise under <see cref="ScaleFrom"/> points leaves the default alone: readings are whole percents, too coarse to
     /// scale by when the rise is small.
     /// </summary>
-    public static double RateOf(AuditInput input)
+    public static ReckoningRate RateOf(AuditInput input)
     {
+        if (input.Rate is { } given) return given;
         var readings = Readings(input);
-        if (readings.Count == 0) return PointsPerMillion;
-        var seen = PointsOf(InRange(input).Where(c => c.Call.At <= readings[^1].At).Sum(c => c.Call.Written));
-        return MeterRose(input).Match(
-            rose => rose >= ScaleFrom && seen > rose ? PointsPerMillion * rose / seen : PointsPerMillion,
-            () => PointsPerMillion);
+        if (readings.Count == 0) return UsageReckoning.Default;
+        var units = UsageSpend.Of(InRange(input).Where(c => c.Call.At <= readings[^1].At).Select(c => c.Call)).Units;
+        return MeterRose(input)
+            .Where(rose => rose >= ScaleFrom && UsageReckoning.PointsOf(units, UsageReckoning.Default) > rose)
+            .Map(rose => new ReckoningRate(units / (decimal)rose, Scaled))
+            .GetValueOrDefault(UsageReckoning.Default);
     }
 
-    /// <summary>The smallest meter rise RateOf scales the fit to (a whole-percent reading is up to a point off).</summary>
+    /// <summary>The smallest meter rise RateOf scales the rate to (a whole-percent reading is up to a point off).</summary>
     public const double ScaleFrom = 5;
 
     // The input's calls inside its range.
@@ -267,8 +260,8 @@ public static class UsageAudit
     /// </summary>
     public static IReadOnlyList<AuditCall> Counted(AuditInput input) => Counted(input, RateOf(input));
 
-    /// <summary>The same, each call's points at <paramref name="rate"/> points per million (RateOf).</summary>
-    public static IReadOnlyList<AuditCall> Counted(AuditInput input, double rate)
+    /// <summary>The same, each call's points at <paramref name="rate"/> (RateOf).</summary>
+    public static IReadOnlyList<AuditCall> Counted(AuditInput input, ReckoningRate rate)
     {
         var sessions = input.Sessions.ToDictionary(s => s.SessionId, StringComparer.OrdinalIgnoreCase);
         var pings = input.Events.Where(e => e.Kind == UsageEventKind.KeepWarm).ToList();
@@ -291,7 +284,7 @@ public static class UsageAudit
                     : c.Cause != WakeLedger.Typed ? c.Cause
                     : input.LedgerFrom.Map(start => c.Call.At < start).GetValueOrDefault(true) ? Unknown
                     : c.Cause;
-                return new AuditCall(c.SessionId, c.Call, cause, c.WokenAt, PointsOf(c.Call.Written, rate), c.FollowUp);
+                return new AuditCall(c.SessionId, c.Call, cause, c.WokenAt, UsageReckoning.PointsOf([c.Call], rate), c.FollowUp);
             })
             .ToList();
     }
@@ -425,7 +418,7 @@ public static class UsageAudit
 
     /// <summary>
     /// Keep-warm in the range: pings sent and tasks pinged (the usage log's lines), their cost, and the misses. The cost is
-    /// the pings' own calls (Counted names them "keep-warm"), the same 9.7 per million as every other row, so the line and
+    /// the pings' own calls (Counted names them "keep-warm"), at the same rate as every other row, so the line and
     /// the cause table agree; the log's own "cost N points" lines stand in only when no ping's call is in the transcripts.
     /// Measured on 12-01: a ping writes a few hundred to a few thousand tokens, so 51 pings came to a few hundredths.
     /// </summary>
@@ -473,7 +466,7 @@ public static class UsageAudit
     /// they cost. They are of the calls in the range, not of its compactions: an automatic one is prepared
     /// ahead, and a subagent's is among them while its boundary is not counted (ClaudeUsage.CompactionsOf).
     /// </summary>
-    public static AuditCompaction CompactionOf(AuditInput input, IReadOnlyList<AuditCall> calls, double rate = PointsPerMillion)
+    public static AuditCompaction CompactionOf(AuditInput input, IReadOnlyList<AuditCall> calls, ReckoningRate rate)
     {
         var sessions = input.Sessions.ToDictionary(s => s.SessionId, StringComparer.OrdinalIgnoreCase);
         var events = input.Events.Where(e => e.Kind == UsageEventKind.Compact && e.At >= input.From && e.At <= input.To).ToList();
@@ -481,17 +474,21 @@ public static class UsageAudit
         var before = known.Sum(s => s.Before);
         var after = known.Sum(s => s.After);
         // Each compaction's resume: the first call of its task's sessions within ResumeAfterCompaction after the line.
-        var resumed = events.Select(e => calls
+        var resumes = events.Select(e => (Sizes: Compacted(e), First: calls
                 .Where(c => !c.Call.Compaction && c.Call.At >= e.At && c.Call.At <= e.At + ResumeAfterCompaction
                     && sessions.TryGetValue(c.SessionId, out var session) && About(e, session))
                 .OrderBy(c => c.Call.At)
-                .TryFirst())
-            .Where(first => first.HasValue)
-            .Sum(first => first.Value.Points);
+                .TryFirst()))
+            .ToList();
+        var resumed = resumes.Sum(r => r.First.Map(first => first.Points).GetValueOrDefault(0));
+        // The tokens a compaction took out, at the hour-cache write price of the model that resumed (an unknown one is
+        // priced as the current Opus, ClaudePrices.RateOf).
+        var saved = resumes.Sum(r => r.Sizes.Map(sizes => ReloadSpread.Points(Math.Max(0, sizes.Before - sizes.After),
+            r.First.Map(first => first.Call.Model).GetValueOrDefault(""), ResumeCompaction.HourCache, rate)).GetValueOrDefault(0));
         var unlogged = UnloggedCompactions(input);
         var own = calls.Where(c => c.Call.Compaction).ToList();
         return new AuditCompaction(events.Count, resumed, before, after,
-            PointsOf(Math.Max(0, before - after), rate), unlogged.Count, unlogged.Count(c => c.Boundary.Automatic),
+            saved, unlogged.Count, unlogged.Count(c => c.Boundary.Automatic),
             unlogged.Sum(c => c.Boundary.Before),
             new AuditOwnCalls(own.Count, own.Sum(c => c.Points), own.Sum(c => c.Call.Written), own.Sum(c => c.Call.Read), own.Sum(c => c.Call.Input)));
     }
@@ -513,7 +510,7 @@ public static class UsageAudit
         return new AuditReport(input.From, input.To, calls, calls.Sum(c => c.Points), MeterRose(input),
             readings.Count > 0 ? Maybe.From(readings[^1].Percent) : Maybe<int>.None,
             ByCause(calls), ByTask(input, calls), Avoidable(input, calls), KeepWarmOf(input, calls), CompactionOf(input, calls, rate),
-            PaceOf(input, calls), rate, PointsOf(calls.Sum(c => c.Call.Written)));
+            PaceOf(input, calls), rate, UsageReckoning.PointsOf(calls.Select(c => c.Call), UsageReckoning.Default));
     }
 
     /// <summary>
@@ -530,19 +527,18 @@ public static class UsageAudit
         var text = new StringBuilder();
 
         text.AppendLine(title + report.LastReading.Match(r => $" (last read {r}%).", () => "."));
-        // Scaled down (RateOf): say so, with the fit's own figure, the one number that says the fit ran high here.
-        var scaled = report.Rate < PointsPerMillion;
-        text.AppendLine(scaled
-            ? $"Points are cache writes at {P(report.Rate)} points per million tokens: the 2026-11-29 fit of {P(PointsPerMillion)} would explain "
-              + $"{P(report.Fitted)} here against a meter rise of {P(report.MeterRose.GetValueOrDefault(total))}, so it ran high and is scaled to the meter "
-              + $"(reads cost about nothing). Transcripts on this machine explain {P(total)}; an investigation's digest counts at the same rate."
-            : $"Points are cache writes at {P(PointsPerMillion)} points per million tokens (the 2026-11-29 fit; reads cost about nothing). "
+        var counted = $"Points are dollars at API prices without cache reads, at {UsageReckoning.Words(report.Rate)}. ";
+        // Scaled (RateOf): say so, with the default's own figure, the one number that says a point cost more here.
+        text.AppendLine(report.Rate.Source == Scaled
+            ? counted + $"The default {UsageReckoning.Default.DollarsPerPoint.ToString("$0.00", CultureInfo.InvariantCulture)} would explain "
+              + $"{P(report.AtDefault)} here against a meter rise of {P(report.MeterRose.GetValueOrDefault(total))}. Transcripts on this machine explain {P(total)}."
+            : counted
             + report.MeterRose.Match(
                 rose => rose - total is var gap && Math.Abs(gap) < 0.5
                     ? $"Transcripts on this machine explain {P(total)}; the meter rose {P(rose)}."
                     : gap > 0
-                        ? $"Transcripts on this machine explain {P(total)}; the meter rose {P(rose)}, so {P(gap)} came from elsewhere (another computer, claude.ai, or the fit's error)."
-                        : $"Transcripts on this machine explain {P(total)}; the meter rose only {P(rose)}, so the fit runs {P(-gap)} high here.",
+                        ? $"Transcripts on this machine explain {P(total)}; the meter rose {P(rose)}, so {P(gap)} came from elsewhere (another computer, claude.ai, or the rate's error)."
+                        : $"Transcripts on this machine explain {P(total)}; the meter rose only {P(rose)}, so this rate runs {P(-gap)} high here.",
                 () => $"Transcripts on this machine explain {P(total)}; the usage log has no reading in this range to check it against."));
         text.AppendLine();
         if (report.Calls.Count == 0)
@@ -619,7 +615,7 @@ public static class UsageAudit
         // What compacting itself cost. The plain input is named because the points cannot price it.
         var own = compaction.Own is { Count: > 0 } calls
             ? $" The compactions' own calls (subagents' included), {calls.Count} in this range and counted above, cost {P(calls.Points)} points: "
-              + $"{Tokens(calls.Written)} written, {Tokens(calls.Read)} read from the cache and {Tokens(calls.Input)} sent uncached, which the points leave out."
+              + $"{Tokens(calls.Written)} written, {Tokens(calls.Read)} read from the cache and {Tokens(calls.Input)} sent uncached."
             : compaction.Count + compaction.Unlogged > 0 ? " None of the compactions' own calls is recorded in this range." : "";
         text.AppendLine((compaction.Count == 0
             ? "Compaction: none before a resume in this range."

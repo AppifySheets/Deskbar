@@ -120,11 +120,12 @@ public sealed partial class UsageInvestigationActions
         Result.Success(UsageAudit.Markdown(Audited(range, events, who, entries), title, zone));
 
     // The audit's report itself. The investigator's gather calls it too, with read: the transcripts its digest already
-    // read, so they are read once, and it hands the report's rate to the digest so both comments count points alike
-    // (report #159, Deskbar task a133662d). Off the UI thread.
+    // read, so they are read once, and rate: its trip's, so both comments and the alarm count points alike (reports #159
+    // and #201). Off the UI thread.
     AuditReport Audited(AuditRange range, IReadOnlyList<UsageEvent> events, IReadOnlyDictionary<string, (string Label, Maybe<Guid> TaskId)> who,
         IReadOnlyList<WakeEntry> entries,
-        IReadOnlyList<(string SessionId, string Project, string Path, IReadOnlyList<string> Lines)>? read = null)
+        IReadOnlyList<(string SessionId, string Project, string Path, IReadOnlyList<string> Lines)>? read = null,
+        ReckoningRate? rate = null)
     {
         read ??= Transcripts(range.From);
         var calls = read.SelectMany(t => UsageDigest.CallsOf(t.SessionId, t.Lines, entries, range.From)).ToList();
@@ -138,7 +139,7 @@ public sealed partial class UsageInvestigationActions
         var ledgerFrom = entries.Count == 0 ? Maybe<DateTimeOffset>.None : Maybe.From(entries.Min(e => e.At));
         var input = new AuditInput(range.From, range.To, range.WholeWindow, auditSessions, calls, events, ledgerFrom,
             // The compactions the transcripts record: the usage log only has those run before a resume (report #188).
-            read.SelectMany(t => ClaudeUsage.CompactionsOf(t.Lines).Select(boundary => (t.SessionId, boundary))).ToList());
+            read.SelectMany(t => ClaudeUsage.CompactionsOf(t.Lines).Select(boundary => (t.SessionId, boundary))).ToList(), rate);
         return UsageAudit.Build(input);
     }
 
