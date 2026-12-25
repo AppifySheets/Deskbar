@@ -466,6 +466,22 @@ public sealed class JsonTaskStoreTests : IDisposable
         Assert.Equal(loaded[0].Id, loaded[0].SealedAs);
     }
 
+    // Deskbar-reports #203: the line a session wrote survives a restart while a waiting start's line covers it, and with it
+    // whether an earlier run wrote it; a file without it reads as none.
+    [Fact]
+    public void The_line_a_session_wrote_round_trips_and_defaults_to_none()
+    {
+        var store = new JsonTaskStore(dir);
+        var board = Sample();
+        board = new TaskBoard(board.Tasks.Select((t, i) => i == 1 ? t with { SessionLine = new SessionLine("Last reminder 09:00", Carried: true) } : t).ToArray());
+
+        Assert.True(store.Save(board).IsSuccess);
+        var loaded = store.Load().Value.Tasks;
+
+        Assert.Equal(new SessionLine("Last reminder 09:00", Carried: true), loaded[1].SessionLine.Value);
+        Assert.True(loaded[0].SessionLine.HasNoValue);
+    }
+
     // Deskbar task c5629563: the pull requests whose deploy a task was told about survive a restart (Deskbar restarts several
     // times a day, and each would tell every waiting session about the next deploy again), and a file without them reads
     // as none told.

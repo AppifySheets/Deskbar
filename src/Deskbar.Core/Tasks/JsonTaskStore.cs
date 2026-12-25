@@ -392,7 +392,15 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         IReadOnlyList<Guid>? FormerIds = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        Guid? SealId = null);
+        Guid? SealId = null,
+        // TaskItem.SessionLine (Deskbar-reports #203): the line a session last wrote, and whether an earlier run wrote it.
+        // Written only when set. Still version 2: an older build drops it on its next save, which only lets a hosted start
+        // replace that line, never costs a task.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        SessionLineDto? SessionLine = null);
+
+    // TaskItem.SessionLine as stored.
+    sealed record SessionLineDto(string? Text, bool? Carried);
 
     // TaskItem.Brief as stored.
     sealed record BriefDto(string? Text, DateTimeOffset At);
@@ -652,7 +660,8 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             t.OwnWorkspace.HasValue ? t.OwnWorkspace.Value : null,
             t.OwnWorkspaceOfferHidden ? true : null,
             t.FormerIds.Count > 0 ? t.FormerIds : null,
-            t.SealId.HasValue ? t.SealId.Value : null);
+            t.SealId.HasValue ? t.SealId.Value : null,
+            t.SessionLine.HasValue ? new SessionLineDto(t.SessionLine.Value.Text, t.SessionLine.Value.Carried ? true : null) : null);
 
     // A recipe as stored: its state by name, with the time and note of a match or a drop.
     static DeployRecipeDto RecipeDtoOf(DeployRecipe r) =>
@@ -815,6 +824,10 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             OwnWorkspaceOfferHidden = d.OwnWorkspaceOfferHidden == true,
             FormerIds = (d.FormerIds ?? []).Distinct().ToArray(),
             SealId = d.SealId is { } seal ? seal : Maybe<Guid>.None,
+            // Deskbar-reports #203: absent, or with no text, reads as a task no session wrote a line on.
+            SessionLine = d.SessionLine is { Text: { } wrote } && !string.IsNullOrWhiteSpace(wrote)
+                ? new SessionLine(wrote, d.SessionLine.Carried == true)
+                : Maybe<SessionLine>.None,
             // Deskbar task f1168835: absent, or unreadable, reads as a task no message of his reopened.
             ReopenedByReply = d.ReopenedByReply is { } reopened ? reopened.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             // The told keys kept as written, lower case, like DeployPullRequestsEnded (Deskbar task c5629563).

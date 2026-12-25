@@ -382,6 +382,18 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         ApplyIfChanged(Board.SetStatusLine(id, text, now()))
             .Tap(() => ImmutableInterlocked.Update(ref statusLinesHeard, heard => heard.SetItem(id, now())));
 
+    // A session's own line (`task status-line`): set as SetStatusLine sets one, and remembered as the session's, so Deskbar's
+    // lines about a start do not lose it (TaskBoard.SetSessionLine, Deskbar-reports #203).
+    public Result SetSessionLine(Guid id, string text) =>
+        ApplyIfChanged(Board.SetSessionLine(id, text, now()))
+            .Tap(() => ImmutableInterlocked.Update(ref statusLinesHeard, heard => heard.SetItem(id, now())));
+
+    // HostedStarts' line about a session on a server, or the session's own line where there is one (TaskBoard.SetHostedLine).
+    // Heard as SetStatusLine is: the session just came up or ended, so StalledTasks counts its quiet from here.
+    public Result SetHostedLine(Guid id, string text) =>
+        ApplyIfChanged(Board.SetHostedLine(id, text, now()))
+            .Tap(() => ImmutableInterlocked.Update(ref statusLinesHeard, heard => heard.SetItem(id, now())));
+
     // Deskbar's own rewording of a line, which neither moves UpdatedAt (TaskBoard.RewordStatusLine) nor counts as the
     // session being heard (statusLinesHeard is a session's answer to Deskbar's ask, and Deskbar's words are not one).
     public Result RewordStatusLine(Guid id, string text) => ApplyIfChanged(Board.RewordStatusLine(id, text));

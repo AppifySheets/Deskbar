@@ -668,6 +668,81 @@ public class HostedStartsTests
         Assert.Equal("PR 12 open, waiting on CI", LineOf(rig, task.Id));
     }
 
+    // Deskbar-reports #203: a repeating task's run reads where the last one stopped from the status line its session wrote.
+    // The waiting start's lines cover it, and it is back once the session is on the task, by its rows or its first call.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_hosted_start_gives_back_the_line_a_session_wrote(bool firstCallJoins)
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Hourly");
+        Assert.True(rig.Tasks.SetSessionLine(task.Id, "Last reminder 09:00; 3 new PRs").IsSuccess);
+        rig.Starts.Take(rig.Tasks.Board.Tasks.Single(t => t.Id == task.Id), Folder, Maybe<string>.None, clicked: false, Counting([]));
+        rig.Rows(a, new HostedRow(task.Id, HostedState.Starting, null, null, false, null, rig.Clock.Now));
+        Assert.Equal("Starting on A…", LineOf(rig, task.Id));
+        const string id = "33333333-0000-0000-0000-000000000004";
+
+        if (firstCallJoins) rig.Starts.JoinEarly(task.Id, id, a.Id);
+        else rig.Rows(a, new HostedRow(task.Id, HostedState.Running, id[..8], id, true, null, rig.Clock.Now));
+
+        Assert.Equal("Last reminder 09:00; 3 new PRs", LineOf(rig, task.Id));
+    }
+
+    // The kept line is an earlier run's, so a run that ends without a word still asks where to start it again, and the line
+    // stays for the next run. A run that repeats the same line has spoken, and asks nothing.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_silent_run_under_a_kept_line_asks_and_keeps_the_line(bool speaks)
+    {
+        using var rig = new Rig();
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Hourly");
+        Assert.True(rig.Tasks.SetSessionLine(task.Id, "Last reminder 09:00; 3 new PRs").IsSuccess);
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        const string id = "33333333-0000-0000-0000-000000000005";
+        rig.Rows(a, new HostedRow(task.Id, HostedState.Running, id[..8], id, true, null, rig.Clock.Now));
+        if (speaks) Assert.True(rig.Tasks.SetSessionLine(task.Id, "Last reminder 09:00; 3 new PRs").IsSuccess);
+
+        rig.Rows(a, Ended(task.Id, id, rig.Clock.Now, new HostedOutcome("failed", "exit 4", null)));
+
+        Assert.Equal("Last reminder 09:00; 3 new PRs", LineOf(rig, task.Id));
+        Assert.Equal(!speaks, StartAgainQuestion.Asks(rig.Tasks.Board.Tasks.Single(t => t.Id == task.Id)));
+    }
+
+    // A run that has not begun, or that stopped on the limit, still says so over an earlier run's line, and the line is back
+    // once a session works again.
+    [Fact]
+    public void A_start_question_and_a_limit_stop_show_over_a_kept_line()
+    {
+        using var rig = new Rig();
+        var limit = LimitHit(rig);
+        rig.Starts.LimitOf = _ => limit;
+        var a = rig.Server("A");
+        rig.Link.Servers = [a];
+        rig.Hear(a);
+        var task = rig.Task("Hourly");
+        Assert.True(rig.Tasks.SetSessionLine(task.Id, "Last reminder 09:00").IsSuccess);
+        rig.Starts.Take(task, Folder, Maybe<string>.None, clicked: false, Counting([]));
+        const string id = "33333333-0000-0000-0000-000000000006";
+        var running = new HostedRow(task.Id, HostedState.Running, id[..8], id, true, null, rig.Clock.Now);
+        rig.Rows(a, running);
+
+        rig.Rows(a, running with { Problem = HostedBook.WaitingProblem });
+        Assert.StartsWith("Waits on a question at its start on A", LineOf(rig, task.Id));
+        rig.Rows(a, running);
+        Assert.Equal("Last reminder 09:00", LineOf(rig, task.Id));
+
+        rig.Rows(a, Ended(task.Id, id, rig.Clock.Now, new HostedOutcome("stopped", "idle", null)));
+        Assert.True(HostedLimitResume.IsLine(LineOf(rig, task.Id)), LineOf(rig, task.Id));
+    }
+
     // Review finding 1: the first ended row can carry the job's mid-turn record, whose detail is a progress line. It is no
     // reason, so the line stays bare and the final record that follows still fills it.
     [Fact]

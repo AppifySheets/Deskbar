@@ -1298,10 +1298,14 @@ public sealed class HostedStarts : IDisposable
         // an entry is there: then another start of this task is on its way, and the line is that one's.
         var startOver = !waits && line == Starting(machine) && !entries.ContainsKey(row.TaskId);
         var ours = startOver || (waits
-            ? line.Length == 0 || line == Running(machine) || line == Starting(machine) || line.StartsWith($"Ran on {machine} and ended", StringComparison.Ordinal)
+            // Also over a line an earlier run left (Deskbar-reports #203): this session has not begun, and the line comes back
+            // once it does.
+            ? task.ShowsCarriedLine || line.Length == 0 || line == Running(machine) || line == Starting(machine) || line.StartsWith($"Ran on {machine} and ended", StringComparison.Ordinal)
             : line == Waits(machine));
         if (line == next || !ours) return;
-        tasks.SetStatusLine(row.TaskId, next).TapError(e => trace($"hosted starts: no status line on {row.TaskId}: {e}"));
+        // Running, a line a session wrote comes back instead of "Running on …" (Deskbar-reports #203, TaskItem.SessionLine).
+        (waits ? tasks.SetStatusLine(row.TaskId, next) : tasks.SetHostedLine(row.TaskId, next))
+            .TapError(e => trace($"hosted starts: no status line on {row.TaskId}: {e}"));
     }
 
     // ---- a comment the server's waiter took is read (Deskbar task e27d08ab) ----
@@ -1381,7 +1385,10 @@ public sealed class HostedStarts : IDisposable
             .Tap(() =>
             {
                 if (!running) tasks.SessionEnded(sessionId);
-                tasks.SetStatusLine(entry.Start.TaskId, running ? Running(machine) : EndedLine(machine, outcome));
+                // Or the line a session of the task wrote, which the start's lines had covered (Deskbar-reports #203): a
+                // repeating task's run reads where the last one stopped from it.
+                tasks.SetHostedLine(entry.Start.TaskId, running ? Running(machine) : EndedLine(machine, outcome))
+                    .TapError(e => trace($"hosted starts: no status line on {entry.Start.TaskId}: {e}"));
                 // Over before it was ever seen running: it had no time to say anything, so the task asks where to start
                 // it again (Deskbar task 6841a606). Running, the start-again question (if one was open) is answered.
                 // A resume that came up under a new id (Deskbar task e88e67d0, bug 4: Claude Code forks a flagged resume of a
@@ -1433,14 +1440,18 @@ public sealed class HostedStarts : IDisposable
             return;
         var line = task.StatusLine ?? "";
         var next = EndedLine(machine, row.Outcome);
-        var ours = last is not null
+        // A line an earlier run wrote, which this session neither replaced nor confirmed (Deskbar-reports #203): the session
+        // said nothing, so the task asks as below, but the line stays, since the next run may read it. Only while the task is
+        // under way: a run that ended with `task done` finished, whatever it left on the line.
+        var carried = task.ShowsCarriedLine && (last is not null || task.Status == TaskStatus.InProgress);
+        var ours = carried || (last is not null
             ? line == EndedLine(machine, null)
             : line.Length == 0 || line == Running(machine) || line == Starting(machine)
                 // A session that waited at its start (Deskbar task d077ef48, WaitingLine) and ended without beginning.
-                || line == Waits(machine);
+                || line == Waits(machine));
         if (!ours) return;
-        if (line != next)
-            tasks.SetStatusLine(row.TaskId, next).TapError(e => trace($"hosted starts: no status line on {row.TaskId}: {e}"));
+        if (line != next && !carried)
+            tasks.SetHostedLine(row.TaskId, next).TapError(e => trace($"hosted starts: no status line on {row.TaskId}: {e}"));
         // The session said nothing of its own, so the task asks the person where to start it again (Deskbar task 6841a606).
         // The late reason only rewords that question, which was asked when the end was first seen.
         // A session that stopped on the usage limit said nothing because it could not: the task starts again by itself once
@@ -1544,8 +1555,10 @@ public sealed class HostedStarts : IDisposable
     void LimitLine(Guid taskId, string machine, DateTimeOffset resetsAt)
     {
         var line = HostedLimitResume.Line(machine, resetsAt);
-        var now = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId)?.StatusLine;
-        if (now != line && HostedLimitResume.MayWriteOver(now))
+        var now = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId);
+        // Also over a line an earlier run left, which this session never touched (Deskbar-reports #203): without this nothing
+        // on the task would say it stopped. The next session's join gives that line back (WorkingLine.OnJoin).
+        if (now?.StatusLine != line && (HostedLimitResume.MayWriteOver(now?.StatusLine) || now?.ShowsCarriedLine == true))
             tasks.SetStatusLine(taskId, line).TapError(e => trace($"hosted starts: no limit line on {taskId}: {e}"));
     }
 

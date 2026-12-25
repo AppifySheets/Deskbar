@@ -1034,6 +1034,18 @@ public sealed record TaskItem(
     public IReadOnlyList<string> DeployNoticed { get; init; } = [];
 
     /// <summary>
+    /// The line a session last wrote, or none (Tasks.SessionLine, Deskbar-reports #203). It outlives the lines Deskbar writes
+    /// over <see cref="StatusLine"/> while a start waits, and comes back once a session joins. Written by
+    /// TaskBoard.SetSessionLine; stored as an optional `sessionLine`.
+    /// </summary>
+    public Maybe<SessionLine> SessionLine { get; init; }
+
+    /// <summary>
+    /// Whether the status line is one an earlier run left and the present session has not replaced or confirmed.
+    /// </summary>
+    public bool ShowsCarriedLine => SessionLine.HasValue && SessionLine.Value.Carried && StatusLine == SessionLine.Value.Text;
+
+    /// <summary>
     /// The recorded pull requests reported running where their app is deployed, oldest first, each once (task 8470d176,
     /// phase 2; Petre: "it's not about deskbar only, but all other software tasks"). Deskbar checks its own repository by
     /// itself against the build it runs, but it cannot see another app's servers, so the session that did the work checks
