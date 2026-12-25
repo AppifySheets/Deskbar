@@ -1587,6 +1587,63 @@ public sealed class RepoWatchRedMainTests
             main.Checks);
     }
 
+    // The three commits of report #204, personalized-health on 2026-12-24: 985e424 is the fix, 603b4fd broke main and
+    // 4bfd756 is the commit before it, whose run passed the same job under a wider name (run 51663019902).
+    static string FixAboveTheRedCommit(string fixRun, string redRun) => """
+        {"data":{"repository":{
+        "p1":{"state":"OPEN","mergeable":"MERGEABLE","baseRefName":"main","baseRef":{"target":{"oid":"985e424"}}},
+        "defaultBranchRef":{"name":"main","target":{"oid":"985e424",
+        "statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"tests / Tests (L6.2)",FIX_RUN,"detailsUrl":"https://x/fix"}]}},
+        "history":{"nodes":[
+        {"oid":"985e424","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"tests / Tests (L6.2)",FIX_RUN,"detailsUrl":"https://x/fix"}]}}},
+        {"oid":"603b4fd","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"tests / Tests (L6.2)",RED_RUN,"detailsUrl":"https://x/l62"}]}}},
+        {"oid":"4bfd756","statusCheckRollup":{"contexts":{"nodes":[
+        {"__typename":"CheckRun","name":"tests / Tests (L3.1, L5.1, L6.2)",PASSED_RUN,"detailsUrl":"https://x/wide"}]}}}]}}}}}}
+        """.Replace("FIX_RUN", fixRun).Replace("RED_RUN", redRun).Replace("PASSED_RUN", PassedRun);
+
+    const string PassedRun = "\"status\":\"COMPLETED\",\"conclusion\":\"SUCCESS\"";
+    const string RunningRun = "\"status\":\"IN_PROGRESS\",\"conclusion\":null";
+    const string AbortedRun = "\"status\":\"COMPLETED\",\"conclusion\":\"CANCELLED\",\"steps\":{\"nodes\":[{\"conclusion\":\"FAILURE\"}]}";
+
+    // Main is red at 603b4fd. Only a pass on that commit (its run repeated) or on one above it ends the red main: while the
+    // fix's run goes on, the older pass on 4bfd756 is the only one there is, and it never ran the commit that broke main.
+    [Theory]
+    [InlineData(RunningRun, AbortedRun, null)]
+    [InlineData(RunningRun, RunningRun, null)]
+    [InlineData(PassedRun, AbortedRun, "985e424")]
+    public void OnlyAPassOnTheRedCommitOrAboveItTurnsMainGreen(string fixRun, string redRun, string? greenAt)
+    {
+        var (board, ids) = Board(Pr1);
+        var red = new RedMain("main", "603b4fd", ["tests / Tests (L6.2)"], "https://x/l62", Now.AddMinutes(-20)) { Head = "603b4fd", Owner = ids[0] };
+        var state = RepoWatchState.Empty with { RedMains = new Dictionary<string, RedMain> { [Repository] = red } };
+
+        var step = Poll(state, board, [.. RepoWatch.ParseRepository([Pr1], FixAboveTheRedCommit(fixRun, redRun)).Value]);
+
+        Assert.Equal(greenAt is null, step.State.RedMains.ContainsKey(Repository));
+        Assert.Equal(greenAt is null ? 0 : 1, step.Nudges.Count(n => n.Text.Contains($"Main is green again: tests / Tests (L6.2) passed on main at {greenAt}.")));
+        Assert.Equal(greenAt is null ? 0 : 1, step.Nudges.Count(n => n.Text.Contains("Main is green again")));
+    }
+
+    // The red commit's own run, repeated and passed (a flaky test), is a green on the red commit. The docs-only head ran nothing.
+    [Fact]
+    public void ARepeatedRunOfTheRedCommitTurnsMainGreen()
+    {
+        var (board, ids) = Board(Pr1);
+        MainCheck pass = new("build", "https://x/build", CheckState.Passed);
+        var main = new MainFacts("main", "docs0001", [pass with { Commit = "bad0000001" }])
+            { Recent = [new RecentCommit("docs0001", []), new RecentCommit("bad0000001", [pass])] };
+        var red = new RedMain("main", "bad0000001", ["build"], "https://x/build", Now.AddMinutes(-20)) { Head = "bad0000001", Owner = ids[0] };
+        var state = RepoWatchState.Empty with { RedMains = new Dictionary<string, RedMain> { [Repository] = red } };
+
+        var step = Poll(state, board, Open(Pr1, HeadChecks.Pending, main));
+
+        Assert.Empty(step.State.RedMains);
+        Assert.Contains(step.Nudges, n => n.Text.Contains("Main is green again: build passed on main at bad0000."));
+    }
+
     // An include: leg beside the failed one, in the same run below a docs-only head, does not hide that failure (review
     // finding): only a check from a nearer commit, or the head's own, covers one below it.
     const string IncludeLegBesideAFailedLeg = """
