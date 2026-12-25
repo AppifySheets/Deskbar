@@ -32,8 +32,8 @@ namespace Deskbar.Core.Tasks;
 //     fix, and to leave main's failure alone if its failure is the same one (only its session can compare the two; a
 //     different failure it still fixes). Those whose checks had already failed before the watch saw main red are told
 //     the same at once, so a session already busy on main's test stops.
-//   * MAIN GOES GREEN when a check that failed passes on a later head and nothing fails there (a docs-only merge that
-//     skips the build does not count: the test has not run). Then everyone who was told to wait, and the owner, hears
+//   * MAIN GOES GREEN when a check that failed passes on a later head, nothing fails there and no other check that failed
+//     is still running (StillRunning). A docs-only merge that skips the build does not count: the test has not run. Then everyone who was told to wait, and the owner, hears
 //     it once, and the waiting ones are told how to rerun their checks on the fixed main (gh pr update-branch --rebase,
 //     which GitHub does on its side, so the session needs no local rebase).
 //
@@ -85,8 +85,24 @@ public static partial class RepoWatch
     static bool FailedAtOrAbove(MainFacts main, string mergeCommit) =>
         FailedOn(main).Any(c => Depth(main, RanOn(main, c)) <= Depth(main, mergeCommit));
 
-    // Main is green again for this red main: nothing failed on the head, and one of the checks that went red passed since.
-    static bool GreenFor(RedMain red, MainFacts main) => FailedOn(main).Count == 0 && PassedSince(red, main).Count > 0;
+    // Main is green again for this red main: nothing failed on the head, one of the checks that went red passed since, and
+    // none of them is still running.
+    static bool GreenFor(RedMain red, MainFacts main) =>
+        FailedOn(main).Count == 0 && PassedSince(red, main).Count > 0 && !StillRunning(red, main);
+
+    // WHETHER A RED CHECK HAS YET TO FINISH (Deskbar task c866d227, 2026-12-25). Main red on "core" and "windows", and a fix
+    // whose run passed "core" with "windows" still going: the running "windows" hides its own failure on the commit below
+    // (MainOf), so nothing looks failed, and the pass of "core" alone would call main green before "windows" has its say.
+    // Not "every red check must pass": one that was renamed, removed, skipped or cancelled never passes under its name, and
+    // would keep main red for good. A running or queued check run ends by itself (GitHub cancels one no runner takes), but a
+    // job WAITING for a person to approve its environment can sit there for weeks, so it holds nothing (AwaitsApproval).
+    // Overlaps, not Covers: a matrix leg sharing one value with the red one can still fail on what the red one failed on.
+    // A run on a commit before main FIRST went red did not test what broke it. Measured from Since, not from Head as
+    // PassedSince does (review finding): Head moves to the newest failure, and "windows" failed at the first red commit and
+    // repeated there has yet to finish even when "core" failed later, on a commit that did not run "windows".
+    static bool StillRunning(RedMain red, MainFacts main) =>
+        main.Checks.Any(c => c is { State: CheckState.Running, AwaitsApproval: false } && red.Checks.Any(n => Overlaps(c.Name, n))
+            && Depth(main, RanOn(main, c)) <= Depth(main, red.Since));
 
     // The red main's checks that passed on a commit containing the red one: on that commit itself (its run repeated) or on
     // one above it. Requiring the same check is what keeps a docs-only merge (build skipped) from calling main green. "The
@@ -439,7 +455,7 @@ public static partial class RepoWatch
             var carried = red with
             {
                 // A newer red head: the latest failure is the one to look at. The checks add up, so main is green only once
-                // one of them passes with nothing failing.
+                // one of them passes with nothing failing and none of them still running.
                 // The commit whose run failed (RedAt), not a docs-only commit on top of it (task b2b6e226's review).
                 Head = failed.Count > 0 ? RedAt(head, failed) : red.Head,
                 Url = failed.Count > 0 ? failed[0].Url : red.Url,
@@ -1170,7 +1186,10 @@ public static partial class RepoWatch
                 // Cancelled with a failed step: the run aborted itself after a failure (task 3a29edc2, MainChecksFragment).
                 // Only main's head carries steps, so elsewhere this never fires.
                 : conclusion == "cancelled" && FailedStep(node) ? CheckState.Failed
-                : CheckState.Other);
+                : CheckState.Other)
+            {
+                AwaitsApproval = Text(node, "status").Equals("WAITING", StringComparison.OrdinalIgnoreCase),
+            };
 
     // Whether one of a check run's steps ended in a red conclusion (RedConclusions). An answer without steps has none.
     static bool FailedStep(JsonElement checkRun) =>
@@ -1201,6 +1220,12 @@ public sealed record MainCheck(string Name, string Url, CheckState State)
     /// from a commit below it. Empty for the head's own checks and for a merge commit's (RepoWatch.RanOn reads it).
     /// </summary>
     public string Commit { get; init; } = "";
+
+    /// <summary>
+    /// The job waits for a person to approve its environment (GitHub's status WAITING). Its state is Running, since it has
+    /// not finished, but nothing says when it will, so a green main does not wait for it (RepoWatch.StillRunning).
+    /// </summary>
+    public bool AwaitsApproval { get; init; }
 }
 
 /// <summary>A check on main's head, folded: still running, passed, failed (a red conclusion), or anything else (cancelled, skipped).</summary>
