@@ -61,7 +61,9 @@ public sealed partial class ClaudeSessions
     {
         var entries = WakeEntries();
         var since = now - UsageAlarm.LookBack;
-        var calls = turns.SelectMany(session => Attributed(session.Key, session.Value, entries, since)).ToList();
+        // The oldest transcript first, so a call a fork copied counts for the session that made it (UsageDigest.Once).
+        var calls = UsageDigest.Once(turns.OrderBy(session => session.Value.Created)
+            .SelectMany(session => Attributed(session.Key, session.Value, entries, since)));
         // The window's readings since the last window change; right after a start, before the meter has read again, the
         // stored reading stands in, so early limit still has something to look at.
         var readings = windowReadings.IsEmpty && manager.State.Usage?.FiveHour is { } stored ? [stored] : windowReadings.ToArray();
@@ -184,8 +186,9 @@ public sealed partial class ClaudeSessions
     /// <summary>
     /// A session's calls in the sum (its subagents' included), when each of its turns began, and the keys of its calls
     /// that are expected rewrites rather than cold reloads (UsageReader.RewritesOf), and the turn starts a turn-end hook's
-    /// feedback began (UsageReader.FollowUpsOf), which attribution charges to the wake before them.
+    /// feedback began (UsageReader.FollowUpsOf), which attribution charges to the wake before them;
+    /// Created is when its oldest transcript was made.
     /// </summary>
     sealed record SessionTurns(IReadOnlyList<UsageCall> Calls, IReadOnlyList<DateTimeOffset> TurnStarts, IReadOnlySet<string> Rewrites,
-        IReadOnlySet<DateTimeOffset> FollowUps);
+        IReadOnlySet<DateTimeOffset> FollowUps, DateTimeOffset Created);
 }

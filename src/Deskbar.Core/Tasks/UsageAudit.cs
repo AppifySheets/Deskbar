@@ -419,7 +419,7 @@ public static class UsageAudit
     /// <summary>
     /// Keep-warm in the range: pings sent and tasks pinged (the usage log's lines), their cost, and the misses. The cost is
     /// the pings' own calls (Counted names them "keep-warm"), at the same rate as every other row, so the line and
-    /// the cause table agree; the log's own "cost N points" lines stand in only when no ping's call is in the transcripts.
+    /// the cause table agree; the log's own "cost N points" lines (KeepWarm.Points' estimate) stand in only when no ping's call is in the transcripts.
     /// Measured on 12-01: a ping writes a few hundred to a few thousand tokens, so 51 pings came to a few hundredths.
     /// </summary>
     public static AuditKeepWarm KeepWarmOf(AuditInput input, IReadOnlyList<AuditCall> calls)
@@ -612,7 +612,7 @@ public static class UsageAudit
             : $" The transcripts record {compaction.Unlogged} {(compaction.Count > 0 ? "more" : Plural(compaction.Unlogged, "compaction"))}, {compaction.Automatic} of them automatic"
               + (compaction.UnloggedBefore > 0 ? $", from {Tokens(compaction.UnloggedBefore)} of context" : "")
               + ".";
-        // What compacting itself cost. The plain input is named because the points cannot price it.
+        // What compacting itself cost. Most of it can be plain input, so that is named too.
         var own = compaction.Own is { Count: > 0 } calls
             ? $" The compactions' own calls (subagents' included), {calls.Count} in this range and counted above, cost {P(calls.Points)} points: "
               + $"{Tokens(calls.Written)} written, {Tokens(calls.Read)} read from the cache and {Tokens(calls.Input)} sent uncached."

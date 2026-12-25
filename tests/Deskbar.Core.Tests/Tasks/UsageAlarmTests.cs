@@ -125,6 +125,14 @@ public sealed class UsageAlarmTests
         Assert.EndsWith(" Counted at $2.10 a point (learned in the window before).", UsageInvestigations.FurtherTrip(trip, TimeZoneInfo.Utc));
     }
 
+    // Only a figure in points names a points rate: early limit shows the meter's reading, reload storm counts calls.
+    [Theory]
+    [InlineData("runaway", true)]
+    [InlineData("early-limit", false)]
+    [InlineData("reload-storm", false)]
+    public void A_further_trip_names_its_rate_only_for_points(string signal, bool named) =>
+        Assert.Equal(named, UsageInvestigations.FurtherTrip(new UsageTrip(At, signal, "figure", Rate), TimeZoneInfo.Utc).Contains("Counted at"));
+
     // Report #201: a rate under the default counts another computer's points against this one's dollars, so the alarm
     // counts at the default and says so; a rate above it is this window's own and stays.
     [Fact]

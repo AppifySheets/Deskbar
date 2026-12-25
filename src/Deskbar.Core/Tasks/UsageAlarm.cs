@@ -136,6 +136,10 @@ public static class UsageAlarm
     /// <summary>The signal's name on the pipe, in the trace and in a trip ("fast-burn").</summary>
     public static string Name(UsageSignal signal) => Names[signal];
 
+    /// <summary>Whether a trip's figure is spending counted in points; the others count reloads or show the meter's reading.</summary>
+    public static bool InPoints(string signal) =>
+        Named(signal).Map(s => s is not (UsageSignal.ReloadStorm or UsageSignal.EarlyLimit)).GetValueOrDefault(false);
+
     /// <summary>The signal a pipe name stands for; none for anything else.</summary>
     public static Maybe<UsageSignal> Named(string name) =>
         Names.TryFirst(pair => string.Equals(pair.Value, name.Trim(), StringComparison.OrdinalIgnoreCase)).Map(pair => pair.Key);

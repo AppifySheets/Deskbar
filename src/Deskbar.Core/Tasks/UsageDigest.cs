@@ -126,6 +126,13 @@ public static class UsageDigest
             .ToList();
     }
 
+    /// <summary>
+    /// Every session's calls, each call once. A fork's transcript repeats its parent's lines, keys and times included, so
+    /// one call can sit in two sessions; the session given first keeps it, so give them oldest transcript first. The alarm,
+    /// the digest and the audit all take their calls through here, or a fork would make their sums differ (report #201).
+    /// </summary>
+    public static IReadOnlyList<DigestCall> Once(IEnumerable<DigestCall> calls) => calls.DistinctBy(c => c.Call.Key).ToList();
+
     /// <summary>The calls of the burst (from BurstFrom to At).</summary>
     public static IReadOnlyList<DigestCall> InBurst(DigestInput input) =>
         input.Calls.Where(c => c.Call.At >= input.BurstFrom && c.Call.At <= input.At).ToList();
@@ -138,11 +145,11 @@ public static class UsageDigest
     public static IReadOnlyList<DigestCauseRow> ByCause(DigestInput input)
     {
         var burst = InBurst(input);
-        var total = burst.Sum(c => c.Call.Dollars);
+        var total = PointsOf(input, burst);
         return burst.GroupBy(c => c.Cause)
             .Select(g => new DigestCauseRow(g.Key, g.Select(c => c.SessionId).Distinct().Count(), g.Count(),
-                g.Sum(c => c.Call.Dollars), total == 0 ? 0 : (double)(g.Sum(c => c.Call.Dollars) / total), PointsOf(input, g)))
-            .OrderByDescending(row => row.Dollars).ThenBy(row => row.Cause, StringComparer.Ordinal)
+                g.Sum(c => c.Call.Dollars), total == 0 ? 0 : PointsOf(input, g) / total, PointsOf(input, g)))
+            .OrderByDescending(row => row.Points).ThenBy(row => row.Cause, StringComparer.Ordinal)
             .ToList();
     }
 
@@ -157,13 +164,13 @@ public static class UsageDigest
                 // What the session itself wrote first: a compaction's own call before it would hide a cold reload,
                 // and one alone in the burst would read as one, so then this is 0.
                 var first = calls.TryFirst(c => !c.Call.Compaction).Map(c => c.Call);
-                var main = calls.GroupBy(c => c.Cause).OrderByDescending(byCause => byCause.Sum(c => c.Call.Dollars)).First().Key;
+                var main = calls.GroupBy(c => c.Cause).OrderByDescending(byCause => PointsOf(input, byCause)).First().Key;
                 var session = meta.GetValueOrDefault(g.Key);
                 return new DigestSessionRow(g.Key, session?.Label ?? Short(g.Key), main, calls.Count, first.Map(c => c.Written).GetValueOrDefault(0), first.Map(c => c.Dollars).GetValueOrDefault(0),
                     calls.Sum(c => c.Call.Dollars), session?.Transcript ?? "",
                     first.Map(c => UsageReckoning.PointsOf([c], input.Rate)).GetValueOrDefault(0), PointsOf(input, calls));
             })
-            .OrderByDescending(row => row.Dollars).ThenBy(row => row.SessionId, StringComparer.Ordinal)
+            .OrderByDescending(row => row.Points).ThenBy(row => row.SessionId, StringComparer.Ordinal)
             .Take(TopSessions)
             .ToList();
     }
@@ -235,7 +242,7 @@ public static class UsageDigest
         text.AppendLine("Usage digest (Deskbar's own tables, from this machine's transcripts and the wake ledger).");
         text.AppendLine();
 
-        // The window: its start and reset, what the reading says is used, and k.
+        // The window: its start and reset, what the reading says is used, and the rate.
         text.AppendLine(input.FiveHour is { } window && !window.ResetBy(input.At)
             ? $"Window: {Time(window.ResetsAt - Window)} to {Time(window.ResetsAt)}, {window.Percent}% used as read at {Time(window.ReadAt)}, "
               + $"{Spent(WindowCalls(input, window))} spent on this machine since it began."
@@ -250,7 +257,11 @@ public static class UsageDigest
         });
         // The alarm measures fifteen minutes at most for a stretch of spending and leaves a typed resume's reload out, so a
         // session's total in the tables is rightly the larger one; unsaid, it reads as a third price for one spend.
-        text.AppendLine($"The tables below cover {Time(input.BurstFrom)} to {Time(input.At)} and every call in it, so they can show more than a trip's own stretch.");
+        text.AppendLine($"The tables below cover {Time(input.BurstFrom)} to {Time(input.At)} and every call in it, so they can show more than a trip's own stretch."
+            // Right after a reset the trip's fifteen minutes reach into the window before; the audit's range does not.
+            + (input.FiveHour is { } current && !current.ResetBy(input.At) && input.BurstFrom < current.ResetsAt - Window
+                ? $" The audit starts at the reset, {Time(current.ResetsAt - Window)}, so it leaves out what came before it."
+                : ""));
         text.AppendLine();
 
         text.AppendLine($"Burst {Time(input.BurstFrom)} to {Time(input.At)}: {burst.Count} calls by "
@@ -279,7 +290,7 @@ public static class UsageDigest
         text.AppendLine(reloads.Count == 0
             ? "Cold reloads: none."
             : $"Cold reloads ({Tokens(ReloadTokens)} or more written in one call): {reloads.Count}, {Spent(reloads)}, "
-              + $"{(burst.Sum(c => c.Call.Dollars) is var all && all > 0 ? reloads.Sum(c => c.Call.Dollars) / all * 100 : 0):0}% of the burst.");
+              + $"{(PointsOf(input, burst) is var all && all > 0 ? PointsOf(input, reloads) / all * 100 : 0):0}% of the burst.");
         // Counted in every table above, under the turn it ran in; named here, since no table says which calls they are.
         if (compactions.Count > 0) text.AppendLine($"Compactions' own calls: {compactions.Count}, {Spent(compactions)}.");
         text.AppendLine(empty.Count == 0

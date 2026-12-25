@@ -194,6 +194,13 @@ public sealed partial class UsageInvestigationActions : IDisposable
         // The window began five hours before its reset; a reading that is missing or already past its reset says nothing
         // about the current window, so the five hours before the trip stand in for it.
         var windowStart = fiveHour is { } window && window.ResetsAt > now ? window.ResetsAt - UsageDigest.Window : now - UsageDigest.Window;
+        // The digest's burst is not cut at the reset: a trip just after one counted minutes from before it too (report #201).
+        var burstStart = now - UsageDigest.Burst;
+        var since = burstStart < windowStart ? burstStart : windowStart;
+        // ONE RATE (reports #159 and #201): the trip's, which the alarm and the task's title were counted at, for the audit
+        // and the digest alike. A trip by hand has none and takes the one the alarm counts at now; with no sum made yet the
+        // audit works one out (UsageAudit.RateOf) and the digest takes that.
+        var known = trip.Rate ?? (sessions.Estimate is { } estimate ? UsageReckoning.Counting(estimate.Rate) : null);
         var labels = Labels();
         var entries = wakeEntries();
         // The usage audit of the same window goes under the digest (UsageInvestigationActions.Audit.cs), so the investigator
@@ -204,13 +211,10 @@ public sealed partial class UsageInvestigationActions : IDisposable
         var title = UsageAudits.Title(range, now, zone);
         running.Add(Observable.Start(() =>
                 {
-                    var read = Transcripts(windowStart);
-                    // ONE RATE (reports #159 and #201): the trip's, which the alarm and the task's title were counted at,
-                    // for the audit and the digest alike. A trip by hand has none, so the audit works one out
-                    // (UsageAudit.RateOf) and the digest takes it; the default is left when that audit fails.
-                    var report = Result.Try(() => Audited(range, events, who, entries, read, trip.Rate));
-                    var rate = trip.Rate ?? report.Match(r => r.Rate, _ => UsageReckoning.Default);
-                    return (Digest: Digest(trip, fiveHour, windowStart, labels, entries, read, rate),
+                    var read = Transcripts(since);
+                    var report = Result.Try(() => Audited(range, events, who, entries, read, known));
+                    var rate = known ?? report.Match(r => r.Rate, _ => UsageReckoning.Default);
+                    return (Digest: Digest(trip, fiveHour, since, burstStart, labels, entries, read, rate),
                         Audit: report.Map(r => UsageAudit.Markdown(r, title, zone)));
                 }, TaskPoolScheduler.Default)
             .ObserveOn(scheduler)
@@ -243,17 +247,18 @@ public sealed partial class UsageInvestigationActions : IDisposable
         return byTask;
     }
 
-    // The digest's markdown (UsageDigest.Markdown) from every transcript written since the window began. Off the UI thread.
-    Result<string> Digest(UsageTrip trip, UsageWindow? fiveHour, DateTimeOffset windowStart, IReadOnlyDictionary<string, string> labels,
+    // The digest's markdown (UsageDigest.Markdown) from every transcript written since the window or the burst began, the earlier. Off the UI thread.
+    Result<string> Digest(UsageTrip trip, UsageWindow? fiveHour, DateTimeOffset since, DateTimeOffset burstStart,
+        IReadOnlyDictionary<string, string> labels,
         IReadOnlyList<WakeEntry> entries, IReadOnlyList<(string SessionId, string Project, string Path, IReadOnlyList<string> Lines)> read,
         ReckoningRate rate)
     {
-        var calls = read.SelectMany(t => UsageDigest.CallsOf(t.SessionId, t.Lines, entries, windowStart)).ToList();
+        var calls = UsageDigest.Once(read.SelectMany(t => UsageDigest.CallsOf(t.SessionId, t.Lines, entries, since)));
         var spending = calls.Select(c => c.SessionId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var digestSessions = read.Where(t => spending.Contains(t.SessionId))
             .Select(t => new DigestSession(t.SessionId, labels.TryGetValue(t.SessionId, out var label) ? label : $"no task, {t.Project}", t.Path))
             .ToList();
-        var input = new DigestInput(trip.At, Max(trip.At - UsageDigest.Burst, windowStart), fiveHour, rate, [trip],
+        var input = new DigestInput(trip.At, burstStart, fiveHour, rate, [trip],
             digestSessions, calls, Maybe<double>.None);
         return UsageDigest.Markdown(input, zone);
     }
@@ -287,6 +292,8 @@ public sealed partial class UsageInvestigationActions : IDisposable
                 var lines = paths.SelectMany(f => f.Subagent ? SubagentFiles.WithoutTurns(keeper.LinesOf(f.Path)) : keeper.LinesOf(f.Path)).ToList();
                 return (g.Key, project, paths[0].Path, (IReadOnlyList<string>)lines);
             })
+            // Oldest first, so a call a fork copied stays with the session that made it (UsageDigest.Once).
+            .OrderBy(t => File.GetCreationTimeUtc(t.Item3))
             .ToList();
     }
 
@@ -330,8 +337,6 @@ public sealed partial class UsageInvestigationActions : IDisposable
         keeper.Update(task.Id, record => record with { StartFailed = true });
         if (!restarted && error.Contains("not trusted", StringComparison.OrdinalIgnoreCase)) actions.OfferTrust(folder, error);
     }
-
-    static DateTimeOffset Max(DateTimeOffset a, DateTimeOffset b) => a > b ? a : b;
 
     static string Short(Guid id) => id.ToString()[..8];
 
