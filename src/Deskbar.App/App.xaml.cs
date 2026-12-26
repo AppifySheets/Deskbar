@@ -218,6 +218,7 @@ public partial class App : Application
     // investigation, a process snapshot and a session on a task, and `memory stop` ends what the guard allows. Built beside
     // usageInvestigations, disposed with it.
     MemoryInvestigationActions? memoryInvestigations;
+    Deskbar.Windows.Monitoring.LowMemoryListener? lowMemory; // Windows' low-memory signals, for the memory snapshot
 
     // A comment wakes its session (plan docs/superpowers/plans/2026-11-24-comment-wakes-session.md): the per-session inbox
     // files under the state folder, which `claude-wait` registers waiters on, and the waker that delivers Petre's comments.
@@ -3974,11 +3975,13 @@ public partial class App : Application
         // ClaudeSessions.MemoryTrips (the memory average, a command Claude Code stopped for memory); ObserveOn posts the
         // hand-off to the dispatcher so a session never starts from inside the load reading's own callback.
         var uiScheduler = new System.Reactive.Concurrency.SynchronizationContextScheduler(new System.Windows.Threading.DispatcherSynchronizationContext(Dispatcher));
+        lowMemory = new Deskbar.Windows.Monitoring.LowMemoryListener();
         memoryInvestigations = new MemoryInvestigationActions(manager, tasks!, claudeSessions, claudeActions,
             new Deskbar.Windows.Monitoring.ProcessMemory(), AppPaths.NewStateDir,
             Path.Combine(AppPaths.NewStateDir, ControlCommandLine.ShimName),
             uiScheduler,
-            trace: ClickTrace.On ? ClickTrace.Write : null);
+            trace: ClickTrace.On ? ClickTrace.Write : null,
+            lowMemoryHeard: () => lowMemory.Heard);
         claudeSessions.MemoryTrips
             .ObserveOn(uiScheduler)
             .Subscribe(trip => memoryInvestigations?.Trip(trip).Match(
@@ -5244,7 +5247,7 @@ public partial class App : Application
             // No more `claude` polls or resumes once the session is ending; running Claude sessions are not touched.
             DisposeAssistants();
             usageInvestigations?.Dispose();
-            memoryInvestigations?.Dispose();
+            memoryInvestigations?.Dispose(); lowMemory?.Dispose();
             claudeActions?.Dispose();
             commentWaker?.Dispose();
             // Every permission question released: its hook script ends printing nothing, and the terminal asks.
@@ -5832,7 +5835,7 @@ public partial class App : Application
         // No more `claude` polls or resumes once the app is going; running Claude sessions are not touched.
         DisposeAssistants();
         usageInvestigations?.Dispose();
-        memoryInvestigations?.Dispose();
+        memoryInvestigations?.Dispose(); lowMemory?.Dispose();
         claudeActions?.Dispose();
         commentWaker?.Dispose();
         // Every permission question left (none after a restart's handover, at the top) released: its hook script ends

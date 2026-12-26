@@ -33,6 +33,9 @@ public sealed record UsageTrip(DateTimeOffset At, string Signal, string Summary,
 {
     /// <summary>The signal of a trip made by hand with `usage investigate`.</summary>
     public const string Manual = "manual";
+
+    /// <summary>When Claude Code stopped the command, for the memory investigator's `low-memory-stop` trip: earlier than the trip, which waits for the session's turn to end.</summary>
+    public DateTimeOffset? StoppedAt { get; init; }
 }
 
 /// <summary>

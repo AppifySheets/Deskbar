@@ -1,4 +1,5 @@
 using System.Globalization;
+using CSharpFunctionalExtensions;
 
 namespace Deskbar.Core.Tasks;
 
@@ -105,6 +106,10 @@ public static class MemoryInvestigator
             "",
             $"1. Read the snapshot: Deskbar's first line on your task, with `{shim} task show {id}`. It is code, not a guess: memory now, "
             + "the programs holding most, the largest processes with their command lines, and which Claude session and task owns each.",
+            // Deskbar-reports #206: a stop with a third of the memory available sent the session looking for a shortage.
+            $"   For {MemoryInvestigations.ReapSignal}, read the line on the stop first: Claude Code goes by Windows' low-memory signal, which follows the free page list and can come "
+            + "while much memory is available, as the file cache fills. If plenty was available at the signal and the commit charge was well under its limit, memory was not short: "
+            + "say so with those figures and stop nothing on account of it. The figures are from just after the signal, when a large stopped command may already have given its memory back.",
             "2. For each large holder decide: working (a build or test run of a live session) or idle and swollen. Use its command line and "
             + "that program's own logs and cache folders (Read, Glob and Grep work on any folder of this PC: a server's log folder under the user profile, "
             + "the repository beside it), never a whole large file; read tails and search for what you need. "
@@ -151,5 +156,6 @@ public static class MemoryInvestigator
     /// (memory now, top groups), so the session and the user see memory stayed short.
     /// </summary>
     public static string FurtherTrip(UsageTrip trip, MemorySnapshot snapshot, TimeZoneInfo zone) =>
-        $"Tripped again at {TimeZoneInfo.ConvertTime(trip.At, zone).ToString("HH:mm", CultureInfo.InvariantCulture)}: {trip.Signal}, {trip.Summary}. Now: {snapshot.Short()}.";
+        $"Tripped again at {TimeZoneInfo.ConvertTime(trip.At, zone).ToString("HH:mm", CultureInfo.InvariantCulture)}: {trip.Signal}, {trip.Summary}. Now: {snapshot.Short()}."
+        + snapshot.State.StopLine(trip.At, zone).Map(line => " " + line).GetValueOrDefault("");
 }
