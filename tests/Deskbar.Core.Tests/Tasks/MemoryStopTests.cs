@@ -31,7 +31,6 @@ public sealed class MemoryStopTests
         P(41, "mid", 40),
         P(42, "ui", 41, window: true),          // ... with a window under it
         P(50, "lsass", 1),
-        P(OwnPid, "Deskbar", 1),
         P(60, "python", 11),                    // another python under the same session
         P(70, "pwsh", 1),                       // a windowless shell that launched a claude
         P(71, "claude", 70),
@@ -42,6 +41,13 @@ public sealed class MemoryStopTests
         P(81, "wrapper", 11),
         P(82, "inner", 81, started: false),     // ... and one under a readable parent
         P(90, "vmmemWSL", 0),
+        P(100, "claude", 1),                    // a pty host, its session, and the `deskbar ctl claude-hold` client every
+        P(101, "claude", 100),                  // session keeps running under it (Deskbar-reports #208)
+        P(102, "bash", 101),
+        P(103, "Deskbar-2.6.301-win-x64", 102),
+        P(110, "pwsh", 1),                      // a windowless shell that launched the app itself
+        P(98, "Deskbar", 110),                  // ... and a client, found first in the tree: the app is still the one named
+        P(OwnPid, "Deskbar", 110),
     ];
 
     static readonly IReadOnlyDictionary<int, ProcessSample> ByPid = Processes.ToDictionary(p => p.ProcessId);
@@ -68,7 +74,7 @@ public sealed class MemoryStopTests
         Assert.Equal("that is a Claude Code process: closing a session is task close --stop-claude, the user's choice", Error(Check(11)));
 
     [Fact]
-    public void Versioned_deskbar_name_is_refused() => Assert.Equal("that is Deskbar itself", Error(Check(74)));
+    public void Versioned_deskbar_name_is_refused() => Assert.Equal("that is a Deskbar process", Error(Check(74)));
 
     [Fact]
     public void Process_without_start_time_is_refused_even_when_approved() =>
@@ -130,7 +136,23 @@ public sealed class MemoryStopTests
     public void A_windowless_parent_of_claude_or_deskbar_is_refused_even_approved()
     {
         Assert.Equal("pwsh has a Claude Code process under it: closing a session is task close --stop-claude, the user's choice", Error(Check(70, approved: true)));
-        Assert.Equal("cmd has Deskbar itself under it", Error(Check(72, approved: true)));
+        Assert.Equal("cmd has a Deskbar process under it", Error(Check(72, approved: true)));
+        Assert.Equal("pwsh has Deskbar itself under it", Error(Check(110, approved: true)));
+    }
+
+    // Every live session has a Deskbar client under it, so the reason must be the claude, not that client (Deskbar-reports #208).
+    [Theory]
+    [InlineData(100)]
+    [InlineData(101)]
+    public void A_claude_with_a_deskbar_client_under_it_is_refused_as_claude(int pid) =>
+        Assert.Equal("that is a Claude Code process: closing a session is task close --stop-claude, the user's choice", Error(Check(pid, approved: true)));
+
+    // The client and the shell over it are still refused: ending them cuts the session off from Deskbar.
+    [Fact]
+    public void A_sessions_deskbar_client_is_refused_without_being_called_deskbar_itself()
+    {
+        Assert.Equal("bash has a Deskbar process under it", Error(Check(102, approved: true)));
+        Assert.Equal("that is a Deskbar process", Error(Check(103, approved: true)));
     }
 
     [Fact]
