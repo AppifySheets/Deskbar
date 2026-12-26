@@ -143,4 +143,24 @@ public class ClaudeRunningTests
 
         Assert.Equal(["waiting", "progress, important", "progress, recent", "backlog"], ordered);
     }
+
+    // Deskbar-reports #205: a hosted session's server lists it busy while a background command of its own runs, and its
+    // move waited for a turn that had long ended. The Stop hook settles it, once it has stood for a moment.
+    [Fact]
+    public void A_hosted_session_whose_stop_hook_came_is_in_no_turn_though_its_server_says_busy()
+    {
+        var stopped = new Dictionary<string, DateTimeOffset> { ["s"] = Now };
+        var prompted = new Dictionary<string, DateTimeOffset> { ["s"] = Now.AddMinutes(-4) };
+        bool InTurn(TimeSpan after, bool busy = true) => ClaudeRunning.HostedInTurn("s", busy, prompted, stopped, Now + after);
+
+        Assert.True(InTurn(TimeSpan.FromSeconds(1)));
+        Assert.False(InTurn(ClaudeRunning.HostedStopSettles));
+        Assert.False(InTurn(TimeSpan.FromSeconds(1), busy: false));
+
+        // The command's end starts a new turn: its prompt is later than the Stop.
+        prompted["s"] = Now.AddMinutes(50);
+        Assert.True(InTurn(TimeSpan.FromMinutes(51)));
+        // No hook heard: the server's word stands.
+        Assert.True(ClaudeRunning.HostedInTurn("other", true, prompted, stopped, Now.AddHours(1)));
+    }
 }

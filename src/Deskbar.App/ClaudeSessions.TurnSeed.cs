@@ -75,6 +75,14 @@ public sealed partial class ClaudeSessions
             });
     }
 
+    /// <summary>
+    /// Whether the session's transcript, for a hosted one this PC's mirror of it, ends on a finished turn with no subagent
+    /// out (ClaudeTranscript.TurnEndedAt). False when there is none or it cannot be read. For a queued move
+    /// (ClaudeTaskActions.InTurn, Deskbar-reports #205); one tail read on the caller's thread.
+    /// </summary>
+    public bool TranscriptTurnOver(TaskSession session) =>
+        TranscriptToRead(session).Map(path => ClaudeTranscript.TurnEndedAt(ReadTail(path)).HasValue).GetValueOrDefault(false);
+
     // Off the UI thread: which sessions' tails had lines (Read), and the end of each one's last turn when it is over.
     static (IReadOnlyList<string> Read, ImmutableDictionary<string, DateTimeOffset> Ended) ReadTurnEnds(IReadOnlyList<(string Id, string Path)> sessions)
     {

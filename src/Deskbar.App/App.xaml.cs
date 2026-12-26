@@ -3422,7 +3422,7 @@ public partial class App : Application
         // placement PR 3b). Whether Claude is in a turn on it is read from the task actions, built further down.
         sessionMover = new Remote.SessionMover(tasks!, remoteLink!, new Deskbar.Windows.Claude.GitCli(), hostedStarts, hostedTranscripts, claudeSessions,
             (taskId, session, kind, text, within) => hostedActs.Ask(taskId, session, kind, text, within),
-            (task, session) => claudeActions?.SessionsOf(task).Any(view => view.Id == session.Id && view.State == Core.Tasks.SessionState.Working) ?? true,
+            (task, session) => claudeActions?.InTurn(task, session) ?? true,
             () => manager.State.ReposFolder, () => manager.State.ClaudeTaskModelInEffect, claudeHome, Path.Combine(AppPaths.NewStateDir, "remote"),
             ClickTrace.Write,
             // For a session that moves itself once its turn ends (`task restart --after-turn`, Deskbar task baf4e710).
@@ -3780,6 +3780,8 @@ public partial class App : Application
                 // A session on the paired server is working by the server's rows (Deskbar task 5602b339). Read late:
                 // hostedStarts is built after this.
                 HostedBusy = sessionId => hostedStarts?.Busy(sessionId) ?? false,
+                TranscriptTurnOver = claudeSessions.TranscriptTurnOver,
+                HostedCommentOnItsWay = sessionId => hostedActs?.CommentOnItsWay(sessionId) ?? false,
                 HostedUnheard = session => hostedStarts?.Unheard(session) ?? false,
                 // And the Stop button stops such a session's turn on the server (remote sessions step 5, part A).
                 HostedStop = (taskId, session) => hostedActs?.Stop(taskId, session) ?? Result.Failure("Deskbar is still starting up"),

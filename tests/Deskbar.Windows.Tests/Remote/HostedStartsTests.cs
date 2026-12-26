@@ -142,7 +142,14 @@ public class HostedStartsTests
 
         public void Run(TimeSpan span) => Clock.AdvanceBy(span.Ticks);
 
-        public void Dispose() => Starts.Dispose();
+        // A folder a test gave the mover, removed with the rig.
+        public string? Scratch { get; set; }
+
+        public void Dispose()
+        {
+            Starts.Dispose();
+            if (Directory.Exists(Scratch)) Directory.Delete(Scratch, true);
+        }
     }
 
     static Func<Task<Result<string>>> Counting(List<int> calls) => () =>
@@ -1188,5 +1195,111 @@ public class HostedStartsTests
 
         Assert.Equal(HostedLimitResume.NotStartedOpening + "no folder", LineOf(rig, task.Id));
         Assert.True(StartAgainQuestion.Asks(TaskOf(rig, task.Id)));
+    }
+
+    // ---- a move queued for the end of the turn that does not happen (SessionMover, Deskbar-reports #205) ----
+
+    // No `claude` on this machine: the sessions' list is never read.
+    sealed class NoClaude : IClaudeCli
+    {
+        public Task<Result<string>> Run(IReadOnlyList<string> arguments, string? workingDirectory, TimeSpan timeout) =>
+            Task.FromResult(Result.Failure<string>("no claude"));
+    }
+
+    // A session live on server A that asks (or whose user asks) to move here, the nudges sent, and the mover. `leave` is A's
+    // answer to its leave act (a failure unless given); every other act succeeds.
+    static (Rig Rig, TaskItem Task, List<WatchNudge> Nudges, SessionMover Mover) Leaving(Func<bool> inTurn, Task<Result<HostedActDone>>? leave = null)
+    {
+        var rig = new Rig();
+        var server = rig.Server("A");
+        rig.Link.Servers = [server with { Status = server.Status with { PeerFeatures = [LinkFeatures.HostedStart, LinkFeatures.SessionMove] } }];
+        var task = rig.Task("Needs this PC");
+        // A real folder: a move here needs the session's folder on this PC.
+        Assert.True(rig.Tasks.Join(task.Id, rig.Tasks.NewSession(Moved, Path.GetTempPath()) with { Host = server.Id }).IsSuccess);
+        var nudges = new List<WatchNudge>();
+        rig.Tasks.WatchNudges.Subscribe(nudges.Add);
+        var state = Path.Combine(Path.GetTempPath(), "deskbar-mover-" + Guid.NewGuid().ToString("N"));
+        rig.Scratch = state;
+        var sessions = new Deskbar.App.ClaudeSessions(rig.Tasks, rig.Manager, new NoClaude(), rig.Clock, _ => Maybe<Guid>.None, state);
+        var mover = new SessionMover(rig.Tasks, rig.Link, new CleanGit(), rig.Starts, new HostedTranscripts(rig.Tasks, rig.Link, state, rig.Clock, rig.Traces.Add),
+            sessions, (_, _, kind, _, _) => kind == HostedActKind.Leave
+                ? leave ?? Task.FromResult(Result.Failure<HostedActDone>("its link dropped"))
+                : Task.FromResult(Result.Success(new HostedActDone(Guid.NewGuid(), HostedActRoad.Held, null))),
+            (_, _) => inTurn(), () => null, () => "opus", state, state, rig.Traces.Add, rig.Clock);
+        return (rig, TaskOf(rig, task.Id), nudges, mover);
+    }
+
+    [Fact]
+    public void A_session_whose_own_move_gives_up_on_its_turn_is_told()
+    {
+        var (rig, task, nudges, mover) = Leaving(() => true);
+        using var owned = rig;
+        using var moves = mover;
+
+        Assert.StartsWith("Queued", mover.RestartAfterTurn(task, "here").Value);
+        rig.Run(TimeSpan.FromMinutes(29));
+        Assert.Empty(nudges);
+        Assert.True(mover.Moving(task.Id));
+
+        rig.Run(TimeSpan.FromMinutes(2));
+
+        var nudge = Assert.Single(nudges);
+        Assert.Equal(task.Id, nudge.TaskId);
+        Assert.Contains("you still run on A", nudge.Text);
+        Assert.Contains("did not end within 30 minutes", nudge.Text);
+        Assert.Contains($"task restart {task.Id} --on here --after-turn", nudge.Text);
+        Assert.False(mover.Moving(task.Id));
+    }
+
+    [Fact]
+    public void A_session_its_server_does_not_let_go_is_told()
+    {
+        var turn = true;
+        var (rig, task, nudges, mover) = Leaving(() => turn);
+        using var owned = rig;
+        using var moves = mover;
+        Assert.True(mover.RestartAfterTurn(task, "here").IsSuccess);
+
+        turn = false;
+        rig.Run(TimeSpan.FromSeconds(10));
+
+        Assert.Contains("A did not let it go: its link dropped", Assert.Single(nudges).Text);
+    }
+
+    // The user's restart just after the turn ended takes the queued one's place: the poll must not call the queued one failed
+    // while it runs. The session is told once, when that restart fails.
+    [Fact]
+    public void A_restart_that_overtakes_the_queued_move_replaces_it()
+    {
+        var turn = true;
+        var leave = new TaskCompletionSource<Result<HostedActDone>>();
+        var (rig, task, nudges, mover) = Leaving(() => turn, leave.Task);
+        using var owned = rig;
+        using var moves = mover;
+        Assert.True(mover.RestartAfterTurn(task, "here").IsSuccess);
+
+        turn = false;
+        Assert.StartsWith("Restarting", mover.RestartAfterTurn(task, "here", byUser: true).Value);
+        rig.Run(TimeSpan.FromSeconds(20));
+        Assert.Empty(nudges);
+        Assert.DoesNotContain(TaskOf(rig, task.Id).Comments, c => c.Markdown.Contains("was not restarted"));
+
+        leave.SetResult(Result.Failure<HostedActDone>("its link dropped"));
+        Assert.Single(nudges);
+    }
+
+    // The user's own click: the thread's line is for them, and the session never knew of a move.
+    [Fact]
+    public void A_move_the_user_asked_for_is_not_told_to_the_session()
+    {
+        var (rig, task, nudges, mover) = Leaving(() => true);
+        using var owned = rig;
+        using var moves = mover;
+        Assert.True(mover.RestartAfterTurn(task, "here", byUser: true).IsSuccess);
+
+        rig.Run(TimeSpan.FromMinutes(31));
+
+        Assert.Empty(nudges);
+        Assert.Contains(TaskOf(rig, task.Id).Comments, c => c.Markdown.Contains("did not end within 30 minutes"));
     }
 }
