@@ -75,6 +75,12 @@ public sealed class HostedActSender : IDisposable
     /// <summary>Whether a message, stop or end for this hosted session can go to its server (see the header).</summary>
     public bool Takes(TaskSession session) => Refusal(session).HasNoValue;
 
+    /// <summary>
+    /// Whether a comment for this hosted session still waits for its server's answer. The server may be compacting the session
+    /// or resuming it with the comment, so a busy row then is that work, whatever its last Stop hook said (ClaudeTaskActions.InTurn).
+    /// </summary>
+    public bool CommentOnItsWay(string sessionId) => queue.Waits(sessionId, HostedActKind.Comment);
+
     // A session that joined this long ago or less goes to its server even when the server's latest rows do not name it yet
     // (Deskbar-reports #95): a session on IT-PC094 ran `task start --on IT-PC094` and `task end-sessions` straight after,
     // and the end was refused here because the rows, sent every few seconds, still predated the new session. The server

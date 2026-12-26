@@ -41,6 +41,17 @@ public static class SessionMove
         "Claude is in a turn on this session. Stop it, or wait for the turn to end, then restart it on the other machine.";
 
     /// <summary>
+    /// What a session that asked to be moved (`task restart --after-turn`) is told when the move did not happen and it still
+    /// runs where it was (Deskbar-reports #205). It ended its turn trusting the move, so without this it sits idle until
+    /// the stalled ask. <paramref name="where"/> is the word it typed after --on, for the command to run again.
+    /// </summary>
+    public static string NotMoved(Guid taskId, string machine, string label, string where, string why) =>
+        $"the restart on {label} you asked for did not happen, so you still run on {machine}. Why: {why.TrimEnd('.', ' ')}. "
+        + "Go on with whatever this machine can do. If the rest needs the move, clear that reason first, then run "
+        + $"deskbar.cmd task restart {taskId} --on {where} --after-turn again and end your turn. "
+        + "If you cannot clear it, say so with task ask.";
+
+    /// <summary>
     /// The session a move takes: the task's latest session that was not replaced by another (a copy), live or ended. None
     /// for a task no session ever joined, which has nothing to move (Start Claude starts one wherever it is set to).
     /// </summary>
