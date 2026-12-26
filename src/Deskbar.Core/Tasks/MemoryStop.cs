@@ -12,7 +12,7 @@ namespace Deskbar.Core.Tasks;
 // Two kinds of refusal, in this order, and the order is the words the session reads:
 //
 //   HARD RULES, which nothing lifts, not even `--approved`:
-//     no such process, Deskbar itself, a Claude Code process, a system process, a window anywhere in the tree,
+//     no such process, Deskbar, a Claude Code process, a system process, a window anywhere in the tree,
 //     a member whose start time could not be read, a member Windows does not let Deskbar end.
 //   TWO THE USER MAY LIFT, by answering a question that names the pid (Approved reads that answer from the thread):
 //     no Claude session started it, it came back after a stop.
@@ -83,12 +83,21 @@ public static class MemoryStops
         bool IsDeskbar(ProcessSample p) => p.ProcessId == ownProcessId || Bare(p.Name).StartsWith("Deskbar", StringComparison.OrdinalIgnoreCase);
         // StartsWith, not equality: the installed copy runs as "Deskbar-2.6.169-win-x64", named after its version.
 
-        if (members.FirstOrDefault(IsDeskbar) is { } deskbar)
-            return Result.Failure<StopPlan>(deskbar.ProcessId == processId ? "that is Deskbar itself" : $"{name} has Deskbar itself under it");
+        // "Deskbar itself" is the app running this check. Any other process of that name is a second copy or, far more often,
+        // the `deskbar ctl claude-hold` client every live session keeps under it: refused too (ending it cuts the session off
+        // from Deskbar), but never called the app.
+        string DeskbarWords(ProcessSample p) => p.ProcessId == ownProcessId ? "Deskbar itself" : "a Deskbar process";
+
+        if (IsDeskbar(process)) return Result.Failure<StopPlan>($"that is {DeskbarWords(process)}");
+        // claude before a Deskbar further down: because of that client, asking about Deskbar first gave every live session,
+        // its pty host and the shared daemon the reason "has Deskbar itself under it" (Deskbar-reports #208).
         if (members.FirstOrDefault(p => Is(p, "claude")) is { } claude)
             return Result.Failure<StopPlan>(claude.ProcessId == processId
                 ? "that is a Claude Code process: closing a session is task close --stop-claude, the user's choice"
                 : $"{name} has a Claude Code process under it: closing a session is task close --stop-claude, the user's choice");
+        // The app's own process first, so a tree holding both the app and a client names the app.
+        if (members.Where(IsDeskbar).OrderByDescending(p => p.ProcessId == ownProcessId).FirstOrDefault() is { } deskbar)
+            return Result.Failure<StopPlan>($"{name} has {DeskbarWords(deskbar)} under it");
         if (SystemNames.Contains(name) || processId <= 4) return Result.Failure<StopPlan>($"{name} is a system process");
         if (members.Any(member => member.OwnsVisibleWindow))
             return Result.Failure<StopPlan>($"{name} (or a process under it) has a window: the user closes their own apps");
