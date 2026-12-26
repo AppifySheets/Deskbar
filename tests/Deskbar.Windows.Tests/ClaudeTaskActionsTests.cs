@@ -108,6 +108,8 @@ public class ClaudeTaskActionsTests
             _ => Result.Failure<Deskbar.Core.Remote.SshAttachTarget>("not paired");
         // Whether the paired server's rows say a hosted session is busy (seams.HostedBusy); none is, unless a test says.
         public Func<string, bool> ServerBusy { get; set; } = _ => false;
+        public bool CommentOnItsWay { get; set; }
+        public bool TranscriptOver { get; set; } = true;
         public Maybe<nint> Editor { get; set; } = Maybe<nint>.None;
         // The console or terminal window an interactive session's process runs in (task 0045ddbf, seams.SessionWindow);
         // none unless a test gives one, and each agent asked about is recorded.
@@ -253,6 +255,8 @@ public class ClaudeTaskActionsTests
                     return Result.Success(System.Reactive.Linq.Observable.Never<string>());
                 },
                 HostedBusy = id => ServerBusy(id),
+                TranscriptTurnOver = _ => TranscriptOver,
+                HostedCommentOnItsWay = _ => CommentOnItsWay,
                 Home = () => Home,
             }, Clock);
 
@@ -2365,5 +2369,34 @@ public class ClaudeTaskActionsTests
             a is not null && b is not null && a.Program == b.Program && a.Arguments.SequenceEqual(b.Arguments) && a.WorkingDirectory == b.WorkingDirectory;
 
         public int GetHashCode(ProgramLaunch launch) => launch.Program.GetHashCode();
+    }
+
+    // Deskbar-reports #205: what a queued move asks. The server says busy for as long as a background command runs; the
+    // turn is over by the Stop hook, unless a comment is on its way to the session.
+    [Fact]
+    public void A_hosted_session_with_only_a_background_command_running_is_not_in_a_turn_for_a_move()
+    {
+        using var rig = new Rig();
+        // The rig's TaskService clock stands at 2026-11-23 09:00, so the scheduler starts there. As it never moves, a prompt
+        // and a Stop would tie; the turn under way is the one whose hooks have not been heard.
+        rig.Clock.AdvanceTo(new DateTimeOffset(2026, 11, 23, 9, 0, 0, TimeSpan.Zero).UtcTicks);
+        var task = rig.HostedTask();
+        rig.Listed();
+        rig.ServerBusy = id => id == SessionId;
+        bool InTurn() => rig.TaskOf(task.Id) is var now && rig.Actions.InTurn(now, now.Sessions.Single());
+
+        Assert.True(InTurn());
+
+        rig.Tasks.TurnEnded(SessionId);
+        rig.Clock.AdvanceBy(ClaudeRunning.HostedStopSettles.Ticks);
+        Assert.False(InTurn());
+
+        rig.CommentOnItsWay = true;
+        Assert.True(InTurn());
+        rig.CommentOnItsWay = false;
+
+        // A turn whose prompt hook was lost, or one another Stop hook continued: only the transcript shows it runs.
+        rig.TranscriptOver = false;
+        Assert.True(InTurn());
     }
 }

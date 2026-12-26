@@ -79,6 +79,27 @@ public static class ClaudeRunning
         turnsEnded.TryGetValue(sessionId, out var endedAt)
         && (!turnsStarted.TryGetValue(sessionId, out var startedAt) || endedAt > startedAt);
 
+    /// <summary>
+    /// How long a hosted session's Stop hook must stand before it overrules its server's busy row (HostedInTurn): the server
+    /// reads its list every 15 s, so by then a row that is merely late has usually turned idle by itself.
+    /// </summary>
+    public static readonly TimeSpan HostedStopSettles = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// Whether a session on a paired server is in a turn, for a move that waits for the turn's end (SessionMover):
+    /// <paramref name="serverBusy"/>, the server's latest row, unless the session's Stop hook came after its last prompt.
+    /// </summary>
+    // THE HOOKS OVERRULE A SERVER'S BUSY ROW TOO (Deskbar-reports #205). The row carries `claude agents`' plain status,
+    // which stays busy while a background command of the session's own runs on. Measured in the reported session on
+    // 2026-12-25: its turn ended at 07:26:33 UTC, a file search it had left in the background ran until 08:16:35, and its
+    // job's state read "working" all that time, so ClaudeAgent.TurnOver on the server would not have helped. The move
+    // queued with `task restart --after-turn` took it for one long turn and gave up at 07:56. The session's hooks reach this
+    // PC, and a Stop with a background subagent still out is not marked as an end (RemoteControl.TurnOver), so a session
+    // whose subagents still work goes on counting as in a turn here.
+    public static bool HostedInTurn(string sessionId, bool serverBusy, IReadOnlyDictionary<string, DateTimeOffset> turnsStarted,
+        IReadOnlyDictionary<string, DateTimeOffset> turnsEnded, DateTimeOffset now) =>
+        serverBusy && !(TurnEndedByHook(sessionId, turnsStarted, turnsEnded) && now - turnsEnded[sessionId] >= HostedStopSettles);
+
     /// <summary>How many more may start or wake now under <paramref name="cap"/>; never below zero.</summary>
     public static int FreeSlots(int cap, int running) => Math.Max(0, cap - running);
 }

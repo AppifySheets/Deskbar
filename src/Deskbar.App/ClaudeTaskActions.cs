@@ -2780,6 +2780,25 @@ public sealed class ClaudeTaskActions : IDisposable
                 : activity.Working.Contains(s.Id) || TurnBegan(s.Id)))
             : 0;
 
+    /// <summary>
+    /// Whether a move must wait for this session's turn to end (SessionMover's `working`). For a session of this PC, what its
+    /// line on the task's page says (SessionsOf). For one on a server, the server's busy row is overruled by its Stop hook
+    /// (ClaudeRunning.HostedInTurn, Deskbar-reports #205), so a background command of its own does not hold the move, but only
+    /// where its transcript ends on a finished turn too.
+    /// </summary>
+    // Why the transcript as well: a move ends the session, so a wrong "over" cuts a turn off. The hooks alone can be wrong
+    // twice: a prompt hook sent while the link was down is lost, so an old Stop outlives the turn that followed it, and a
+    // Stop hook of the user's own or a plugin's may continue the turn after Deskbar marked it over (ClaudeRunning's KNOWN
+    // UNDERCOUNT). The mirrored transcript shows both turns running. It is read only once everything else says over.
+    // Only the move asks this. The page, the Stop button, the stalled ask and the busy pause still go by the row alone.
+    public bool InTurn(TaskItem task, TaskSession session) =>
+        session is { Hosted: true, Moved: false }
+            ? session.IsLive && (Waking(session.Id) || seams.HostedBusy(session.Id)
+                && (seams.HostedCommentOnItsWay(session.Id)
+                    || ClaudeRunning.HostedInTurn(session.Id, serverBusy: true, tasks.TurnsStarted, tasks.TurnsEnded, scheduler.Now)
+                    || !seams.TranscriptTurnOver(session)))
+            : SessionsOf(task).Any(view => view.Id == session.Id && view.State == SessionState.Working);
+
     bool TurnBegan(string sessionId) => activity.TurnBeganSinceList(sessionId, tasks.TurnsStarted, tasks.TurnsEnded, scheduler.Now);
 
     /// <summary>
@@ -2962,6 +2981,12 @@ public sealed record ClaudeTaskSeams(
     /// PC with no server, show a live hosted session idle.
     /// </summary>
     public Func<string, bool> HostedBusy { get; init; } = _ => false;
+
+    /// <summary>Whether a session's transcript ends on a finished turn (ClaudeSessions.TranscriptTurnOver). No by default: a turn is not known over.</summary>
+    public Func<TaskSession, bool> TranscriptTurnOver { get; init; } = _ => false;
+
+    /// <summary>Whether a comment for a hosted session waits for its server's answer (HostedActSender.CommentOnItsWay).</summary>
+    public Func<string, bool> HostedCommentOnItsWay { get; init; } = _ => false;
 
     /// <summary>Whether a hosted session's server is connected and has not sent its rows yet (HostedStarts.Unheard).</summary>
     public Func<TaskSession, bool> HostedUnheard { get; init; } = _ => false;

@@ -74,7 +74,7 @@ public sealed class SessionMover : IDisposable
     readonly string packages;
 
     /// <param name="askServer">An act for a hosted session, answered by its server (HostedActSender.Ask): the leave act.</param>
-    /// <param name="working">Whether Claude is in a turn on the session (ClaudeTaskActions.SessionsOf's Working).</param>
+    /// <param name="working">Whether Claude is in a turn on the session (ClaudeTaskActions.InTurn).</param>
     /// <param name="claudeHome">This PC's Claude Code folder, whose projects folder a session moved here is resumed from.</param>
     public SessionMover(TaskService tasks, IRemoteLink link, IGit git, HostedStarts starts, HostedTranscripts mirror, ClaudeSessions sessions,
         Func<Guid, TaskSession, string, string, TimeSpan, Task<Result<HostedActDone>>> askServer, Func<TaskItem, TaskSession, bool> working,
@@ -196,6 +196,11 @@ public sealed class SessionMover : IDisposable
     // the move: it is tried every AfterTurnPoll and made once the turn has ended, up to AfterTurnWithin; a refusal other
     // than "in a turn" ends it with the reason in the thread, as a move's refusal always lands there. While it is queued,
     // comments wait as they do for a move under way (Moving), or one would start the session's next turn on the server.
+    //
+    // A MOVE THE SESSION ASKED FOR AND DID NOT GET IS TOLD TO IT (Deskbar-reports #205). It ended its turn counting on the
+    // move, and only the task's thread heard that the move had failed, so on 2026-12-25 the task sat idle from the give-up
+    // at 07:56 until the stalled ask at 09:34. Now the session gets the reason as a nudge (TellNotMoved), whether the turn
+    // outlasted the wait, the move could not begin, or the server refused to let it go.
 
     static readonly TimeSpan AfterTurnPoll = TimeSpan.FromSeconds(5);
     static readonly TimeSpan AfterTurnWithin = TimeSpan.FromMinutes(30);
@@ -203,8 +208,9 @@ public sealed class SessionMover : IDisposable
     readonly System.Reactive.Concurrency.IScheduler? ui;
     // The queued moves by task: where to, the target's label for the thread's lines ("This PC", not "here"), and until
     // when the turn may take to end (UI thread).
-    ImmutableDictionary<Guid, (string Where, string Label, DateTimeOffset Until)> afterTurn =
-        ImmutableDictionary<Guid, (string, string, DateTimeOffset)>.Empty;
+    // Asked: the session itself asked for the move, so it is told when the move fails (TellNotMoved).
+    ImmutableDictionary<Guid, (string Where, string Label, DateTimeOffset Until, bool Asked)> afterTurn =
+        ImmutableDictionary<Guid, (string, string, DateTimeOffset, bool)>.Empty;
 
     /// <summary>Whether a session waits for its turn to end to be moved (App's restart holds: the queue is not saved).</summary>
     public bool HasQueuedMoves => !afterTurn.IsEmpty;
@@ -227,7 +233,10 @@ public sealed class SessionMover : IDisposable
     public Result<string> RestartAfterTurn(TaskItem task, string where, bool byUser = false)
     {
         if (ui is null) return Restart(task, where);
+        var asked = afterTurn.TryGetValue(task.Id, out var waiting) && waiting.Asked;
         var begun = Begin(task, where);
+        // One that was queued already is told by Begin.
+        if (begun.IsSuccess && !byUser && !asked) _ = TellIfNotMoved(task.Id, where, begun.Value);
         if (begun.IsSuccess || begun.Error != SessionMove.InTurnRefusal) return begun.Map(b => b.Answer);
         // Said by the target's label ("This PC" or the server's name), not the word typed: "restarts the session on here"
         // read as nonsense in the queued answer (Deskbar-reports #140). Begin got as far as the turn, so the word resolved.
@@ -237,7 +246,8 @@ public sealed class SessionMover : IDisposable
         // and the deadline stays where the first click put it.
         if (afterTurn.TryGetValue(task.Id, out var queued) && queued.Where.Equals(where, StringComparison.OrdinalIgnoreCase))
             return Result.Success($"Queued already: once Claude's turn ends, Deskbar restarts the session on {label}.");
-        afterTurn = afterTurn.SetItem(task.Id, (where, label, ui.Now + AfterTurnWithin));
+        // His click on another machine replaces the session's own request, and the session still counts on a move.
+        afterTurn = afterTurn.SetItem(task.Id, (where, label, ui.Now + AfterTurnWithin, !byUser || queued.Asked));
         trace($"session mover: {task.Id} moves to {label} once its turn ends");
         Say(task.Id, byUser
             ? $"Claude is in a turn, so the session moves to {label} once the turn ends; Deskbar restarts it there with its conversation."
@@ -246,7 +256,7 @@ public sealed class SessionMover : IDisposable
         return Result.Success(byUser
             ? $"Queued: once Claude's turn ends, Deskbar restarts the session on {label} with its conversation."
             : $"Queued: once this turn ends, Deskbar restarts the session on {label} with its conversation. "
-              + "Commit and push your work if you have not, then end your turn now.");
+              + "Commit and push your work if you have not, then end your turn now. A command you left running in the background stops with the move.");
     }
 
     // THE SERVER HOLDS THE SESSION'S WAITER FOR THE MOVE (Deskbar-reports #140, #141 and #142; CommentInbox.Leaving.cs has
@@ -279,7 +289,7 @@ public sealed class SessionMover : IDisposable
 
     void DueAfterTurn()
     {
-        foreach (var (taskId, (where, label, until)) in afterTurn.ToList())
+        foreach (var (taskId, (where, label, until, asked)) in afterTurn.ToList())
         {
             var task = tasks.Board.Tasks.FirstOrDefault(t => t.Id == taskId);
             if (task is null || !task.IsOpen)
@@ -290,18 +300,42 @@ public sealed class SessionMover : IDisposable
                 continue;
             }
             var begun = Begin(task, where);
-            if (begun.IsFailure && begun.Error == SessionMove.InTurnRefusal)
-            {
-                if (ui!.Now < until) continue;
-                Say(taskId, $"The session was not restarted on {label}: its turn did not end within {AfterTurnWithin.TotalMinutes:0} minutes.");
-            }
-            else if (begun.IsFailure)
-                Say(taskId, $"The session was not restarted on {label}: {begun.Error}");
+            var inTurn = begun.IsFailure && begun.Error == SessionMove.InTurnRefusal;
+            if (inTurn && ui!.Now < until) continue;
+            var why = inTurn ? $"its turn did not end within {AfterTurnWithin.TotalMinutes:0} minutes." : begun.IsFailure ? begun.Error : "";
+            if (begun.IsFailure) Say(taskId, $"The session was not restarted on {label}: {why}");
             // Dropped without beginning: the hold goes (a move that began releases it itself when it fails, in Move).
             if (begun.IsFailure) SessionMove.SessionOf(task).Tap(s => ServerHold(taskId, s, HostedActKind.ReleaseHold));
             // Begun: the move's own steps and outcome land in the thread from here, as for any restart.
             afterTurn = afterTurn.Remove(taskId);
+            // Last, once nothing says the task is moving any more, so the nudge is not held for a move (CommentWaker.Moving).
+            // A move that began tells it by itself (Begin).
+            if (asked && begun.IsFailure) SessionMove.SessionOf(task).Tap(s => TellNotMoved(taskId, s, where, label, why));
         }
+    }
+
+    // Waits for a move the session asked for to end, and tells it when it was not moved. Move never faults (it says every
+    // failure) and takes the task out of `moving` before it completes.
+    async Task TellIfNotMoved(Guid taskId, string where, Begun begun)
+    {
+        var moved = await begun.Done;
+        if (moved.IsFailure) TellNotMoved(taskId, begun.Session, where, begun.Label, moved.Error);
+    }
+
+    // Only while the session still runs on the machine it asked to leave (`from`, as it was then: a move here names this PC
+    // on the board before its resume). One a failed move had already ended is not woken: it may be on its way
+    // to the target, and a resume here would run it twice. The thread's line says how to go on then. The nudge takes the
+    // watch's road (CommentWaker): into the running turn's inbox, or it wakes the idle session, on its server too, and it is
+    // kept across a restart of Deskbar.
+    // By machine name: a session on a server would read "This PC" as the server.
+    void TellNotMoved(Guid taskId, TaskSession from, string where, string label, string why)
+    {
+        var session = tasks.Board.Tasks.TryFirst(t => t.Id == taskId)
+            .Bind(t => t.Sessions.TryFirst(s => s.Id == from.Id && s.Host == from.Host && s.IsLive));
+        if (session.HasNoValue) return;
+        trace($"session mover: {session.Value.Id} is told it was not moved to {label}");
+        static string Name(string machine) => machine.Equals(SessionMove.HereTarget.Label, StringComparison.OrdinalIgnoreCase) ? Environment.MachineName : machine;
+        tasks.SendWatchNudge(new WatchNudge(taskId, SessionMove.NotMoved(taskId, Name(MachineOf(session.Value)), Name(label), where, why)));
     }
 
     /// <summary>
@@ -353,8 +387,9 @@ public sealed class SessionMover : IDisposable
 
     // A move that began: the answer to give at once, and the move's checks (Checked), which complete with success once the
     // move is past every refusal that leaves the session as it was, or with the refusal's sentence (the one the thread gets).
-    // Done completes once the move ended, either way.
-    sealed record Begun(string Answer, Task<Result> Checked, Task Done);
+    // Done completes once the move ended, either way, with success or the reason it failed. Session and Label: the session
+    // as it was before the move, and the target as the thread names it.
+    sealed record Begun(string Answer, Task<Result> Checked, Task<Result> Done, TaskSession Session, string Label);
 
     // auto: why Deskbar moves it by itself (DueBusyMoves: off a busy machine, or a wake waiting for a slot here); null for his
     // click or a session's own restart.
@@ -388,6 +423,11 @@ public sealed class SessionMover : IDisposable
         if (replaces && !starts.Withdraw(task.Id))
             return Result.Failure<Begun>("The waiting restart was sent to its server just now. Wait until it runs there, then restart it.");
         moving = moving.Add(task.Id);
+        // Whatever move begins takes the place of one queued for the end of the turn (his "Restart on" a moment after the
+        // turn ended, before the poll). Left queued, the next poll would find this one under way, call the queued one
+        // failed and take the server's hold away in the middle of the move.
+        var askedFor = afterTurn.TryGetValue(task.Id, out var queued) && queued.Asked;
+        afterTurn = afterTurn.Remove(task.Id);
         // The line BusyPause reads as waiting goes at once (Deskbar task 06a12c6c): while it stood, a spell ending during the
         // move would send the session a carry-on on the machine it is leaving. A refusal before anything stopped puts it back.
         if (auto.HasValue)
@@ -399,11 +439,13 @@ public sealed class SessionMover : IDisposable
         // refusal; RunContinuationsAsynchronously so a waiting `task restart` never runs inside the move's own step.
         var checks = new TaskCompletionSource<Result>(TaskCreationOptions.RunContinuationsAsynchronously);
         var done = Move(task.Id, session, target.Value, checks, auto, task.StatusLine);
-        return new Begun($"Restarting the session on {target.Value.Label}; the steps land in the task's thread.", checks.Task, done);
+        var begun = new Begun($"Restarting the session on {target.Value.Label}; the steps land in the task's thread.", checks.Task, done, session, target.Value.Label);
+        if (askedFor) _ = TellIfNotMoved(task.Id, where, begun);
+        return begun;
     }
 
     // line: the task's status line before an automatic move, put back when the move is refused before anything stopped.
-    async Task Move(Guid taskId, TaskSession session, MoveTarget target, TaskCompletionSource<Result> checks, BusyMove.Why? auto = null, string line = "")
+    async Task<Result> Move(Guid taskId, TaskSession session, MoveTarget target, TaskCompletionSource<Result> checks, BusyMove.Why? auto = null, string line = "")
     {
         var from = MachineOf(session);
         try
@@ -420,6 +462,7 @@ public sealed class SessionMover : IDisposable
             // (the checks were already answered with success).
             checks.TrySetResult(moved.IsSuccess ? Result.Success() : Result.Failure(said));
             trace($"session mover: {taskId} from {from} to {target.Label}: {(moved.IsSuccess ? "moved" : moved.Error)}");
+            return moved.IsSuccess ? Result.Success() : Result.Failure(moved.Error);
         }
         catch (Exception e)
         {
@@ -427,6 +470,7 @@ public sealed class SessionMover : IDisposable
             trace($"session mover: {taskId} failed: {e}");
             Settle(taskId, target, checks, auto, line, Result.Failure<string>(e.Message), $"The session was not restarted on {target.Label}: {e.Message}");
             checks.TrySetResult(Result.Failure($"The session was not restarted on {target.Label}: {e.Message}"));
+            return Result.Failure(e.Message);
         }
         finally
         {
