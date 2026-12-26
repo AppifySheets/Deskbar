@@ -274,7 +274,7 @@ public sealed partial class ClaudeSessions
         {
             reapTripped = reapTripped.SetItem(session.Id, at.Value);
             memoryTrips.OnNext(new UsageTrip(now, MemoryInvestigations.ReapSignal,
-                $"Claude Code stopped a command of task {task.Id.ToString()[..8]} \"{task.Title}\" for low memory"));
+                $"Claude Code stopped a command of task {task.Id.ToString()[..8]} \"{task.Title}\" for low memory") { StoppedAt = at.Value });
         }
         return at;
     }

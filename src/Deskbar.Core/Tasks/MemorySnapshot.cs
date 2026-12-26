@@ -142,6 +142,9 @@ public sealed record MemorySnapshot(
     IReadOnlyList<SnapshotRow> Top,
     IReadOnlyList<(ClaudeOwner Owner, long Bytes)> Sessions)
 {
+    /// <summary>The PC's memory beyond the percentage: available, commit charge, Windows' low-memory signals (SystemMemory.cs).</summary>
+    public MemoryState State { get; init; } = MemoryState.Unknown;
+
     const double GiB = 1024d * 1024 * 1024;
 
     static string Gb(long bytes) => (bytes / GiB).ToString("0.0", CultureInfo.InvariantCulture) + " GB";
@@ -191,6 +194,8 @@ public sealed record MemorySnapshot(
         text.AppendLine(string.Create(CultureInfo.InvariantCulture,
             $"**Memory snapshot {local:yyyy-MM-dd HH:mm:ss}:** {MemoryPercent:0}% in use of {TotalGb:0.0} GB, two-minute average {AverageForTrip:0}%."));
         text.AppendLine();
+        // One paragraph each, so Markdown does not run them together.
+        State.Lines(At, zone).ToList().ForEach(line => text.AppendLine(line).AppendLine());
         // Private memory is what a process has committed, in RAM or paged out, so the tables can add up to more than the
         // percentage in use, and processes that exit can free a lot of it without that percentage moving (report #167).
         text.AppendLine("Private memory counts committed memory, paged out or not, so it need not match the percentage in use. "
@@ -215,10 +220,10 @@ public sealed record MemorySnapshot(
         return text.ToString();
     }
 
-    /// <summary>One line for a status line or a log: "memory 96%, python.exe x16 27.3 GB, dotnet.exe x9 4.1 GB, Code.exe x31 3.0 GB".</summary>
+    /// <summary>One line for a status line or a log: "memory 96%, 2.5 GB available, free page list 12 MB, commit charge 80.1 GB of 90.0 GB (89%), python.exe x16 27.3 GB, dotnet.exe x9 4.1 GB, Code.exe x31 3.0 GB".</summary>
     public string Short() =>
         string.Join(", ", Groups.Take(3).Select(g => $"{Program(g.Name)} x{g.Count}{(g.New > 0 ? $" ({g.New} new)" : "")} {Gb(g.Bytes)}")
-            .Prepend(string.Create(CultureInfo.InvariantCulture, $"memory {MemoryPercent:0}%")));
+            .Prepend(string.Create(CultureInfo.InvariantCulture, $"memory {MemoryPercent:0}%{State.Now.Map(now => $", {now.Text()}").GetValueOrDefault("")}")));
 }
 
 public static class MemorySnapshots
@@ -236,7 +241,7 @@ public static class MemorySnapshots
     public static MemorySnapshot Build(
         IReadOnlyList<ProcessSample> processes, Func<int, Maybe<string>> readCommandLine, TaskBoard board,
         double memoryPercent, double totalGb, double average, DateTimeOffset at, Func<int, Result> stoppable,
-        Func<ProcessSample, Maybe<ClaudeSessionFile>>? sessionFileOf = null)
+        Func<ProcessSample, Maybe<ClaudeSessionFile>>? sessionFileOf = null, MemoryState? state = null)
     {
         // Every owner walk passes through the same claude ancestors, so a read per walk would fetch one command line hundreds
         // of times. Memoized per pid: one read per process per snapshot.
@@ -272,7 +277,7 @@ public static class MemorySnapshots
             .Select(g => (Owner: g.Select(x => x.Owner.Value).MaxBy(o => o.SessionId.Length)!, Bytes: g.Sum(x => x.PrivateBytes)))
             .OrderByDescending(s => s.Bytes).ToArray();
 
-        return new MemorySnapshot(at, memoryPercent, totalGb, average, groups, top, sessions);
+        return new MemorySnapshot(at, memoryPercent, totalGb, average, groups, top, sessions) { State = state ?? MemoryState.Unknown };
     }
 
     static string ProgramOf(string name) => name.Replace(".exe", "", StringComparison.OrdinalIgnoreCase) + ".exe";

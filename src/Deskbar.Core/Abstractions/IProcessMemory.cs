@@ -12,6 +12,9 @@ public interface IProcessMemory
     // window. A process of another account appears with all of that too: Windows' process list tells it without access.
     IReadOnlyList<ProcessSample> Sample();
 
+    // The PC's memory now: available, free page list, commit charge and limit. None when Windows does not say.
+    Maybe<MemoryReading> Reading();
+
     // The process's command line, or None when it cannot be read (gone, protected, another account).
     Maybe<string> CommandLineOf(int processId);
 

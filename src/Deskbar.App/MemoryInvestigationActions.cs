@@ -55,6 +55,7 @@ public sealed class MemoryInvestigationActions : IDisposable
     readonly ClaudeSessions sessions;
     readonly ClaudeTaskActions actions;
     readonly IProcessMemory processes;
+    readonly Func<Maybe<LowMemoryLog>> lowMemoryHeard;
     readonly IScheduler scheduler;
     readonly Action<string>? trace;
     readonly TimeZoneInfo zone;
@@ -77,15 +78,18 @@ public sealed class MemoryInvestigationActions : IDisposable
     /// <param name="scheduler">Where answers land and the tick runs: the UI thread in the app.</param>
     /// <param name="shortPath">The 8.3 short form of a path (ShortPath.Of), for a shim path with a space.</param>
     /// <param name="ownProcessId">Deskbar's own process id (the stop guard refuses it); the running process's by default.</param>
+    /// <param name="lowMemoryHeard">Windows' low-memory signals heard lately (LowMemoryListener.Heard), read from any thread; without it the snapshot says Deskbar was not listening.</param>
     public MemoryInvestigationActions(WorkspaceManager manager, TaskService tasks, ClaudeSessions sessions, ClaudeTaskActions actions,
         IProcessMemory processes, string stateDir, string shimPath, IScheduler scheduler,
-        Action<string>? trace = null, Func<string, string>? shortPath = null, TimeZoneInfo? zone = null, int? ownProcessId = null)
+        Action<string>? trace = null, Func<string, string>? shortPath = null, TimeZoneInfo? zone = null, int? ownProcessId = null,
+        Func<Maybe<LowMemoryLog>>? lowMemoryHeard = null)
     {
         this.manager = manager;
         this.tasks = tasks;
         this.sessions = sessions;
         this.actions = actions;
         this.processes = processes;
+        this.lowMemoryHeard = lowMemoryHeard ?? (() => Maybe<LowMemoryLog>.None);
         this.scheduler = scheduler;
         this.trace = trace;
         this.zone = zone ?? TimeZoneInfo.Local;
@@ -139,7 +143,7 @@ public sealed class MemoryInvestigationActions : IDisposable
     /// </summary>
     public Result<string> Processes(string which) =>
         which.Length == 0
-            ? Result.Try(() => Snapshot(scheduler.Now, tasks.Board, stops, Average()).Markdown(zone))
+            ? Result.Try(() => Snapshot(scheduler.Now, tasks.Board, stops, Average(), stoppedAt: null).Markdown(zone))
             : Result.Try(() => Look(which)).Bind(looked => looked);
 
     // The closer look: every row judged by the stop guard without approval, as the snapshot's rows are.
@@ -218,7 +222,7 @@ public sealed class MemoryInvestigationActions : IDisposable
     Result FurtherLine(Guid taskId, UsageTrip trip, bool start)
     {
         var (board, recent, average) = (tasks.Board, stops, Average());
-        running.Add(Observable.Start(() => Result.Try(() => Snapshot(trip.At, board, recent, average)), TaskPoolScheduler.Default)
+        running.Add(Observable.Start(() => Result.Try(() => Snapshot(trip.At, board, recent, average, trip.StoppedAt)), TaskPoolScheduler.Default)
             .ObserveOn(scheduler)
             .Subscribe(snapshot =>
             {
@@ -306,7 +310,7 @@ public sealed class MemoryInvestigationActions : IDisposable
     void Gather(TaskItem task, UsageTrip trip, bool start)
     {
         var (board, recent, average) = (tasks.Board, stops, Average());
-        running.Add(Observable.Start(() => Result.Try(() => Snapshot(trip.At, board, recent, average)), TaskPoolScheduler.Default)
+        running.Add(Observable.Start(() => Result.Try(() => Snapshot(trip.At, board, recent, average, trip.StoppedAt)), TaskPoolScheduler.Default)
             .ObserveOn(scheduler)
             .Subscribe(snapshot =>
             {
@@ -322,17 +326,21 @@ public sealed class MemoryInvestigationActions : IDisposable
 
     // THE SNAPSHOT (MemorySnapshots.Build over a fresh process sample). Off the UI thread for a trip, so it takes the board and
     // the stops as values. `stoppable` is the stop guard without approval, so every row says whether `memory stop` would
-    // accept it. The percentage in use is the load average (the bar's readings), the total the machine's physical memory.
-    MemorySnapshot Snapshot(DateTimeOffset at, TaskBoard board, IReadOnlyList<StopRecord> recent, double average)
+    // accept it. The percentage in use is read now, before the process list; only when Windows gives no reading is it the
+    // load average (the bar's readings), which is what it always was before Deskbar-reports #206. `stoppedAt` is the moment
+    // of the command's stop, for a trip about one.
+    MemorySnapshot Snapshot(DateTimeOffset at, TaskBoard board, IReadOnlyList<StopRecord> recent, double average, DateTimeOffset? stoppedAt)
     {
+        var state = new MemoryState(processes.Reading(), lowMemoryHeard(), stoppedAt);
         var samples = processes.Sample();
         var byPid = samples.GroupBy(p => p.ProcessId).ToDictionary(g => g.Key, g => g.First());
         var commandLineOf = Memoized(processes.CommandLineOf);
         var sessionFileOf = SessionFiles();
         var endBlockOf = Memoized(pid => processes.EndBlockOf(byPid[pid]));
-        return MemorySnapshots.Build(samples, commandLineOf, board, average, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / GiB, average, at,
+        return MemorySnapshots.Build(samples, commandLineOf, board, state.Now.Map(now => now.PercentInUse).GetValueOrDefault(average),
+            state.Now.Map(now => now.PhysicalTotal).GetValueOrDefault(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes) / GiB, average, at,
             id => StoppableWithoutApproval(MemoryStops.Check(id, byPid, commandLineOf, board, ownProcessId, approved: false, recent, at, sessionFileOf, process => endBlockOf(process.ProcessId))),
-            sessionFileOf);
+            sessionFileOf, state);
     }
 
     // The guard's verdict as the snapshot's plain Result: the plan itself is not needed there.

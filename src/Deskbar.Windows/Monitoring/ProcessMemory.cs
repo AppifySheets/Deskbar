@@ -56,6 +56,8 @@ public sealed class ProcessMemory : IProcessMemory
             .ToArray();
     }
 
+    public Maybe<MemoryReading> Reading() => SystemMemory.Read();
+
     // The second read needs fewer rights, so it answers for a process of the user's that runs as administrator.
     public Maybe<string> CommandLineOf(int processId) =>
         processId > 0 && (ProcessCommandLine.TryRead((uint)processId) ?? ProcessCommandLine.TryReadLimited((uint)processId)) is { } line
