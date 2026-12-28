@@ -123,6 +123,12 @@ public static class ControlUsage
                 "one task in full, its thread included (the JSON of list, for one task). Of its ended sessions and\n"
                 + "      status changes only the latest are printed, and sessionsLeftOut and statusLogLeftOut count the\n"
                 + "      rest; --all prints every one"),
+            // Deskbar-reports #37: what the manager could not see when a started session was not listed in time.
+            new("task", "health [<id>]",
+                "why a task's Claude sessions cannot be reached, as JSON: each session's state and why, its process ids,\n"
+                + "      last activity and what Claude Code's list and its own job record say; starts Claude Code has not\n"
+                + "      listed yet; starts a server refused; and the last start or resume that failed, with the reason.\n"
+                + "      Without an id, only the open tasks that need a look. Reads only; changes nothing"),
             // The user's merge-commands skill reads this (ClaudeSkill.MergeCommandsText); it was a button on a project's
             // line until 2026-12-16.
             new("task", "merge-commands [--repo <owner/name>]",

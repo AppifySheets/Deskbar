@@ -21,13 +21,21 @@ public static class ClaudeSessionProcess
     static readonly string[] IdFlags = ["--session-id", "--resume", "-r"];
 
     /// <summary>Whether a claude process with this command line runs <paramref name="sessionId"/> (see the header).</summary>
-    public static bool Runs(string commandLine, string sessionId)
+    public static bool Runs(string commandLine, string sessionId) =>
+        sessionId.Length > 0 && SessionsIn(commandLine).Contains(sessionId, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The session ids a claude command line names (see the header), so one pass over the processes answers for every
+    /// session (SessionHealth), a start known only by its short id included.
+    /// </summary>
+    public static IReadOnlyList<string> SessionsIn(string commandLine)
     {
         var args = Arguments(commandLine);
-        bool Same(string arg) => string.Equals(arg.Trim(), sessionId, StringComparison.OrdinalIgnoreCase);
-        return sessionId.Length > 0
-            && (args.Zip(args.Skip(1)).Any(pair => IdFlags.Contains(pair.First, StringComparer.Ordinal) && Same(pair.Second))
-                || args.Any(arg => IdFlags.Any(flag => arg.StartsWith(flag + "=", StringComparison.Ordinal) && Same(arg[(flag.Length + 1)..]))));
+        return args.Zip(args.Skip(1)).Where(pair => IdFlags.Contains(pair.First, StringComparer.Ordinal)).Select(pair => pair.Second.Trim())
+            .Concat(args.SelectMany(arg => IdFlags.Where(flag => arg.StartsWith(flag + "=", StringComparison.Ordinal)).Select(flag => arg[(flag.Length + 1)..].Trim())))
+            .Where(id => id.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
     }
 
     /// <summary>

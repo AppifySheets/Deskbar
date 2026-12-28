@@ -19,6 +19,7 @@ namespace Deskbar.Core.Control;
 //                                      and status change, which the other forms cut to the latest)
 //   task add <title>|- [--workspace <name>|none] [--important] [--urgent] [--parent <id>] [--sort-out] [--session <sid>]
 //   task close <id> [--stop-claude|--anyway]
+//   task health [<id>]                (why a session cannot be reached, Deskbar-reports #37; RemoteControl.Health.cs)
 //   task end-sessions <id> [<session>]  (End and End all sessions, Deskbar-reports #32)
 //   task restart <id> --on <machine|here>  (server-first placement PR 3b: "Restart on", the session moves with its transcript)
 //   task reopen <id>
@@ -115,7 +116,7 @@ public sealed partial class RemoteControl
     // The `task` commands that only read and have no form of their own for a session. Plain `task family` is left out: with
     // --session it is the session's form, its own task's family, while `task family <id>` names its task like the rest.
     static bool ReadsOnly(string[] args) => args is
-        ["show" or "link" or "list" or "overview" or "stats" or "cost" or "costs" or "merge-commands", ..]
+        ["show" or "link" or "list" or "overview" or "stats" or "cost" or "costs" or "merge-commands" or "health", ..]
         or ["family", _] or ["red-main", "holds", ..];
 
     ControlReply Task(string[] rest)
@@ -269,6 +270,10 @@ public sealed partial class RemoteControl
             ["show", "--all", var id] => service.Board.Find(id).Match(t => Success(Listed(t, all: true)), ControlReply.Fail),
             ["show", var id, "--all"] => service.Board.Find(id).Match(t => Success(Listed(t, all: true)), ControlReply.Fail),
             ["show", var id] => service.Board.Find(id).Match(t => Success(Listed(t)), ControlReply.Fail),
+            // Why a session cannot be reached (Deskbar-reports #37, RemoteControl.Health.cs). Read-only, so the manager may run it.
+            ["health"] => WithSessions(c => TaskHealth(service, c, Maybe<string>.None)),
+            ["health", var id] when !id.StartsWith("--", StringComparison.Ordinal) => WithSessions(c => TaskHealth(service, c, id)),
+            ["health", ..] => ControlReply.Fail("task health takes one task id, or nothing for every open task that needs a look"),
             // Read-only, so the manager and the assistants may run it too. Every open task's merge asks, then one repo's.
             ["merge-commands"] => MergeCommandsReply(service, ""),
             ["merge-commands", "--repo", var repository] => MergeCommandsReply(service, repository),
@@ -1910,6 +1915,13 @@ public sealed record TaskSessionCommands(
     /// </summary>
     public Func<TaskItem, Maybe<string>, Result<int>> EndSessions { get; init; } =
         (_, _) => Result.Failure<int>("Claude sessions cannot be ended in this copy of Deskbar");
+
+    /// <summary>
+    /// What `task health` answers from (Deskbar-reports #37, ClaudeSessions.Health): <c>Polled</c> is what Deskbar knows
+    /// already, at once; <c>Fresh</c> reads Claude Code's list and looks at the claude processes now, which takes a moment.
+    /// Null: the command refuses.
+    /// </summary>
+    public (Func<HealthFacts> Polled, Func<Task<HealthFacts>> Fresh)? Health { get; init; }
 
     /// <summary>
     /// `task restart &lt;id&gt; --on &lt;machine|here&gt;` (server-first placement PR 3b), the twin of the task menus' "Restart

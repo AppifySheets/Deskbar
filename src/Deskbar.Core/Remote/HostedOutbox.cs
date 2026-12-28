@@ -203,7 +203,7 @@ public static class HostedAway
 
     // The `task` verbs that only read (RemoteControl.Tasks.cs); every other one changes the task and is queued.
     // merge-commands is the merge-commands skill's read: queued, it would answer exit 0 with no list, and sit in the outbox.
-    static readonly string[] Reads = ["show", "list", "link", "family", "overview", "stats", "cost", "costs", "merge-commands"];
+    static readonly string[] Reads = ["show", "list", "link", "family", "overview", "stats", "cost", "costs", "merge-commands", "health"];
     // The `project` verbs that only read (RemoteControl.Projects.cs); `suggest` is a read too, unless it says --apply.
     // set, remove, rename and suggest only fail since Deskbar task 715d31b6 (projects are the bar's groups): on the read
     // road an older session's call gets that answer now, instead of "queued" and a replay that fails where nobody sees it.
