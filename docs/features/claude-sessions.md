@@ -420,6 +420,7 @@ The double-click, "Start Claude on this" and a thread's Open have script forms t
 & $ts task start <id> --on here                             # this task's sessions start on this PC from now on
 & $ts task open-session <id> <session id or short id>
 & $ts task compact-session <id> <session id or short id>   # a session line's Compact
+& $ts task health [<id>]                                   # why a session cannot be reached; no id: every open task that needs a look
 & $ts task end-sessions <id> [<session id or short id>]    # End; with no session, End all sessions
 & $ts task restart <id> --on <machine or here>             # Restart on: move the latest session, conversation and all
 & $ts task clear-session <id> <session id or short id>     # a session line's Clear

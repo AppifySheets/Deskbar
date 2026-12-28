@@ -1438,6 +1438,10 @@ public partial class App : Application
     // Before ClaudeTaskActions exists (a pipe command in the first moments of a start) there is nothing to start with.
     const string ClaudeActionsNotReady = "Claude sessions are not ready yet; try again in a moment.";
 
+    // `task health` in those first moments: no list and no processes, with the reason.
+    static Core.Tasks.HealthFacts HealthNotReady() =>
+        new(Result.Failure<IReadOnlyCollection<Core.Tasks.ClaudeAgent>>(ClaudeActionsNotReady), DateTimeOffset.Now, Maybe<IReadOnlyList<Core.Tasks.SessionProcess>>.None);
+
     // The manager's open question as the bar and the panel draw it (task 61e4d143), else its unread answer to the user's
     // message (task 2c5de076), or null while it has neither. A question or answer saved without its time (only a
     // hand-edited state.json can) counts as asked when the manager last looked, else at the manager's start day: a FIXED
@@ -2778,6 +2782,9 @@ public partial class App : Application
                 // `task end-sessions <id> [<session>]` (Deskbar-reports #32), the twin of a session line's End and the menus'
                 // "End all sessions (N)": ends the sessions' Claude processes and marks them ended by the user.
                 EndSessions = (task, session) => claudeActions?.EndSessions(task, session) ?? Result.Failure<int>(ClaudeActionsNotReady),
+                // `task health [<id>]` (Deskbar-reports #37). Built after this, so read when the command comes: until then it
+                // answers that the list was not read.
+                Health = (() => claudeSessions?.PolledHealth() ?? HealthNotReady(), () => claudeSessions?.FreshHealth() ?? Task.FromResult(HealthNotReady())),
                 // `task restart <id> --on <machine|here>` (server-first placement PR 3b), the twin of the menus' "Restart on".
                 RestartOn = (task, where) => sessionMover?.Restart(task, where)
                     ?? Result.Failure<string>("Sessions can move to another machine only while the remote link runs."),
@@ -3240,6 +3247,8 @@ public partial class App : Application
             // End and End all sessions (Deskbar-reports #32, ClaudeSessions.End.cs): the Claude processes still running a
             // session the user ended are killed, found by their command lines when the list gives no process id.
             EndProcesses = SessionProcesses.End,
+            // `task health` (Deskbar-reports #37, ClaudeSessions.Health.cs) finds the processes that run sessions the same way.
+            RunningProcesses = SessionProcesses.Running,
         };
 
         // A switch from the "Claude account" submenu or `deskbar.cmd claude-account use` (Deskbar task c8971750): the usage
@@ -3412,6 +3421,9 @@ public partial class App : Application
         // And the busy pause, by the server's own load (part B, "busy pause decided on the server").
         claudeSessions.HostedLoadOf = server => hostedStarts?.LoadOf(server) ?? Maybe<(Maybe<DateTimeOffset>, string, bool)>.None;
         claudeSessions.HostedBusy = sessionId => hostedStarts?.Busy(sessionId) ?? false;
+        // And what `task health` says of such a session and of the starts a server refused (Deskbar-reports #37).
+        claudeSessions.HostedHealthOf = session => hostedStarts?.HealthOf(session) ?? Maybe<Core.Tasks.HostedHealth>.None;
+        claudeSessions.RefusedStartsOf = taskId => hostedStarts?.RefusedOf(taskId) ?? [];
         claudeSessions.AskHosted = (taskId, session, kind, text, within) => hostedActs.Ask(taskId, session, kind, text, within);
         // And keeps a copy of those sessions' transcripts here (remote sessions step 6), so their pages show their steps,
         // their Terminal tab draws and their cost counts. Local, not roaming: transcripts are big (HostedTranscripts).

@@ -4063,7 +4063,7 @@ public sealed partial class ClaudeSessions : IDisposable
         if (resumed.IsFailure) return false;
         var printed = ClaudeAgents.ShortIdFromStart(resumed.Value);
         if (printed.HasNoValue || session.Id.StartsWith(printed.Value, StringComparison.OrdinalIgnoreCase)) return false;
-        claims = claims.SetItem(printed.Value, new StartClaim(taskId, session.Folder, Copy: true) { Wake = wake });
+        claims = claims.SetItem(printed.Value, new StartClaim(taskId, session.Folder, Copy: true) { Wake = wake, At = scheduler.Now });
         trace?.Invoke($"claude sessions: the resume of {session.Id} started a copy, {printed.Value}; it is claimed for task {taskId}");
         return true;
     }

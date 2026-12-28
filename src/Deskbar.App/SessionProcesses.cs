@@ -29,6 +29,19 @@ static class SessionProcesses
         return named.Concat(listed).Distinct().Count(Kill);
     }
 
+    /// <summary>
+    /// Every claude.exe that names a session on its command line, with the session (`task health`, Deskbar-reports #37). Only
+    /// reads. A process whose command line cannot be read (an elevated one, another user's) is left out. Run off the UI thread.
+    /// </summary>
+    public static IReadOnlyList<SessionProcess> Running()
+    {
+        var tree = new ProcessTree();
+        return Process.GetProcessesByName("claude")
+            .Select(process => { using (process) return process.Id; })
+            .SelectMany(id => tree.CommandLineOf(id).Map(ClaudeSessionProcess.SessionsIn).GetValueOrDefault([]).Select(session => new SessionProcess(id, session)))
+            .ToList();
+    }
+
     static bool IsClaude(int id)
     {
         try

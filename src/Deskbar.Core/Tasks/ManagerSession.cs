@@ -728,7 +728,9 @@ public static class ManagerSession
         // user's settings, so the manager reads them and never offers to change them itself (it has no verb to).
         $"- {shim} task overview : {(project is null ? "the whole board" : "your project's tasks only")}, once per question; {shim} task show <id> : one task in full. "
             + "The overview's first two lines are the machine's load against the thresholds Deskbar holds its own work at, "
-            + "and the tasks it holds for the load and how: answer why a session waits or idles from them.",
+            + "and the tasks it holds for the load and how: answer why a session waits or idles from them. "
+            // Deskbar-reports #37: a comment on a task whose session cannot be reached started one more session each time.
+            + $"When a session does not answer or a start seems lost, run {shim} task health <id> before you comment: it says each session's state and why (without an id, every open task that needs a look).",
         $"- {shim} task comment <id> - : post a comment; the text goes on stdin.",
         // Task 61e4d143 (ManagerQuestion): the manager's one road to the user that does not wait for them to open it.
         // Task 189617bf: --task ties the question to the task it points the user at, so their answer there clears the line

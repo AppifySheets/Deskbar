@@ -1021,6 +1021,22 @@ public sealed class HostedStarts : IDisposable
         && latest.TryGetValue(session.Host.Value, out var rows)
         && rows.Rows.FirstOrDefault(r => r.SessionId == session.Id) is { State: HostedState.Running, Waiting: true };
 
+    /// <summary>What this PC knows of a hosted session, for `task health` (Deskbar-reports #37); none for a session of this PC.</summary>
+    public Maybe<HostedHealth> HealthOf(TaskSession session) =>
+        session.Host.Map(host => new HostedHealth(
+            MachineOf(session),
+            link.Servers.FirstOrDefault(s => s.Id == host) is { Status.State: LinkState.Connected },
+            latest.ContainsKey(host),
+            latest.TryGetValue(host, out var rows) ? Maybe.From(rows.Rows.FirstOrDefault(r => r.SessionId == session.Id)!) : Maybe<HostedRow>.None));
+
+    /// <summary>The starts of this task the servers' latest rows say they refused, the latest first (`task health`).</summary>
+    public IReadOnlyList<RefusedStartOn> RefusedOf(Guid taskId) =>
+        latest.SelectMany(server => server.Value.Rows
+                .Where(r => r.TaskId == taskId && r.State == HostedState.Refused)
+                .Select(r => new RefusedStartOn(MachineOf(server.Key, "the other PC"), r.Problem ?? "it gave no reason", r.Since)))
+            .OrderByDescending(r => r.At)
+            .ToArray();
+
     /// <summary>The machine name of the server a hosted session runs on, "the other PC" when it is not known.</summary>
     public string MachineOf(TaskSession session) =>
         session.Host.HasValue ? MachineOf(session.Host.Value, "the other PC") : "the other PC";

@@ -31,7 +31,7 @@ public static class TrustQuestion
     public static IReadOnlyList<string> Options => [TrustOption, NoOption];
 
     // How the question opens; Asks checks it. The folder follows on a line of its own.
-    const string Opening = "Claude Code does not trust the folder this task starts in:";
+    public const string Opening = "Claude Code does not trust the folder this task starts in:";
 
     /// <summary>
     /// The question for a start refused in <paramref name="folder"/>: the folder on its own line, Claude's own words, then

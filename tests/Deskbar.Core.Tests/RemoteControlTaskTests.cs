@@ -443,6 +443,39 @@ public partial class RemoteControlTaskTests
 
     ControlReply RunAsManager(WorkspaceManager manager, params string[] args) => RunFrom(manager, ManagerDir, ManagerDir, args);
 
+    // `task health` (Deskbar-reports #37), from the manager's folder: the polled facts at once, the fresh ones as the late
+    // answer, a wrong id refused, and nothing written.
+    [Fact]
+    public async System.Threading.Tasks.Task Manager_reads_why_a_session_cannot_be_reached()
+    {
+        var manager = Started();
+        var id = Prefix(Added(manager));
+        Assert.Equal(0, Run(manager, "task", "join", id, "--session", "06904f81-e558-47b0-82f3-b6deb7063a40").ExitCode);
+        HealthFacts Facts(bool looked) => new(Result.Success<IReadOnlyCollection<ClaudeAgent>>([]), DateTimeOffset.UnixEpoch,
+            looked ? Maybe.From<IReadOnlyList<SessionProcess>>([new(77, "06904f81-e558-47b0-82f3-b6deb7063a40")]) : Maybe<IReadOnlyList<SessionProcess>>.None);
+        ControlReply Health(params string[] args) =>
+            new RemoteControl(manager, tasks: tasks, goals: goals, taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+            {
+                ManagerFolder = ManagerDir,
+                Health = (() => Facts(false), () => System.Threading.Tasks.Task.FromResult(Facts(true))),
+            }).Execute(["task", "health", .. args, "--from", ManagerDir]);
+        var board = tasks.Board;
+
+        var reply = Health(id);
+        var now = Json(reply).GetProperty("tasks")[0].GetProperty("sessions")[0];
+        var late = Json(await reply.Later!).GetProperty("tasks")[0].GetProperty("sessions")[0];
+
+        Assert.Equal("lost", now.GetProperty("state").GetString());
+        Assert.Equal("running-not-listed", late.GetProperty("state").GetString());
+        Assert.Equal(77, late.GetProperty("pids")[0].GetInt32());
+        // The whole board: this one task needs a look.
+        Assert.Equal(1, Json(await Health().Later!).GetProperty("tasks").GetArrayLength());
+        Assert.Equal(1, Health("ffffffff").ExitCode);
+        Assert.Null(Health("ffffffff").Later);
+        Assert.Equal(1, Health("--all").ExitCode);
+        Assert.Same(board, tasks.Board);
+    }
+
     [Fact]
     public void Manager_comment_without_the_claude_marker_is_still_the_managers()
     {
@@ -1842,6 +1875,8 @@ public partial class RemoteControlTaskTests
              // Task 57d6d241: what each session spent in the limit window, or since a time.
              "costs --window | --since <time>",
              "overview", "overview --project <name>", "project-next <text>|- [--project <name>]", "show <id> [--all]",
+             // Deskbar-reports #37: why a session cannot be reached.
+             "health [<id>]",
              // Deskbar task 093f597f: the merge-commands skill's read, once a button on a project's line.
              "merge-commands [--repo <owner/name>]",
              // Deskbar-reports #172: what the merge loop asks before each merge.
