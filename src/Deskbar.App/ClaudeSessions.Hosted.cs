@@ -15,14 +15,16 @@ namespace Deskbar.App;
 // round must not go now (KeepWarm.Blocked). After a round, the reply's call is read here too (HostedSessionActs).
 //
 // Thread-safe: only the transcript file is read, at its own path under the claude home (no sweep of the project folders, no
-// cache), so RemoteHosting calls it on the pool. The client's stopped turns are not known here; a turn its Stop button
-// stopped therefore reads as cut off, and the round waits for the session's next real turn, which errs on the safe side.
+// cache), so RemoteHosting calls it on the pool. The client's stopped turns are not known here; a turn it stopped with
+// `claude stop` therefore reads as cut off, and the round waits for the session's next real turn, which errs on the safe
+// side. One that ended on an Esc's marker goes over by its id instead, for the client to judge (KeepWarm.Interrupted).
 public sealed partial class ClaudeSessions
 {
     /// <summary>The keep-warm facts of a hosted session, or none when its transcript is not at its own path here.</summary>
     public Maybe<HostedWarmth> WarmthOf(string sessionId, string folder) =>
-        HostedTail(sessionId, folder).Map(tail =>
+        HostedPath(sessionId, folder).Map(path =>
         {
+            var tail = KeepWarmTail(path, [], DateTimeOffset.Now);
             var last = ResumeCompaction.LastCall(tail);
             var now = DateTimeOffset.Now;
             // A hosted session runs on THIS PC's Claude account, so this PC's switch is the one that turns its cache cold
@@ -36,6 +38,7 @@ public sealed partial class ClaudeSessions
             {
                 // The call's age, not only its moment: the client's clock may not agree with this one (LastAgoMs).
                 LastAgoMs = last.HasValue ? (long)Math.Max(0, (now - last.Value.At).TotalMilliseconds) : null,
+                InterruptedTurn = ClaudeTranscript.InterruptedTurn(tail).GetValueOrDefault(),
             };
         });
 
@@ -78,10 +81,10 @@ public sealed partial class ClaudeSessions
             .ToTask();
     }
 
-    Maybe<IReadOnlyList<string>> HostedTail(string sessionId, string folder) =>
-        Maybe.From(ClaudeTranscript.PathOf(claudeHome, folder, sessionId))
-            .Where(File.Exists)
-            .Map(ReadTail);
+    Maybe<IReadOnlyList<string>> HostedTail(string sessionId, string folder) => HostedPath(sessionId, folder).Map(ReadTail);
+
+    Maybe<string> HostedPath(string sessionId, string folder) =>
+        Maybe.From(ClaudeTranscript.PathOf(claudeHome, folder, sessionId)).Where(File.Exists);
 
     // ---- THE CLIENT'S SIDE: KEEP-WARM ROUNDS FOR HOSTED SESSIONS (part B) ----
     //
@@ -124,7 +127,7 @@ public sealed partial class ClaudeSessions
     // A hosted candidate judged from its server's facts: what blocks it there first, then the same rule as a local one.
     Result<KeepWarmPlan> JudgeHosted(KeepWarmCandidate candidate, Maybe<long> measured, double spent, bool missed, DateTimeOffset now) =>
         HostedWarmthOf(candidate.Session) is { HasValue: true } facts
-            ? facts.Value.Blocked is { } why
+            ? Maybe.From(facts.Value.Blocked!).Or(() => KeepWarm.Interrupted(Maybe.From(facts.Value.InterruptedTurn!), StoppedTurns())) is { HasValue: true, Value: var why }
                 ? Result.Failure<KeepWarmPlan>(why)
                 : KeepWarm.Judge(candidate, facts.Value.Last.AsMaybe(), facts.Value.CacheLife, measured, spent, missed, now)
             : Result.Failure<KeepWarmPlan>("the other PC has sent nothing to judge it by");

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text.Json;
 using CSharpFunctionalExtensions;
 
@@ -92,6 +93,83 @@ public static class ClaudeTranscript
     // id. Read right after a stop, it names the turn that was stopped (TaskSession.StoppedTurn).
     public static Maybe<string> LastTurnId(IEnumerable<string> jsonLines) =>
         LastEntry(jsonLines)?.Id is { } id ? id : Maybe<string>.None;
+
+    // THE TURN AN ESC ENDED, by its marker's id: the last entry is "[Request interrupted by user]" (or "... for tool use").
+    // None when the last turn ended any other way; an empty id when the marker has none. WasCutOff counts such a turn as
+    // finished, since no resume may tell the session to carry on with it, so a caller that must know it was interrupted
+    // asks here (KeepWarm.Interrupted, Deskbar-reports #209). Deskbar's own Stop, Hold and reserve stop can leave the same
+    // marker: TaskSession.StoppedTurn then names its id, which is how the two are told apart.
+    public static Maybe<string> InterruptedTurn(IEnumerable<string> jsonLines) =>
+        LastEntry(jsonLines) is { Interrupted: true } last ? last.Id ?? "" : Maybe<string>.None;
+
+    // WHETHER THE SESSION LEFT BACKGROUND SUBAGENTS (OR WORKFLOW RUNS) UNFINISHED (Deskbar-reports #209). A subagent lives in
+    // its session's process. When that process ends first, the next resume brings the subagent up again: it is either
+    // reported to the session as unfinished ("Background agent ... didn't finish before the previous session ended", measured
+    // 2026-12-20 on CLI 2.1.353, a prompt the session answers) or, by the report on 2.1.358, restarted, each writing its
+    // whole context again since a subagent's cache lives five minutes. So a resume that is only a ping must know.
+    //
+    // Two signs, both read from the transcript's tail:
+    //   * the last turn_duration line counts some as still out (SubagentsOut). It is Claude Code's own count, and a subagent
+    //     that reports later starts a new turn with a count of its own, so the last one stands;
+    //   * a launch AFTER that line whose end was not reported. A turn that was stopped writes no turn_duration, so what it
+    //     launched is in no count. The report is the queue-operation "enqueue" line, written once when it arrives; one
+    //     report can name several subagents.
+    // A count above 0 is not lowered by a report that comes without a turn after it: the safe side, since the cost is one
+    // round not sent. Keep-warm rounds are read like any turn, as their turn_duration is the newest count there is.
+    public static bool SubagentsLeft(IEnumerable<string> jsonLines) =>
+        jsonLines.Aggregate((Counted: false, Launched: ImmutableHashSet<string>.Empty), (state, line) => SubagentMarkOf(line) switch
+        {
+            SubagentMark.Counted { Out: var some } => (some, ImmutableHashSet<string>.Empty),
+            SubagentMark.Launched { Id: var id } => (state.Counted, state.Launched.Add(id)),
+            SubagentMark.Reported { Ids: var ids } => (state.Counted, state.Launched.Except(ids)),
+            _ => state,
+        }) is var left && (left.Counted || !left.Launched.IsEmpty);
+
+    // Whether the lines reach back to a turn_duration, so SubagentsLeft has a count to start from. Without one, a launch
+    // earlier in a long turn is simply not in the lines, and the caller reads further back (ClaudeSessions.KeepWarmTail).
+    public static bool HasSubagentCount(IEnumerable<string> jsonLines) =>
+        jsonLines.Any(line => line.Contains("\"turn_duration\"", StringComparison.Ordinal) && SubagentMarkOf(line) is SubagentMark.Counted);
+
+    // What one transcript line says about the session's subagents, for SubagentsLeft; null for every other line.
+    abstract record SubagentMark
+    {
+        public sealed record Counted(bool Out) : SubagentMark;
+        public sealed record Launched(string Id) : SubagentMark;
+        public sealed record Reported(IReadOnlyList<string> Ids) : SubagentMark;
+    }
+
+    static readonly System.Text.RegularExpressions.Regex ReportedId = new("<task-id>([^<]+)</task-id>", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+    // A status that ends the job: a progress note ("running", "pending") does not.
+    static readonly System.Text.RegularExpressions.Regex EndStatus = new("<status>(?!running<|pending<)[^<]+</status>", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    static SubagentMark? SubagentMarkOf(string line)
+    {
+        if (string.IsNullOrWhiteSpace(line)) return null;
+        try
+        {
+            using var document = JsonDocument.Parse(line);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object || !root.TryGetProperty("type", out var type) || IsTrue(root, "isSidechain")) return null;
+            return type.GetString() switch
+            {
+                "system" when Str(root, "subtype") == "turn_duration" => new SubagentMark.Counted(SubagentsOut(root)),
+                // A launch's result: a subagent's names agentId, a Workflow's taskId; a SendMessage that started a finished
+                // subagent again names resumedAgentId. A background command's carries no such status, so it never counts.
+                "user" when At(root, "toolUseResult") is { ValueKind: JsonValueKind.Object } result =>
+                    (Str(result, "status") == "async_launched" ? Str(result, "agentId") ?? Str(result, "taskId") : Str(result, "resumedAgentId")) is { Length: > 0 } id
+                        ? new SubagentMark.Launched(id)
+                        : null,
+                "queue-operation" when Str(root, "operation") == "enqueue" && Str(root, "content") is { } report
+                                       && report.TrimStart().StartsWith("<task-notification>", StringComparison.Ordinal) && EndStatus.IsMatch(report) =>
+                    new SubagentMark.Reported(ReportedId.Matches(report).Select(match => match.Groups[1].Value.Trim()).ToList()),
+                _ => null,
+            };
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     // WHETHER THE LAST TURN DIED ON AN API ERROR, and if it was a usage limit, when that limit resets (task daeaa26c).
     //
@@ -208,6 +286,9 @@ public static class ClaudeTranscript
     sealed record Turn(bool Finished, TurnError? Error = null)
     {
         public string? Id { get; init; }
+
+        // An Esc ended the turn (InterruptedTurn).
+        public bool Interrupted { get; init; }
     }
 
     static Turn? Entry(string line)
@@ -241,7 +322,7 @@ public static class ClaudeTranscript
             "user" when IsTrue(root, "isMeta") || IsTrue(root, "isCompactSummary") => null,
             "user" => TextOf(root) switch
             {
-                { } text when text.StartsWith("[Request interrupted by user", StringComparison.Ordinal) => new Turn(true),
+                { } text when text.StartsWith("[Request interrupted by user", StringComparison.Ordinal) => new Turn(true) { Interrupted = true },
                 { } text when LocalCommandPrefixes.Any(p => text.StartsWith(p, StringComparison.Ordinal)) => null,
                 _ => new Turn(false),
             },

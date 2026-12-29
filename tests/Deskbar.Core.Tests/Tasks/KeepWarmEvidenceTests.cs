@@ -71,6 +71,86 @@ public class KeepWarmEvidenceTests
         Assert.Equal(lines[..2], KeepWarm.WithoutRounds(lines[..2]));
     }
 
+    // Deskbar-reports #209: a ping resumed a session whose turn and subagents had been interrupted, and the resume started the
+    // subagents again. The lines below are shaped as Claude Code 2.1.353 to 2.1.358 writes them.
+    static string TurnDuration(DateTimeOffset at, int agents = 0, int workflows = 0) =>
+        "{\"type\":\"system\",\"subtype\":\"turn_duration\",\"timestamp\":\"" + Stamp(at) + "\",\"durationMs\":1000"
+        + (agents > 0 ? ",\"pendingBackgroundAgentCount\":" + agents : "") + (workflows > 0 ? ",\"pendingWorkflowCount\":" + workflows : "") + "}";
+
+    static string ToolResult(DateTimeOffset at, string result) =>
+        "{\"type\":\"user\",\"uuid\":\"t" + at.Ticks + "\",\"timestamp\":\"" + Stamp(at) + "\",\"toolUseResult\":" + result
+        + ",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"tool_result\",\"tool_use_id\":\"x\",\"content\":\"ok\"}]}}";
+
+    static string Launch(DateTimeOffset at, string agent) => ToolResult(at, "{\"status\":\"async_launched\",\"agentId\":\"" + agent + "\"}");
+
+    static string Report(DateTimeOffset at, string status, params string[] ids) =>
+        "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"timestamp\":\"" + Stamp(at) + "\",\"content\":"
+        + System.Text.Json.JsonSerializer.Serialize("<task-notification>\n" + string.Concat(ids.Select(id => $"<task-id>{id}</task-id>\n")) + $"<status>{status}</status>\n</task-notification>") + "}";
+
+    static Result<KeepWarmPlan> Judged(IReadOnlyList<string> tail, IReadOnlyCollection<string> stops) =>
+        KeepWarm.JudgeTail(new KeepWarmCandidate(Guid.NewGuid(), "t", new TaskSession("s1", @"E:\x", T, Maybe<DateTimeOffset>.None), T, true),
+            tail, stops, Maybe<long>.None, 0, false, T.AddMinutes(30));
+
+    [Theory]
+    [InlineData("[Request interrupted by user]")]
+    [InlineData("[Request interrupted by user for tool use]")]
+    public void An_interrupted_session_gets_no_round_until_its_next_turn(string marker)
+    {
+        string[] interrupted = [Prompt(T), Reply(T.AddMinutes(1), stop: "tool_use"), Prompt(T.AddMinutes(2), marker)];
+
+        Assert.Contains("interrupted", Judged(interrupted, NoStops).Error);
+        // A round made before does not hide it, and a real turn ends it.
+        Assert.Contains("interrupted", Judged([.. interrupted, Prompt(T.AddMinutes(3), Round), Reply(T.AddMinutes(3), "OK")], NoStops).Error);
+        Assert.True(Judged([.. interrupted, Prompt(T.AddMinutes(3)), Reply(T.AddMinutes(4))], NoStops).IsSuccess);
+    }
+
+    // Hold and the reserve stop can leave the same marker, and a held task is kept warm on purpose.
+    [Fact]
+    public void A_turn_Deskbar_stopped_is_kept_warm_unless_it_left_subagents()
+    {
+        var marker = Prompt(T.AddMinutes(3), "[Request interrupted by user]");
+        var id = ClaudeTranscript.LastTurnId([marker]).Value;
+
+        Assert.True(Judged([Prompt(T), Reply(T.AddMinutes(1)), marker], [id]).IsSuccess);
+        Assert.Contains("subagents", Judged([Prompt(T), Reply(T.AddMinutes(1)), Launch(T.AddMinutes(2), "a1"), marker], [id]).Error);
+    }
+
+    [Fact]
+    public void A_session_whose_turn_ended_with_subagents_out_gets_no_round_until_a_turn_ends_with_none()
+    {
+        string[] left = [Prompt(T), Launch(T, "a1"), Reply(T.AddMinutes(1)), TurnDuration(T.AddMinutes(1), agents: 1)];
+
+        Assert.Contains("subagents", Judged(left, NoStops).Error);
+        Assert.Contains("subagents", Judged([Prompt(T), Reply(T.AddMinutes(1)), TurnDuration(T.AddMinutes(1), workflows: 1)], NoStops).Error);
+        Assert.True(Judged([.. left, Report(T.AddMinutes(5), "completed", "a1"), Prompt(T.AddMinutes(5)), Reply(T.AddMinutes(6)), TurnDuration(T.AddMinutes(6))], NoStops).IsSuccess);
+    }
+
+    [Fact]
+    public void A_launch_after_the_last_count_is_left_until_its_end_is_reported()
+    {
+        string[] launched = [TurnDuration(T), Launch(T.AddMinutes(1), "a1"), Launch(T.AddMinutes(1), "a2")];
+
+        Assert.True(ClaudeTranscript.SubagentsLeft(launched));
+        Assert.True(ClaudeTranscript.SubagentsLeft([.. launched, Report(T.AddMinutes(2), "killed", "a1")]));
+        Assert.True(ClaudeTranscript.SubagentsLeft([.. launched, Report(T.AddMinutes(2), "running", "a1", "a2")]));
+        // One report can name several ("2 background agents didn't finish before the previous session ended").
+        Assert.False(ClaudeTranscript.SubagentsLeft([.. launched, Report(T.AddMinutes(2), "failed", "a1", "a2")]));
+        // A finished subagent a message started again.
+        Assert.True(ClaudeTranscript.SubagentsLeft([TurnDuration(T), ToolResult(T.AddMinutes(1), "{\"resumedAgentId\":\"a3\"}")]));
+    }
+
+    // Without a count the lines may miss an earlier launch, so the caller reads further back.
+    [Fact]
+    public void Only_a_turns_own_end_line_is_a_count()
+    {
+        Assert.True(ClaudeTranscript.HasSubagentCount([Prompt(T), TurnDuration(T)]));
+        Assert.False(ClaudeTranscript.HasSubagentCount([Prompt(T, "the \"turn_duration\" line"), Launch(T, "a1")]));
+    }
+
+    [Fact]
+    public void A_background_command_is_no_subagent() =>
+        Assert.False(ClaudeTranscript.SubagentsLeft([TurnDuration(T), ToolResult(T.AddMinutes(1), "{\"backgroundTaskId\":\"b1\"}")]));
+
     [Fact]
     public void Judge_from_the_tail_reads_its_last_call_and_refuses_a_blocked_one()
     {

@@ -206,7 +206,7 @@ public static class KeepWarm
     /// </summary>
     public static Result<KeepWarmPlan> JudgeTail(KeepWarmCandidate candidate, IReadOnlyList<string> tail, IReadOnlyCollection<string> stoppedTurns,
         Maybe<long> measured, double spentSince, bool missed, DateTimeOffset now, TimeZoneInfo? zone = null, DateTimeOffset? cacheSince = null) =>
-        Blocked(tail, stoppedTurns, now).Match(
+        Blocked(tail, stoppedTurns, now).Or(() => Interrupted(ClaudeTranscript.InterruptedTurn(tail), stoppedTurns)).Match(
             why => Result.Failure<KeepWarmPlan>(why),
             () => Judge(candidate, ResumeCompaction.LastCall(tail), ResumeCompaction.CacheLifeOf(tail), measured, spentSince, missed, now, zone, cacheSince));
 
@@ -257,13 +257,31 @@ public static class KeepWarm
     ///     that is gone (UsageLimitSigns.HeldAfterLift, while its reset is ahead): its wake or nudge needs those last words.
     /// The readers also skip rounds (WithoutRounds), but a session in such a state gains nothing from a round anyway: its
     /// work is the keeper's, and the keeper's resume reads the cache if it comes inside the hour.
+    /// <para>
+    /// NOR ONE THAT LEFT SUBAGENTS UNFINISHED (Deskbar-reports #209; ClaudeTranscript.SubagentsLeft). A round is judged by what
+    /// the ping itself writes, and a resume of such a session starts more than the ping: the report saw five interrupted
+    /// subagents come back with it, each writing its whole context cold. While they still run in a live process the session
+    /// is busy and gets no round anyway, and the turn their report starts is a real call that keeps the cache warm.
+    /// </para>
     /// </summary>
     public static Maybe<string> Blocked(IReadOnlyList<string> tail, IReadOnlyCollection<string> stoppedTurns, DateTimeOffset now) =>
         ClaudeTranscript.LastTurnError(tail).HasValue ? "its last turn ended on an API error, which the keeper's wake reads"
         : ClaudeTranscript.WasCutOff(tail, stoppedTurns) ? "its last turn was cut off, which the keeper's resume reads"
         : UsageLimitSigns.StoppedOnNote(tail).HasValue ? "it stopped on the usage limit's wrap_up note, which its wake reads"
         : UsageLimitSigns.HeldAfterLift(tail).Where(error => error.ResetsAt > now).HasValue ? "it holds itself on a usage limit, which its nudge reads"
+        : ClaudeTranscript.SubagentsLeft(tail) ? "it has unfinished subagents, which a resume would start again"
         : Maybe<string>.None;
+
+    /// <summary>
+    /// Why a session whose last turn was interrupted gets no round, or none (Deskbar-reports #209): the user pressed Esc in
+    /// it, so nothing of Deskbar's resumes it before their next prompt. <paramref name="turn"/> is
+    /// ClaudeTranscript.InterruptedTurn. A turn DESKBAR stopped (<paramref name="stoppedTurns"/>: Hold, the reserve stop, the
+    /// Stop button) can end on the same marker and is not refused here: a held task is kept warm on purpose, for when it
+    /// carries on. Apart from Blocked because only the PC that keeps the task list knows which turns Deskbar stopped, so a
+    /// server sends the turn's id with its facts (HostedWarmth.InterruptedTurn) and this is asked on the client.
+    /// </summary>
+    public static Maybe<string> Interrupted(Maybe<string> turn, IReadOnlyCollection<string> stoppedTurns) =>
+        turn.Where(id => !stoppedTurns.Contains(id)).Map(_ => "its last turn was interrupted; it waits for its next real turn");
 
     /// <summary>
     /// The transcript lines without its keep-warm rounds (belt and braces for Blocked): a user entry carrying the round's

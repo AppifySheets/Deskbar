@@ -193,10 +193,19 @@ public sealed partial class ClaudeSessions
             .ToDictionary(input => input.Candidate.Session.Id, input => JudgeHosted(input.Candidate, input.Measured, input.Spent, input.Missed, now));
         return OffThread(() => Task.FromResult<IReadOnlyList<(KeepWarmCandidate, Result<KeepWarmPlan>)>>(inputs
             .Select(input => (input.Candidate, hosted.TryGetValue(input.Candidate.Session.Id, out var judged) ? judged : KeepWarm.JudgeTail(input.Candidate,
-                TranscriptOf(input.Candidate.Session).Map(ReadTail).GetValueOrDefault(Array.Empty<string>()),
+                TranscriptOf(input.Candidate.Session).Map(path => KeepWarmTail(path, stoppedTurns, now)).GetValueOrDefault(Array.Empty<string>()),
                 stoppedTurns, input.Measured, input.Spent, input.Missed, now, cacheSince: cacheSince)))
             .ToList()));
     }
+
+    // The transcript's tail, or as far back as its last turn_duration when the tail holds none (Deskbar-reports #209). A turn
+    // Deskbar stopped writes no such line, and of 595 finished turns that launched subagents about 5% had a launch more than
+    // the tail's 256 KB back, so the tail alone would let a round start those again. A tail that already refuses the round
+    // is enough, so a session in the middle of a long turn costs no more than before. Off the UI thread.
+    static IReadOnlyList<string> KeepWarmTail(string path, IReadOnlyCollection<string> stoppedTurns, DateTimeOffset now) =>
+        ReadTail(path) is var tail && (ClaudeTranscript.HasSubagentCount(tail) || KeepWarm.Blocked(tail, stoppedTurns, now).HasValue)
+            ? tail
+            : ReadBack(path, ClaudeTranscript.HasSubagentCount);
 
     // The scan's verdicts: kept plans for the rounds, the status for the pipe, a trace line per verdict that changed.
     void Judged(IReadOnlyList<(KeepWarmCandidate Candidate, Result<KeepWarmPlan> Verdict)> verdicts)
