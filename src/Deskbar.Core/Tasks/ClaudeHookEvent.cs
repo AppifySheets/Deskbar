@@ -321,6 +321,10 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
         && dir.TrimEnd('\\', '/').Split('\\', '/').Last() is { Length: 8 } last
         && session.StartsWith(last, StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>The job folder a hook's CLAUDE_JOB_DIR names, without a trailing separator, or none when it was not set.</summary>
+    public static Maybe<string> JobFolder(string? job) =>
+        Arrived(job) is { } dir && dir.TrimEnd('\\', '/') is { Length: > 0 } folder ? folder : Maybe<string>.None;
+
     // A variable's value as the script passed it, or null when the variable was not set: empty (cmd in a batch file) or
     // the literal %NAME% (cmd at a prompt).
     static string? Arrived(string? value) =>

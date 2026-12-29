@@ -83,7 +83,7 @@ public sealed partial class RemoteControl
 {
     ControlReply ClaudeHook(IReadOnlyList<string> rest) =>
         ControlArguments.ParseClaudeHook(rest)
-            .Bind(request => ClaudeHookEvent.Parse(request.Json!, request.Entrypoint, request.Attended, request.Job).Map(hook => (request, hook)))
+            .Bind(request => HookIn(request).Map(hook => (request, hook)))
             // Before the keep-warm split: a new process orphans the old waiter whatever started it (OrphanedWaiterRetired).
             .Tap(found => OrphanedWaiterRetired(found.hook))
             // Before the keep-warm split too: a round's Stop names the session's scheduled prompts like any other
@@ -121,6 +121,35 @@ public sealed partial class RemoteControl
                     })
                     .GetValueOrDefault(() => KeptWarm(found.hook, found.request.From) ? Quiet : Heard(found.request, found.hook)),
                 ControlReply.Fail);
+
+    // THE HOOK IN A REQUEST, WITH A CLEARED ASSISTANT KNOWN AS ITS OWN JOB (Deskbar task a550456f). Every claude-* verb reads
+    // its hook here.
+    //
+    // A background session is told from a headless `claude -p` by its job folder being named after its own id
+    // (ClaudeHookEvent.OwnJob). A project's assistant loses that on its second day: Deskbar clears the job's conversation
+    // instead of starting a new job (ManagerRecord.JobId), and the conversation gets a new id while the job folder keeps the
+    // old one. Every hook of it then read as headless, so its Stop registered no comment waiter. Measured on 2026-12-29: two
+    // messages the user wrote on an assistant's page while it was compacting went into its inbox, and nobody ever
+    // read them. No cleared assistant had registered one waiter in the whole trace, while uncleared ones did on every turn.
+    //
+    // So in an assistant's folder a hook that reads as headless is a background session's after all when its job runs that
+    // very conversation (RunsInJob). A `claude -p` started from the assistant's Bash inherits the job folder but has an id
+    // of its own, which the job does not name, so it stays headless.
+    Result<ClaudeHookEvent> HookIn(ClaudeHookRequest request) =>
+        ClaudeHookEvent.Parse(request.Json!, request.Entrypoint, request.Attended, request.Job)
+            .Map(hook => hook.Headless && RunsInJob(hook, request) ? hook with { Headless = false, Background = true } : hook);
+
+    // Whether the job a hook's CLAUDE_JOB_DIR names runs the hook's conversation, for an assistant (HookIn). The assistant's
+    // record is asked first: it holds both ids and costs no read. The job's own file (TaskSessionCommands.JobConversation)
+    // covers what the record does not know: a /clear the user typed, or a hook that comes before the record is stored.
+    bool RunsInJob(ClaudeHookEvent hook, ClaudeHookRequest request)
+    {
+        var folder = Folder(request.From) ?? Folder(hook.Folder);
+        return ClaudeHookEvent.JobFolder(request.Job) is { HasValue: true } job && IsManagerFolder(folder)
+            && ((ManagerRecordOf(AssistantOf(folder)) is { } record && record.SessionId == hook.SessionId
+                    && string.Equals(record.JobShortId, Path.GetFileName(job.Value), StringComparison.OrdinalIgnoreCase))
+                || (taskSessions?.JobConversation(job.Value) ?? Maybe<string>.None) == hook.SessionId);
+    }
 
     // Whether this hook belongs to a keep-warm round THIS PC has in flight (task de76f36f, see ClaudeHook): its session
     // or copy is the round's, its turn is a round's, it is the round's resume or fork, or it is a marked prompt in the
@@ -240,7 +269,7 @@ public sealed partial class RemoteControl
     // without an inbox: the script then exits 0 and the session simply has no waiter this turn.
     ControlReply ClaudeWait(IReadOnlyList<string> rest) =>
         ControlArguments.ParseClaudeHook(rest)
-            .Bind(request => ClaudeHookEvent.Parse(request.Json!, request.Entrypoint, request.Attended, request.Job).Map(hook => (request, hook)))
+            .Bind(request => HookIn(request).Map(hook => (request, hook)))
             // The manager gets a waiter like any session: it has no task, so no comment is ever addressed to it, but
             // Deskbar's event wakes reach a running, idle manager through its inbox (ManagerWaker; design
             // docs/superpowers/specs/2026-11-25-manager-event-wakes-design.md). Step 1 left it out; step 2 needs it.
@@ -308,7 +337,7 @@ public sealed partial class RemoteControl
     // cannot garble it on the way through cmd.
     ControlReply ClaudeMail(IReadOnlyList<string> rest) =>
         ControlArguments.ParseClaudeHook(rest)
-            .Bind(request => ClaudeHookEvent.Parse(request.Json!, request.Entrypoint, request.Attended, request.Job).Map(hook => (request, hook)))
+            .Bind(request => HookIn(request).Map(hook => (request, hook)))
             .Match(found => inbox is { } box && found.request.Claimed is { } claim
                     && !found.hook.Headless && !found.hook.FromSubagent && manager.State.ClaudeTasksInEffect
                     && !IsManagerFolder(Folder(found.request.From) ?? Folder(found.hook.Folder))

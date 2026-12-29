@@ -1758,6 +1758,13 @@ public sealed record TaskSessionCommands(
     public string ManagerFolder { get; init; } = "";
 
     /// <summary>
+    /// The conversation a Claude Code background job runs now, by the job's folder (ClaudeJobFile): after a /clear its id is
+    /// not the one the folder is named after (RemoteControl.HookIn, Deskbar task a550456f). An init property for the same
+    /// reason as Transcript; the default knows no job.
+    /// </summary>
+    public Func<string, Maybe<string>> JobConversation { get; init; } = _ => Maybe<string>.None;
+
+    /// <summary>
     /// The sort-out session's folder (SortOutSession.FolderIn; final review, I1): the identity of a sort-out session, so
     /// `task hand-off` is allowed only for a session whose recorded folder is this one, and a session coming back here on a
     /// free task is briefed as the sort-out session even after its flag was cleared. An init property for the same reason

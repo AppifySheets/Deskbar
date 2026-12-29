@@ -2454,6 +2454,54 @@ public class RemoteControlClaudeHookTests
         }
     }
 
+    // Deskbar task a550456f: from its second day an assistant is a cleared conversation in yesterday's job, so its id is not
+    // the one its job folder is named after. Its Stop must still register the waiter, or a message written to it while it is
+    // busy stays in its inbox. A `claude -p` from its Bash inherits the job folder under an id the job does not name: no waiter.
+    [Theory]
+    [InlineData("cleared", "cleared", null, true)]       // the job's file names it (a /clear the user typed)
+    [InlineData("cleared", null, "cleared", true)]       // the assistant's record names it
+    [InlineData("nested", "cleared", "cleared", false)]
+    [InlineData("cleared", null, null, false)]
+    public void A_cleared_assistant_gets_a_waiter_and_a_nested_run_does_not(string session, string? inJobFile, string? inRecord, bool registers)
+    {
+        try
+        {
+            var manager = Started();
+            if (inRecord is not null) manager.SetManagerSession(new ManagerRecord(inRecord, new DateOnly(2026, 12, 29), ResumeId: "884c127f-0000-0000-0000-000000000000"));
+            var reply = new RemoteControl(manager, tasks: tasks, longPath: LongPath, inbox: new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow),
+                    taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+                    {
+                        ManagerFolder = ManagerDir,
+                        JobConversation = job => job == @"C:\jobs\884c127f" && inJobFile is not null ? inJobFile : Maybe<string>.None,
+                    })
+                .Execute(["claude-wait", "--entry", "cli", "--attended", "0", "--job", @"C:\jobs\884c127f\", "--from", ManagerDir,
+                    "--json", HookOf("Stop", session, null)]);
+
+            Assert.Equal(registers, reply.Output.StartsWith($"{session} ", StringComparison.Ordinal));
+            Assert.Equal(registers, File.Exists(Path.Combine(InboxFolder, $"{session}.gen")));
+        }
+        finally
+        {
+            if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true);
+        }
+    }
+
+    // The same job file in an ordinary folder changes nothing: only assistants are read this way.
+    [Fact]
+    public void A_job_file_outside_an_assistants_folder_does_not_make_a_headless_hook_attended()
+    {
+        new RemoteControl(Started(), tasks: tasks, longPath: LongPath,
+                taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+                {
+                    ManagerFolder = ManagerDir,
+                    JobConversation = _ => "cleared",
+                })
+            .Execute(["claude-hook", "--entry", "cli", "--attended", "0", "--job", @"C:\jobs\884c127f", "--from", Repo,
+                "--json", HookOf("UserPromptSubmit", "cleared", null)]);
+
+        Assert.False(tasks.WasAttended("cleared"));
+    }
+
     // Final review, item 14: the hook scripts are rewritten by whichever Deskbar starts last, so a newer script can pass
     // an option an older running copy does not know. It is skipped with its value, and the hook still works.
     [Fact]

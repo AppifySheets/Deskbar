@@ -77,7 +77,7 @@ public sealed partial class RemoteControl
     // never takes the live session's record (review of the branch).
     ControlReply ClaudeRetry(IReadOnlyList<string> rest) =>
         ControlArguments.ParseClaudeHook(rest)
-            .Bind(request => ClaudeHookEvent.Parse(request.Json!, request.Entrypoint, request.Attended, request.Job))
+            .Bind(request => HookIn(request))
             .Match(hook => hook.Event == "PreToolUse" && !hook.Headless && hook.ToolCall.HasValue && Refusals is { } refusals
                     && refusals.Take(hook.SessionId, hook.ToolCall.Value)
                     ? Said(AskAnswer)

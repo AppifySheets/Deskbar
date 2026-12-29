@@ -105,13 +105,14 @@ public static class ManagerQuestion
     /// Deskbar wake arrives as a prompt too (a bare resume with the wake's text), and it is not the user's message, so it
     /// leaves the question and the answer as they are and marks the turn as no reply. The prefix is looked for ANYWHERE in
     /// the prompt, not only at its start: the other road a wake takes, the inbox read by the waiting Stop hook
-    /// (asyncRewake), was not measured, and if Claude Code ever reports that as a prompt it may wrap the text.
+    /// (asyncRewake), was not measured, and if Claude Code ever reports that as a prompt it may wrap the text. The overview
+    /// Deskbar asks a fresh or cleared manager for (ManagerSession.FirstMessage) is no message of the user's either.
     /// </summary>
     public static Maybe<ManagerRecord> AfterPrompt(Maybe<ManagerRecord> stored, string sessionId, Maybe<string> prompt) =>
         Changed(stored.Where(record => record.SessionId == sessionId),
-            record => prompt.GetValueOrDefault("").Contains(ManagerWakes.Prefix, StringComparison.Ordinal)
-                ? record with { Replying = false }
-                : Read(Cleared(record)) with { Replying = true });
+            record => ManagerSession.IsUsersMessage(prompt.GetValueOrDefault(""))
+                ? Read(Cleared(record)) with { Replying = true }
+                : record with { Replying = false });
 
     /// <summary>
     /// The record after a turn of a session in the manager's folder ended (the Stop hook), or nothing to store. Only a turn

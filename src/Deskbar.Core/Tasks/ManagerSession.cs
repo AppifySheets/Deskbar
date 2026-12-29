@@ -409,7 +409,7 @@ public static class ManagerSession
 
     // The user's own message, not one Deskbar typed: a wake carries the wake prefix (looked for anywhere, as
     // ManagerQuestion.AfterPrompt does), and a fresh manager's first turn is FirstMessage itself.
-    static bool IsUsersMessage(string prompt) =>
+    public static bool IsUsersMessage(string prompt) =>
         !prompt.Contains(ManagerWakes.Prefix, StringComparison.Ordinal) && prompt.Trim() != FirstMessage;
 
     // A title as one line of at most `limit` characters, so a pasted paragraph cannot blow up the user's message. The cut
