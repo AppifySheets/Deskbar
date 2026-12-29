@@ -46,7 +46,8 @@ public sealed class InboxRecentTests : IDisposable
     InboxView Recent(params InboxLine[] lines) => Recent(new InboxView(true, lines));
 
     InboxView Recent(InboxView view) =>
-        InboxRecent.With(view, id => tasks.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, Now, Zone);
+        InboxRecent.With(view, id => tasks.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None,
+            id => new TaskBoard(tasks.Values.ToArray()).DuplicatesByOriginal()[id], Now, Zone);
 
     [Fact]
     public void Lines_come_newest_first_whatever_tab_they_are_in()
@@ -127,6 +128,50 @@ public sealed class InboxRecentTests : IDisposable
         Assert.Equal([commented.Id, older.Id], view.Recent.Select(l => l.Id));
         Assert.Equal(Now.AddMinutes(-2), view.Recent[0].Since);
         Assert.Equal(InboxSection.AddedToday, view.Recent[0].Section);
+    }
+
+    // Deskbar task 5fcddb3a, "sort it out tasks don't show in recent": he added "c drive is full, free it up" with "Sort it
+    // out", and half a minute later the sort-out session closed it as a duplicate of a task from two days before. The
+    // closed one has no line, so the task it was folded into takes its place, dated by his touch of the duplicate.
+    [Fact]
+    public void A_duplicate_he_just_added_puts_the_task_it_was_folded_into_on_top()
+    {
+        var original = Line(Now.AddDays(-20), InboxSection.Questions);
+        var other = Line(Now.AddHours(-1));
+        var duplicate = Line(Now.AddMinutes(-3));
+        tasks[duplicate.Id] = tasks[duplicate.Id] with { Status = TaskStatus.Closed, DuplicateOf = original.Id };
+
+        // The duplicate is closed, so the Inbox hands Recent no line for it.
+        var view = Recent(other, original);
+
+        Assert.Equal([original.Id, other.Id], view.Recent.Select(l => l.Id));
+        Assert.Equal(Now.AddMinutes(-3), view.Recent[0].Since);
+        Assert.Equal(InboxSection.AddedToday, view.Recent[0].Section);
+    }
+
+    // Folded into a task that was later folded into another: the first duplicate still names the one in the middle, and his
+    // touch of it counts for the task the work goes on in.
+    [Fact]
+    public void A_chain_of_duplicates_counts_for_the_task_at_its_end()
+    {
+        var original = Line(Now.AddDays(-20), InboxSection.Questions);
+        var middle = Line(Now.AddDays(-15));
+        var first = Line(Now.AddMinutes(-3));
+        tasks[middle.Id] = tasks[middle.Id] with { Status = TaskStatus.Closed, DuplicateOf = original.Id };
+        tasks[first.Id] = tasks[first.Id] with { Status = TaskStatus.Closed, DuplicateOf = middle.Id };
+
+        Assert.Equal(Now.AddMinutes(-3), Assert.Single(Recent(original).Recent).Since);
+    }
+
+    // A duplicate a session filed from its own work is no touch of his, so folding it in moves nothing.
+    [Fact]
+    public void A_duplicate_a_session_filed_does_not_bring_the_original_back()
+    {
+        var original = Line(Now.AddDays(-20), InboxSection.Questions);
+        var duplicate = Line(Now.AddMinutes(-3), filed: true);
+        tasks[duplicate.Id] = tasks[duplicate.Id] with { Status = TaskStatus.Closed, DuplicateOf = original.Id };
+
+        Assert.Empty(Recent(original).Recent);
     }
 
     // A state change is not his touch: a task added days ago that finished a minute ago stays where his own touch puts it.

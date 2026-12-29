@@ -94,6 +94,25 @@ public class TaskViewsTests
         Assert.NotEqual($"{TaskWorkspaceFilter.On(ws)}", $"{resolved}");
     }
 
+    // Deskbar task 5fcddb3a: a task being sorted out has no workspace because Claude is still finding it one, so a
+    // workspace or group filter must not hide it. Once it is filed, or the sort-out is over, the filter counts again.
+    [Fact]
+    public void A_task_being_sorted_out_shows_under_every_workspace_until_it_is_filed()
+    {
+        var group = Guid.NewGuid();
+        var plain = new TaskItem(Guid.NewGuid(), "A task", Free, TaskStatus.Backlog, "", Maybe<string>.None, clock, clock, clock, [], []);
+        var sorting = plain with { SortingOut = true };
+        TaskWorkspaceFilter[] narrowed = [TaskWorkspaceFilter.On(ws), TaskWorkspaceFilter.CurrentGroup.Resolved(ws, group, [ws, other])];
+
+        Assert.All(narrowed, f => Assert.True(f.Admits(sorting)));
+        Assert.All(narrowed, f => Assert.False(f.Admits(plain)));
+        // Filed elsewhere, flag or no flag: its workspace decides.
+        Assert.All(narrowed, f => Assert.False(f.Admits(sorting with { WorkspaceId = Guid.NewGuid() })));
+        // Closed with the flag still on (Close keeps it): it is not in every workspace's Closed list.
+        Assert.All(narrowed, f => Assert.False(f.Admits(sorting with { Status = TaskStatus.Closed })));
+        Assert.True(TaskWorkspaceFilter.On(Free).Admits(sorting));
+    }
+
     // Task 93fa0b9b: the task Claude is at work on (a live session, in progress) sits in the Claude working block right
     // after Waiting on you; the Done one keeps its quadrant place.
     [Fact]

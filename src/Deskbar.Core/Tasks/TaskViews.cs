@@ -111,8 +111,13 @@ public sealed record TaskWorkspaceFilter(bool Any, Maybe<Guid> Workspace)
         : Follows ? On(current)
         : this;
 
+    // A TASK BEING SORTED OUT PASSES EVERY WORKSPACE FILTER (Deskbar task 5fcddb3a, Petre: "sort it out tasks don't show in
+    // recent"). It is on no workspace only because the sort-out session is still finding it one, so under "This workspace"
+    // or a group the task he had just added was in no tab at all, Recent included. Once it is filed (or the sort-out is
+    // over) the flag is gone and its workspace, or its having none, decides as for any task.
+    // Open tasks only: Close keeps the flag, and a closed one would sit in every workspace's Closed list for good.
     public bool Admits(TaskItem task) =>
-        Any || (Group.HasValue
+        Any || task is { SortingOut: true, IsOpen: true, WorkspaceId.HasNoValue: true } || (Group.HasValue
             ? task.WorkspaceId.HasValue && Members.Contains(task.WorkspaceId.Value)
             : Workspace.HasValue
                 ? task.WorkspaceId.HasValue && task.WorkspaceId.Value == Workspace.Value

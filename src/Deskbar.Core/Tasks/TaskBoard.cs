@@ -3080,6 +3080,21 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
             t.IsDuplicate && Tasks.TryFirst(x => x.Id == t.DuplicateOf.Value) is { HasValue: true } next ? Result.Success(next.Value) : found));
 
     /// <summary>
+    /// Every duplicate by the task its chain ends at (Deskbar task 5fcddb3a, the Inbox's Recent tab: his touch of a
+    /// duplicate counts for the task the work goes on in). A task folded into B before B was itself folded into C still
+    /// names B, so the chain is followed here, as <see cref="MarkDuplicate"/> follows it. The tasks are indexed once, since
+    /// the Inbox asks at every redraw.
+    /// </summary>
+    public ILookup<Guid, TaskItem> DuplicatesByOriginal()
+    {
+        var byId = Tasks.ToDictionary(t => t.Id);
+        Guid EndOf(TaskItem duplicate) =>
+            Enumerable.Range(0, ChainLimit).Aggregate(duplicate, (t, _) =>
+                t.IsDuplicate && byId.TryGetValue(t.DuplicateOf.Value, out var next) ? next : t).Id;
+        return Tasks.Where(t => t.IsDuplicate).ToLookup(EndOf);
+    }
+
+    /// <summary>
     /// Links two tasks as related. Refused: an unknown task, and a task with itself. A link that exists either way returns
     /// this same board. Only the link and UpdatedAt change on the task it is made from, so no line moves; closed tasks
     /// take it too, since they stay readable history.

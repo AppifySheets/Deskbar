@@ -29,6 +29,11 @@ namespace Deskbar.Core.Tasks;
 //   * his own last comment on it, an answer to a question included (an answer is his comment);
 //   * when he last opened its page (TaskItem.Opened, stamped by TaskBoard.Opened from the app's clicks).
 // Anything he does to a task he does on its page or by writing to it, so these three cover it.
+// A DUPLICATE'S TOUCH COUNTS FOR THE TASK IT WAS FOLDED INTO (Deskbar task 5fcddb3a, Petre: "sort it out tasks don't show
+// in recent"). On 2026-12-29 he added "c drive is full, free it up" with "Sort it out", and 34 seconds later the sort-out
+// session closed it as a duplicate of a task from two days before. A closed task has no line, and the original's own last
+// touch was old, so what he had just asked for was nowhere near the top of Recent. Now the original takes the duplicate's
+// place, dated by his touch of it. The closed duplicate itself still has no line: the work goes on in the original.
 // WHICH LINES: the lines whose task he touched in the last Days local days, whoever filed it: a task a session filed
 // that he opened yesterday is his business now. A task he never touched is not here, however busy its session is.
 // The copy's time is the touch, so the time the line shows is the time it is ordered by. The captions are the day of
@@ -51,9 +56,11 @@ public static class InboxRecent
     /// No Recent lines while the tabs do not apply (a search, Closed or Snoozed list the matches in one list).
     /// </summary>
     /// <param name="taskOf">The task a line is for; none drops the line.</param>
+    /// <param name="duplicatesOf">The tasks closed as duplicates of a task, whose touches count as its own (see the header).</param>
     /// <param name="now">The clock's time.</param>
     /// <param name="zone">The zone whose calendar decides "today" and "yesterday" (the local one in the app).</param>
-    public static InboxView With(InboxView view, Func<Guid, Maybe<TaskItem>> taskOf, DateTimeOffset now, TimeZoneInfo zone)
+    public static InboxView With(InboxView view, Func<Guid, Maybe<TaskItem>> taskOf, Func<Guid, IEnumerable<TaskItem>> duplicatesOf,
+        DateTimeOffset now, TimeZoneInfo zone)
     {
         if (!view.Tabbed) return view with { Recent = [] };
         var today = DayOf(now, zone);
@@ -67,7 +74,7 @@ public static class InboxRecent
                 .Where(x => x.Task.HasValue)
                 // Nor a snoozed pinned task kept on top in the Pinned section (Deskbar task 074a1efc): its mark says snoozed.
                 .Where(x => x.Line.Mark != InboxMark.Snoozed)
-                .Select(x => (x.Line, Touched: TouchedAt(x.Task.Value)))
+                .Select(x => (x.Line, Touched: LastTouch(duplicatesOf(x.Line.Id).Prepend(x.Task.Value))))
                 .Where(x => x.Touched.HasValue)
                 // Days before today; a touch stamped later than the clock (another machine's clock, a hand edit) is today's.
                 .Select(x => (x.Line, Touched: x.Touched.Value, Ago: Math.Max(0, today.DayNumber - DayOf(x.Touched.Value, zone).DayNumber)))
@@ -92,6 +99,12 @@ public static class InboxRecent
             .Concat(AddedByYou(task) ? [task.Created] : [])
             .Concat(task.Opened.HasValue ? [task.Opened.Value] : [])
             .ToArray() is { Length: > 0 } touches
+            ? touches.Max()
+            : Maybe<DateTimeOffset>.None;
+
+    // The latest of his touches of these tasks (a task and its duplicates), or none when he touched none of them.
+    static Maybe<DateTimeOffset> LastTouch(IEnumerable<TaskItem> family) =>
+        family.Select(TouchedAt).Where(at => at.HasValue).Select(at => at.Value).ToArray() is { Length: > 0 } touches
             ? touches.Max()
             : Maybe<DateTimeOffset>.None;
 
