@@ -2486,20 +2486,73 @@ public class RemoteControlClaudeHookTests
         }
     }
 
-    // The same job file in an ordinary folder changes nothing: only assistants are read this way.
+    // Deskbar task 5d29f42c: /clear typed in a task's background session. Its hooks carry the job folder of the cleared
+    // conversation; the new one takes its place on the task and its Stop registers a waiter, so a comment written while it
+    // is busy is read. A `claude -p` from its Bash carries the same folder under an id the job does not name.
     [Fact]
-    public void A_job_file_outside_an_assistants_folder_does_not_make_a_headless_hook_attended()
+    public void A_task_session_cleared_with_clear_keeps_its_task_and_gets_a_waiter()
     {
+        try
+        {
+            var first = "884c127f-0000-0000-0000-000000000000";
+            var running = first;
+            var control = new RemoteControl(Started(), tasks: tasks, longPath: LongPath, inbox: new CommentInbox(InboxFolder, () => DateTimeOffset.UtcNow),
+                taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
+                {
+                    ManagerFolder = ManagerDir,
+                    JobConversation = job => job == @"C:\jobs\884c127f" ? running : Maybe<string>.None,
+                });
+            ControlReply Hook(string verb, string json) =>
+                control.Execute([verb, "--entry", "cli", "--attended", "0", "--job", @"C:\jobs\884c127f", "--from", Repo, "--json", json]);
+            var task = tasks.Create("Cleared", Maybe<Guid>.None, tasks.NewSession(first, Repo)).Value;
+
+            Hook("claude-hook", """{"hook_event_name":"SessionEnd","session_id":"884c127f-0000-0000-0000-000000000000","reason":"clear"}""");
+            running = "cleared";
+            Hook("claude-hook", HookOf("SessionStart", "cleared", "clear"));
+
+            Assert.Equal(task.Id, tasks.Board.TaskOf("cleared").Value.Id);
+            Assert.StartsWith("cleared ", Hook("claude-wait", HookOf("Stop", "cleared", null)).Output);
+            Assert.Equal("", Hook("claude-wait", HookOf("Stop", "nested", null)).Output);
+            Hook("claude-hook", HookOf("UserPromptSubmit", "nested", null));
+            Assert.False(tasks.WasAttended("nested"));
+
+            // A second /clear, its SessionEnd read only once the job's file names the third conversation.
+            running = "third";
+            Hook("claude-hook", """{"hook_event_name":"SessionEnd","session_id":"cleared","reason":"clear"}""");
+            Hook("claude-hook", HookOf("SessionStart", "third", "clear"));
+            Assert.Equal(task.Id, tasks.Board.TaskOf("third").Value.Id);
+        }
+        finally
+        {
+            if (Directory.Exists(InboxFolder)) Directory.Delete(InboxFolder, true);
+        }
+    }
+
+    // The same session run for a paired PC: that PC cannot read the job's file here, so the hook goes with --job named
+    // after the conversation, and the book is told which job was cleared.
+    [Fact]
+    public void A_cleared_hosted_sessions_hook_reaches_the_paired_pc_as_its_own_jobs()
+    {
+        var id = "f7e74a86-0000-0000-0000-000000000000";
+        var sent = new List<HostedCaller>();
         new RemoteControl(Started(), tasks: tasks, longPath: LongPath,
                 taskSessions: new TaskSessionCommands(_ => Result.Success(), _ => [], (_, _, _) => Result.Success(), (_, _) => Result.Success())
                 {
                     ManagerFolder = ManagerDir,
-                    JobConversation = _ => "cleared",
+                    JobConversation = _ => id,
+                    Hosted = caller =>
+                    {
+                        sent.Add(caller);
+                        return new ControlReply(ControlReply.Ok, "");
+                    },
                 })
-            .Execute(["claude-hook", "--entry", "cli", "--attended", "0", "--job", @"C:\jobs\884c127f", "--from", Repo,
-                "--json", HookOf("UserPromptSubmit", "cleared", null)]);
+            .Execute(["claude-hook", "--entry", "cli", "--attended", "0", "--job", @"C:\jobs\884c127f\", "--from", Repo,
+                "--json", HookOf("SessionStart", id, "clear")]);
 
-        Assert.False(tasks.WasAttended("cleared"));
+        var call = Assert.Single(sent);
+        Assert.Equal("884c127f", call.ClearedJob.Value);
+        var carried = ControlArguments.ParseClaudeHook(call.Args.Skip(1).ToList()).Value;
+        Assert.False(ClaudeHookEvent.Parse(carried.Json!, carried.Entrypoint, carried.Attended, carried.Job).Value.Headless);
     }
 
     // Final review, item 14: the hook scripts are rewritten by whichever Deskbar starts last, so a newer script can pass

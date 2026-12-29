@@ -110,7 +110,7 @@ public sealed partial class RemoteControl
             // round of this PC's own is in flight, so a hosted session's hooks always go on.
             .Match(found => OwnRoundHook(found.hook, found.request.From) && KeptWarm(found.hook, found.request.From)
                 ? Quiet
-                : HostedHook(found.hook.SessionId, Folder(found.request.From) ?? Folder(found.hook.Folder), rest)
+                : HostedHook(found.hook, Folder(found.request.From) ?? Folder(found.hook.Folder), rest)
                     // A hosted session's Stop, the user's prompt, its end or a resume settle the question this PC holds for
                     // it (plan 2026-12-11-hosted-permission-cards): the hook goes on to the client, so Heard's own settle
                     // never runs here, and the client's copy follows the relay's next set.
@@ -122,34 +122,57 @@ public sealed partial class RemoteControl
                     .GetValueOrDefault(() => KeptWarm(found.hook, found.request.From) ? Quiet : Heard(found.request, found.hook)),
                 ControlReply.Fail);
 
-    // THE HOOK IN A REQUEST, WITH A CLEARED ASSISTANT KNOWN AS ITS OWN JOB (Deskbar task a550456f). Every claude-* verb reads
-    // its hook here.
+    // THE HOOK IN A REQUEST, WITH A CLEARED SESSION KNOWN AS ITS OWN JOB (Deskbar tasks a550456f and 5d29f42c). Every
+    // claude-* verb reads its hook here.
     //
     // A background session is told from a headless `claude -p` by its job folder being named after its own id
-    // (ClaudeHookEvent.OwnJob). A project's assistant loses that on its second day: Deskbar clears the job's conversation
-    // instead of starting a new job (ManagerRecord.JobId), and the conversation gets a new id while the job folder keeps the
-    // old one. Every hook of it then read as headless, so its Stop registered no comment waiter. Measured on 2026-12-29: two
+    // (ClaudeHookEvent.OwnJob). A /clear breaks that: the conversation gets a new id while the job folder keeps the old
+    // one. Every hook of it then read as headless, so its Stop registered no comment waiter. Measured on 2026-12-29: two
     // messages the user wrote on an assistant's page while it was compacting went into its inbox, and nobody ever
     // read them. No cleared assistant had registered one waiter in the whole trace, while uncleared ones did on every turn.
+    // A task's session the user typed /clear in lost more: its SessionStart was dropped too, so it never took the cleared
+    // conversation's place on the task (JoinAfterClear).
     //
-    // So in an assistant's folder a hook that reads as headless is a background session's after all when its job runs that
-    // very conversation (RunsInJob). A `claude -p` started from the assistant's Bash inherits the job folder but has an id
-    // of its own, which the job does not name, so it stays headless.
+    // So a hook that reads as headless is a background session's after all when its job runs that very conversation
+    // (RunsInJob). A `claude -p` started from the session's Bash inherits the job folder but has an id of its own, which
+    // the job does not name, so it stays headless.
     Result<ClaudeHookEvent> HookIn(ClaudeHookRequest request) =>
         ClaudeHookEvent.Parse(request.Json!, request.Entrypoint, request.Attended, request.Job)
-            .Map(hook => hook.Headless && RunsInJob(hook, request) ? hook with { Headless = false, Background = true } : hook);
+            .Map(hook => hook.Headless && (KnownCleared(hook, request) || RunsInJob(hook, request))
+                ? hook with { Headless = false, Background = true, ClearedJob = ClaudeHookEvent.JobFolder(request.Job).Map(JobName) }
+                : hook)
+            .Tap(hook => hook.ClearedJob.Tap(job => clearedJobs = clearedJobs.SetItem(hook.SessionId, job)));
 
-    // Whether the job a hook's CLAUDE_JOB_DIR names runs the hook's conversation, for an assistant (HookIn). The assistant's
-    // record is asked first: it holds both ids and costs no read. The job's own file (TaskSessionCommands.JobConversation)
-    // covers what the record does not know: a /clear the user typed, or a hook that comes before the record is stored.
+    // The conversations found running in another's job, with that job's name. A second /clear moves the job's file on to the
+    // third conversation, and the second one's SessionEnd can be read here after that: without this it would count as
+    // headless, the clear would go unnoticed and the task would lose its session.
+    ImmutableDictionary<string, string> clearedJobs = ImmutableDictionary<string, string>.Empty;
+
+    bool KnownCleared(ClaudeHookEvent hook, ClaudeHookRequest request) =>
+        clearedJobs.TryGetValue(hook.SessionId, out var known)
+        && ClaudeHookEvent.JobFolder(request.Job).Map(JobName).Map(job => string.Equals(job, known, StringComparison.OrdinalIgnoreCase)).GetValueOrDefault(false);
+
+    static string JobName(string jobFolder) => jobFolder.Split('\\', '/').Last();
+
+    // Whether the job a hook's CLAUDE_JOB_DIR names runs the hook's conversation (HookIn). An assistant's record is asked
+    // first: it holds both ids and costs no read. For everything else the job's own file says
+    // (TaskSessionCommands.JobConversation). It is read only for a hook that looks headless and has a job folder, and it
+    // names the new conversation by the time the /clear's own SessionStart comes (measured 2026-12-29 on 2.1.358).
     bool RunsInJob(ClaudeHookEvent hook, ClaudeHookRequest request)
     {
         var folder = Folder(request.From) ?? Folder(hook.Folder);
-        return ClaudeHookEvent.JobFolder(request.Job) is { HasValue: true } job && IsManagerFolder(folder)
-            && ((ManagerRecordOf(AssistantOf(folder)) is { } record && record.SessionId == hook.SessionId
-                    && string.Equals(record.JobShortId, job.Value.Split('\\', '/').Last(), StringComparison.OrdinalIgnoreCase))
+        return ClaudeHookEvent.JobFolder(request.Job) is { HasValue: true } job
+            && ((IsManagerFolder(folder) && ManagerRecordOf(AssistantOf(folder)) is { } record && record.SessionId == hook.SessionId
+                    && string.Equals(record.JobShortId, JobName(job.Value), StringComparison.OrdinalIgnoreCase))
                 || (taskSessions?.JobConversation(job.Value) ?? Maybe<string>.None) == hook.SessionId);
     }
+
+    // A cleared hosted session's hook as the paired PC must read it (Deskbar task 5d29f42c): that PC has no job file of a
+    // session running here, so --job goes along named after the conversation, which it reads as the session's own job.
+    static IReadOnlyList<string> ForPairedPc(ClaudeHookEvent hook, IReadOnlyList<string> args) =>
+        hook.ClearedJob.HasNoValue
+            ? args
+            : args.Select((word, i) => i > 0 && args[i - 1] == "--job" ? hook.SessionId[..Math.Min(8, hook.SessionId.Length)] : word).ToList();
 
     // Whether this hook belongs to a keep-warm round THIS PC has in flight (task de76f36f, see ClaudeHook): its session
     // or copy is the round's, its turn is a round's, it is the round's resume or fork, or it is a marked prompt in the
@@ -164,10 +187,11 @@ public sealed partial class RemoteControl
                 && (Folder(from) ?? Folder(hook.Folder)) is { } folder && FolderPath.Same(call.Folder, folder, LongPath)));
 
     // The answer for a hosted session's hook (TaskSessionCommands.Hosted); none for every other session's.
-    Maybe<ControlReply> HostedHook(string? sessionId, string? folder, IReadOnlyList<string> rest) =>
-        string.IsNullOrWhiteSpace(sessionId) || taskSessions is null
+    Maybe<ControlReply> HostedHook(ClaudeHookEvent hook, string? folder, IReadOnlyList<string> rest) =>
+        string.IsNullOrWhiteSpace(hook.SessionId) || taskSessions is null
             ? Maybe<ControlReply>.None
-            : taskSessions.Hosted(new HostedCaller(sessionId.Trim(), folder, [ControlArguments.ClaudeHookVerb, .. rest], Hook: true));
+            : taskSessions.Hosted(new HostedCaller(hook.SessionId.Trim(), folder, [ControlArguments.ClaudeHookVerb, .. ForPairedPc(hook, rest)], Hook: true)
+                { ClearedJob = hook.ClearedJob });
 
     // A NEW CLAUDE PROCESS FOR A SESSION ORPHANS ITS COMMENT WAITER (task 36c683c2). The waiter a turn's Stop starts
     // (claude-wait-hook.cmd) outlives the process that started it, and its generation stays in the gen file, so Deskbar
