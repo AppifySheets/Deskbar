@@ -2557,6 +2557,15 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         ImmutableInterlocked.Update(ref workGiven, map => map.SetItem(sessionId, at));
     }
 
+    // When each session last worked, for StalledTasks' streaks (A STREAK ENDS ON WORK in its header): the later of when it
+    // was given work and when its last turn ended, if that turn took StalledTasks.WorkTurn or longer. The turn times come
+    // from the hooks, which reach this PC for a session on the paired server too, and that one is never in the busy list,
+    // so work it went on with by itself (its CI watch fired, it fixed the code) would otherwise not count.
+    ImmutableDictionary<string, DateTimeOffset> WorkSince() =>
+        workGiven.SetItems(turnsEnded
+            .Where(pair => turnsStarted.TryGetValue(pair.Key, out var started) && pair.Value - started >= StalledTasks.WorkTurn
+                && !(workGiven.TryGetValue(pair.Key, out var given) && given > pair.Value)));
+
     /// <summary>Whether the session's current turn began with a Stop nudge, so its Stop must not nudge again.</summary>
     public bool TurnFromNudge(string sessionId) => turnsFromNudge.Contains(sessionId);
 
@@ -3202,7 +3211,7 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
             .Select(t => t.Id).ToHashSet();
         var step = StalledTasks.Step(Board, busy, working, lastBusy, now(), nudged, statusLinesHeard,
             Watch.Following.Select(m => m.TaskId).ToHashSet(), limitHeld, holdAsks, askInTurn, turnHeld, slotted, waitingOnOwnJob, othersMerge, askStreaks,
-            jobs, workGiven);
+            jobs, WorkSince());
         // Deskbar task 7f745ad8: an ask that follows a snooze says when it ended. The ends something newer was heard after go.
         snoozesEnded = snoozesEnded.RemoveRange(snoozesEnded.Keys.Where(id => SnoozeEndedOf(id) is null).ToArray());
         step = step with { Streaks = step.Streaks.SetItems(step.Nudge.Select(id => KeyValuePair.Create(id, step.Streaks[id] with { SnoozeEnded = SnoozeEndedOf(id) }))) };

@@ -223,6 +223,18 @@ public sealed class RepoWatchTests
         Assert.True(RepoWatch.RebaseStillDue(RepoWatchState.Empty, [Pr1.Key]));
     }
 
+    // Deskbar task 8d3eeb72: the stalled ask tells a session waiting on a colleague's merge to snooze its task, since the
+    // merge wakes it all the same.
+    [Fact]
+    public void SnoozedTaskIsToldOfItsMerge()
+    {
+        var (board, ids) = Board(Pr1);
+        board = board.Snooze(ids[0], Now.AddDays(1), Now).Value;
+        var open = Poll(RepoWatchState.Empty, board, Open(Pr1, "h1")).State;
+
+        Assert.Equal(ids[0], Assert.Single(Poll(open, board, Merged(Pr1)).Nudges).TaskId);
+    }
+
     [Fact]
     public void SnoozedTaskIsNudgedForAConflict()
     {

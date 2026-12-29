@@ -290,6 +290,8 @@ public sealed class SessionBriefingTests
         var stalled = Task("Tasks board");
         Assert.Contains($"task snooze {stalled.Id} <n>h|<n>d|tomorrow", SessionBriefing.StalledNudge(stalled));
         Assert.Contains("less often each time", SessionBriefing.StalledNudge(stalled));
+        // Deskbar task 8d3eeb72: a colleague's merge is waited out with a snooze, which its merge cuts short.
+        Assert.Contains($"task snooze {stalled.Id} 1d. Deskbar still wakes you when it merges", SessionBriefing.StalledNudge(stalled));
     }
 
     // Task 8710ac09: both Stop nudges say they come from Deskbar and are recognised in the prompt a waiter's wake starts,

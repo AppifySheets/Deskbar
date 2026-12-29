@@ -977,8 +977,10 @@ public sealed partial class RemoteControl
             service.NudgedTurn(hook.SessionId, hook.Prompt.Map(SessionBriefing.OnlyStopNudge).GetValueOrDefault(false),
                 hook.Prompt.Map(SessionBriefing.HarnessNoticeOnly).GetValueOrDefault(false));
             // New work ends what the session said about waiting on its own job (Deskbar task 94286255, StalledTasks). A
-            // hook with no prompt field counts as work: the cost is one more ask.
-            if (hook.Prompt.Map(SessionBriefing.GivesWork).GetValueOrDefault(true)) service.WorkGiven(hook.SessionId);
+            // hook with no prompt field counts as work: the cost is one more ask. A prompt the session scheduled itself (a
+            // cron that looks at a colleague's pull request every hour) is not new work: each firing would start the
+            // asks' back-off over (Deskbar task 8d3eeb72).
+            if (!Scheduled(hook) && hook.Prompt.Map(SessionBriefing.GivesWork).GetValueOrDefault(true)) service.WorkGiven(hook.SessionId);
         }
         service.TurnStarted(hook.SessionId);
     }

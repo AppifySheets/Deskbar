@@ -117,12 +117,25 @@ namespace Deskbar.Core.Tasks;
 //     a time wants. The ask itself now says so: for a wait on a time more than an
 //     hour away, snooze the task until then (SessionBriefing.StalledNudge).
 //   * Each ask a session answers without working in between makes the next wait twice as long (Streaks, StalledStep.Streaks):
-//     15 minutes, then 30, 50 (not 60, see below), 120 and at most MaxAfter. The streak goes on only while the asks come back to back, that is
-//     while the next ask falls within its own wait plus Answer and StreakSlack of the last one; a session that worked long
-//     enough to push its ask past that starts again from 15 minutes, as does a task that leaves Claude (handed back,
-//     waiting on the user, done). Busy still restarts the clock as before, so nothing that works is ever asked; the
+//     15 minutes, then 30, 50 (not 60, see below), 120 and at most MaxAfter. The streak goes on until the session does
+//     real work (A STREAK ENDS ON WORK, below) or the task leaves Claude (handed back, waiting on the user, done); then it
+//     starts again from 15 minutes. Busy still restarts the clock as before, so nothing that works is ever asked; the
 //     back-off only stretches how long an idle, answered task may stay idle. In memory like the other clocks: a restart
 //     starts every streak over, which costs one ask at 15 minutes.
+//
+// A STREAK ENDS ON WORK, NOT ON TIME (Deskbar task 8d3eeb72, report #210, 2026-12-29). A streak used to lapse once the next
+// ask was more than ten minutes late, on the thought that only work makes an ask late. Two sessions showed otherwise:
+//   * One on the server waited for a colleague's merge and was asked "for 15 minutes" at 09:30, 10:49, 12:07 and 13:26 UTC.
+//     A live hosted session is never asked (Step's `followed`). Claude Code ends an idle background session after about an
+//     hour, and that end stamps UpdatedAt (TaskBoard.SessionEnded), so the task came back under the rule 62 minutes after
+//     each answer with its streak lapsed: ask one, 15 minutes later, every time.
+//   * One on this PC got its two and four hour asks at exactly 130 and 250 minutes: the same end had restarted its clock, and
+//     the moment the streak lapsed the plain 15 minutes were long over. The next ask then waited 30 minutes again.
+// So a streak now ends only when a prompt gave the session work since the ask (the user's words, a comment, a merge's news),
+// when it worked for WorkTurn without a break (by the list, or by its hooks for a finished turn, which a hosted session has
+// too: TaskService.WorkSince), or when its task was snoozed (the snooze's end is the wake it chose, so it gets the plain
+// After). An answer's own turn, a notice about a job, a prompt the session scheduled itself and the end of an idle process
+// are none of these.
 //
 // NO ASK LANDS JUST AFTER THE PROMPT CACHE EXPIRES (Deskbar task 4cbb78e6, 2026-12-13). Claude Code keeps a session's
 // conversation in the prompt cache for one hour. An ask that arrives inside the hour reads the cache; one that arrives
@@ -210,11 +223,10 @@ public static class StalledTasks
     public static readonly TimeSpan MaxAfter = TimeSpan.FromHours(4);
 
     /// <summary>
-    /// How late after its due time an ask may come and still count as the next in a streak (Deskbar task ac886ef1): room
-    /// for the 15-second poll and a short turn of the session's own. An ask later than that follows real work, and the
-    /// streak starts over.
+    /// How long a session must be busy without a break after an ask for it to count as real work, which starts the streak
+    /// over (Deskbar task 8d3eeb72, the header). Longer than an answer's turn or a notice about a job takes.
     /// </summary>
-    public static readonly TimeSpan StreakSlack = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan WorkTurn = TimeSpan.FromMinutes(10);
 
     /// <summary>
     /// How long a task may stay quiet before its next ask after <paramref name="asked"/> asks in a row answered (Deskbar
@@ -231,11 +243,6 @@ public static class StalledTasks
     // Claude Code's prompt cache lifetime: an ask arriving within it reads the conversation from the cache (Deskbar task
     // 4cbb78e6). Only Backoff uses it, to tell the step that would land just past the cache from those cold by design.
     static readonly TimeSpan CacheTtl = TimeSpan.FromHours(1);
-
-    // Whether a streak still stands at `now` (Deskbar task ac886ef1): its next ask is not overdue by more than Answer and
-    // StreakSlack. A streak past that is stale: the session worked in between, or nothing has looked for a long while.
-    static bool Stands(AskStreak streak, DateTimeOffset now) =>
-        now - streak.At <= Backoff(streak.Count) + Answer + StreakSlack;
 
     // The task's latest session that is still its own: not an entry its session left for another task (TaskSession.Moved,
     // Deskbar task 7aeaa377), whose limit hold or turn belongs to that other task. Null when there is none.
@@ -320,7 +327,7 @@ public static class StalledTasks
     /// For each session of <paramref name="ownJob"/>, the ids of its own commands and Monitors still running (BackgroundWork,
     /// Deskbar task 94286255, the header). Left out, or a session missing from it: not known, and its task is asked as usual.
     /// </param>
-    /// <param name="workGiven">When each session was last given work (TaskService.WorkGiven): later than an ask, that ask's answer no longer holds.</param>
+    /// <param name="workGiven">When each session was last given work (TaskService.WorkSince), or finished a long turn: later than an ask, that ask's answer no longer holds.</param>
     public static StalledStep Step(TaskBoard board, IReadOnlySet<string> busy, IReadOnlySet<string> working,
         ImmutableDictionary<Guid, DateTimeOffset> lastBusy, DateTimeOffset now,
         ImmutableDictionary<Guid, DateTimeOffset>? nudged = null, IReadOnlyDictionary<Guid, DateTimeOffset>? heard = null,
@@ -397,12 +404,20 @@ public static class StalledTasks
         // worked (below), so their clock runs, but they are asked only after AfterOwnJob (see the header).
         var onOwnJob = watched.Where(t => t.Sessions.Any(s => s.IsLive && own.Contains(s.Id))).Select(t => t.Id).ToHashSet();
         // Deskbar task ac886ef1: a task whose session answered the asks before it back to back waits longer each time
-        // (Backoff), and the longer of that and the own-job wait wins. A stale streak (Stands) counts as none.
-        var runs = (streaks ?? ImmutableDictionary<Guid, AskStreak>.Empty)
-            .Where(pair => watched.Any(t => t.Id == pair.Key && t.Assignee.IsClaude))
-            .ToImmutableDictionary();
+        // (Backoff), and the longer of that and the own-job wait wins. A streak that real work ended is dropped here (Deskbar
+        // task 8d3eeb72, A STREAK ENDS ON WORK in the header), and with it what the session said about its own jobs.
+        bool GivenWork(TaskItem t, AskStreak run) =>
+            t.Sessions.Any(s => !s.Moved && workGiven is not null && workGiven.TryGetValue(s.Id, out var given) && given > run.At);
+        // Since when the task's session has been busy without a break, as each poll sees it; null once it rests.
+        DateTimeOffset? BusySince(TaskItem t, AskStreak run) =>
+            t.Sessions.Any(s => s.IsLive && inTurn.Contains(s.Id)) ? run.BusySince ?? now : null;
+        var runs = watched
+            .Where(t => t.Assignee.IsClaude && !t.SnoozedUntil.HasValue && streaks is not null && streaks.ContainsKey(t.Id))
+            .Select(t => (Task: t, Run: streaks![t.Id] with { BusySince = BusySince(t, streaks[t.Id]) }))
+            .Where(x => !GivenWork(x.Task, x.Run) && !(x.Run.BusySince is { } since && now - since >= WorkTurn))
+            .ToImmutableDictionary(x => x.Task.Id, x => x.Run);
         // Deskbar task 94286255 (the header): the tasks whose session answered an ask with its status line while jobs of its
-        // own ran, all of them still running, and that got no new work since. Counted as worked below, so the clock is held:
+        // own ran, all of them still running, and that got no new work since (its run is gone from `runs` then). Counted as worked below, so the clock is held:
         // when a job ends, or one read of the transcript fails, the task gets a full wait before the next ask.
         IReadOnlySet<string> Running(TaskItem t) => t.Sessions
             .Where(s => s.IsLive && own.Contains(s.Id))
@@ -410,7 +425,6 @@ public static class StalledTasks
             .ToHashSet(StringComparer.Ordinal);
         var watching = watched
             .Where(t => runs.TryGetValue(t.Id, out var run) && run.Jobs is { } then && said.TryGetValue(t.Id, out var answered) && answered > run.At
-                && !t.Sessions.Any(s => s.IsLive && workGiven is not null && workGiven.TryGetValue(s.Id, out var given) && given > run.At)
                 && then.IsSubsetOf(Running(t)))
             .Select(t => t.Id).ToHashSet();
         // Only LIVE entries count: a session that moved to another task (Join, Create) leaves an ended entry with the same
@@ -421,7 +435,7 @@ public static class StalledTasks
         var worked = watched.Where(t => t.Sessions.Any(s => s.IsLive && inTurn.Contains(s.Id)) || waitingForLimit.Contains(t.Id) || slotted.Contains(t.Id) || watching.Contains(t.Id))
             .Select(t => t.Id).ToHashSet();
         var settled = watched.Where(t => t.Sessions.Any(s => s.IsLive && inTurnWorking.Contains(s.Id))).Select(t => t.Id).ToHashSet();
-        TimeSpan Streaked(Guid id) => runs.TryGetValue(id, out var run) && Stands(run, now) ? Backoff(run.Count) : After;
+        TimeSpan Streaked(Guid id) => runs.TryGetValue(id, out var run) ? Backoff(run.Count) : After;
         TimeSpan QuietFor(TaskItem t) =>
             new[] { onOwnJob.Contains(t.Id) ? AfterOwnJob : After, Streaked(t.Id) }.Max();
         // The clock after this poll: now for a task being worked on, what it had for the rest, and nothing for a task no
@@ -485,15 +499,12 @@ public static class StalledTasks
         var nudge = canAsk ? quiet.Concat(unasked.Where(id => !slotted.Contains(id))).ToArray() : [];
         // The asks after this poll: those still waiting, less the tasks handed back now, plus the asks made now.
         var nextNudged = standing.RemoveRange(handBack).SetItems(nudge.Select(id => KeyValuePair.Create(id, now)));
-        // The streaks after this poll (Deskbar task ac886ef1): an ask made now goes on a streak that still stands and starts
-        // a new one otherwise; a task handed back now, or no longer Claude's (the filter above), starts over next time.
-        // A snoozed task's streak forgets the jobs it was asked about (Deskbar task 94286255), so the snooze's end asks.
-        var snoozed = watched.Where(t => t.SnoozedUntil.HasValue).Select(t => t.Id).ToHashSet();
+        // The streaks after this poll (Deskbar task ac886ef1): an ask made now goes on the task's streak or starts a new one;
+        // a task handed back now, or one `runs` dropped above (worked on, snoozed, no longer Claude's), starts over next time.
         var nextStreaks = runs
-            .SetItems(runs.Where(pair => snoozed.Contains(pair.Key)).Select(pair => KeyValuePair.Create(pair.Key, pair.Value with { Jobs = null })))
             .RemoveRange(handBack)
             .SetItems(nudge.Select(id => KeyValuePair.Create(id,
-            new AskStreak(now, runs.TryGetValue(id, out var run) && Stands(run, now) ? run.Count + 1 : 1)
+            new AskStreak(now, runs.TryGetValue(id, out var run) ? run.Count + 1 : 1)
             {
                 // What the session had running when asked (Deskbar task 94286255): its answer holds while all of these run.
                 Jobs = Running(board.Tasks.Single(t => t.Id == id)) is { Count: > 0 } running ? running : null,
@@ -557,6 +568,12 @@ public readonly record struct AskStreak(DateTimeOffset At, int Count)
     /// null for none: once answered, the ask is not repeated while all of them still run.
     /// </summary>
     public IReadOnlySet<string>? Jobs { get; init; }
+
+    /// <summary>
+    /// Since when the session has been busy without a break, by the polls since this ask; null while it rests. Once that is
+    /// StalledTasks.WorkTurn the streak is over (Deskbar task 8d3eeb72).
+    /// </summary>
+    public DateTimeOffset? BusySince { get; init; }
 
     /// <summary>How long the task had to be quiet before this ask, for the ask's own words and the trace.</summary>
     public TimeSpan Waited { get; init; }
