@@ -147,7 +147,7 @@ public sealed partial class RemoteControl
         var folder = Folder(request.From) ?? Folder(hook.Folder);
         return ClaudeHookEvent.JobFolder(request.Job) is { HasValue: true } job && IsManagerFolder(folder)
             && ((ManagerRecordOf(AssistantOf(folder)) is { } record && record.SessionId == hook.SessionId
-                    && string.Equals(record.JobShortId, Path.GetFileName(job.Value), StringComparison.OrdinalIgnoreCase))
+                    && string.Equals(record.JobShortId, job.Value.Split('\\', '/').Last(), StringComparison.OrdinalIgnoreCase))
                 || (taskSessions?.JobConversation(job.Value) ?? Maybe<string>.None) == hook.SessionId);
     }
 
