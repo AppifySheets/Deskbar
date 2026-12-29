@@ -1580,7 +1580,7 @@ public sealed partial class ClaudeSessions : IDisposable
             ? Task.FromResult(Result.Failure("Deskbar is waking this session already."))
             // A keep-warm round on it ends first (task c7626c04, EndRoundFor), so this stop never cuts the round's turn
             // in the middle with the round still counted as under way.
-            : EndRoundFor(shortId)
+            : EndRoundFor(ConversationIn(shortId))
             .SelectMany(_ => OffThread(() => thenResumed ? StopBeforeResume(shortId) : cli.Run(["stop", shortId], null, LaunchTimeout)))
             .Select(stopped => stopped.IsSuccess ? Result.Success() : Result.Failure(stopped.Error))
             .TakeUntil(stopping)
@@ -2042,15 +2042,34 @@ public sealed partial class ClaudeSessions : IDisposable
     // options it comes back with, and carries a task session's options and the model it last ran on when there is none
     // (FirstResume says why). A transcript that names no model leaves the resume bare, as before. The bypass flag gets
     // the same second try as a start's (RunStart). Off the UI thread, like every cli call.
+    //
+    // A session a /clear began has no job named after it but runs in the cleared one's (Deskbar task 5d29f42c,
+    // ClaudeJobFile.JobOf), so its resume names that job; by its own id it would become a second job beside it.
     async Task<Result<string>> RunResume(IReadOnlyList<string> bare, TaskSession session)
     {
-        var model = File.Exists(FirstResume.JobFile(claudeHome, session.Id)) ? Maybe<string>.None : TranscriptOf(session).Bind(ModelIn);
+        var hasJob = File.Exists(FirstResume.JobFile(claudeHome, session.Id));
+        if (!hasJob && ClaudeJobFile.JobOf(claudeHome, session.Id) is { HasValue: true } job)
+        {
+            trace?.Invoke($"claude sessions: {session.Id} was begun by a /clear in job {job.Value}, so its resume goes by that id");
+            ImmutableInterlocked.Update(ref clearedJobs, jobs => jobs.SetItem(session.Id, job.Value));
+            return await cli.Run(bare.Select((word, i) => i > 0 && bare[i - 1] == "--resume" ? job.Value : word).ToList(), session.Folder, LaunchTimeout);
+        }
+        var model = hasJob ? Maybe<string>.None : TranscriptOf(session).Bind(ModelIn);
         if (model.HasNoValue) return await cli.Run(bare, session.Folder, LaunchTimeout);
         trace?.Invoke($"claude sessions: {session.Id} has no job here, so its resume names its options, on {model.Value}");
         var (launched, withoutBypass) = await RunStart(FirstResume.WithOptions(bare, model.Value), session.Folder);
         if (withoutBypass) trace?.Invoke($"claude sessions: {session.Id} resume retried without {ClaudeStart.BypassInCycle}, because this machine has not accepted it");
         return launched;
     }
+
+    // The job each cleared session was last resumed in, by the conversation's id (RunResume). Written off the UI thread.
+    ImmutableDictionary<string, string> clearedJobs = ImmutableDictionary<string, string>.Empty;
+
+    // Whether the short id a resume printed is another session's, so the resume started a copy. A cleared session's resume
+    // prints its job's id ("backgrounded · f53dcf38" for conversation f7e74a86, measured 2026-12-29), which is no copy.
+    bool IsCopy(string sessionId, string printed) =>
+        !sessionId.StartsWith(printed, StringComparison.OrdinalIgnoreCase)
+        && !(clearedJobs.TryGetValue(sessionId, out var job) && job.StartsWith(printed, StringComparison.OrdinalIgnoreCase));
 
     // The turns the Stop button ended (TaskSession.StoppedTurn), from every session on the board, not only the one being
     // resumed: a resume can bring a conversation back under a NEW session id (NoteCopy), and that copy's transcript ends
@@ -2934,9 +2953,14 @@ public sealed partial class ClaudeSessions : IDisposable
         }
     }
 
+    // The conversation the last list showed in a job, or the short id itself, which is then its start: after a /clear the
+    // two differ, and everything here is kept by the conversation's id (Deskbar task 5d29f42c).
+    string ConversationIn(string shortId) =>
+        lastLive.TryFirst(agent => agent.ShortId.Map(id => id == shortId).GetValueOrDefault(false)).Map(agent => agent.SessionId).GetValueOrDefault(shortId);
+
     bool BeingWoken(string shortId) =>
         queue.Select(r => r.Session.Id).Concat(inFlight.ToList()).Concat(wakingNow).Concat(answered.Keys)
-            .Any(id => id.StartsWith(shortId, StringComparison.OrdinalIgnoreCase) && (Queued(id) || AnsweredWithinGrace(id)));
+            .Any(id => id.StartsWith(ConversationIn(shortId), StringComparison.OrdinalIgnoreCase) && (Queued(id) || AnsweredWithinGrace(id)));
 
     bool WindowOpenOn(Guid taskId) =>
         tasks.Board.Tasks.TryFirst(t => t.Id == taskId).Map(windowOpen).GetValueOrDefault(false);
@@ -4062,7 +4086,7 @@ public sealed partial class ClaudeSessions : IDisposable
     {
         if (resumed.IsFailure) return false;
         var printed = ClaudeAgents.ShortIdFromStart(resumed.Value);
-        if (printed.HasNoValue || session.Id.StartsWith(printed.Value, StringComparison.OrdinalIgnoreCase)) return false;
+        if (printed.HasNoValue || !IsCopy(session.Id, printed.Value)) return false;
         claims = claims.SetItem(printed.Value, new StartClaim(taskId, session.Folder, Copy: true) { Wake = wake, At = scheduler.Now });
         trace?.Invoke($"claude sessions: the resume of {session.Id} started a copy, {printed.Value}; it is claimed for task {taskId}");
         return true;
@@ -4495,7 +4519,7 @@ public sealed partial class ClaudeSessions : IDisposable
 
     /// <summary>
     /// RunAndFind for the resume of a task's session hosted here (HostedSessionActs): <paramref name="bare"/> goes through
-    /// RunResume, so a session with no job of its own (one a /clear typed in it began) keeps its model (task 512f8981).
+    /// RunResume, so a session with no job here keeps its model (task 512f8981) and a cleared one its job (task 5d29f42c).
     /// </summary>
     public Task<Result<ClaudeAgent>> ResumeAndFind(IReadOnlyList<string> bare, TaskSession session, Action? launched = null) =>
         RunAndFind(() => RunResume(bare, session), session.Folder, session.Id, launched);

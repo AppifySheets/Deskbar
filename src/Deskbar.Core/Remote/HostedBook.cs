@@ -117,6 +117,19 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
             }
             : s).ToValueList());
 
+    /// <summary>
+    /// The record of job <paramref name="job"/> (its short id) with the conversation a /clear began in it (Deskbar task
+    /// 5d29f42c). The same book when no record has that job or it names the conversation already.
+    /// </summary>
+    // Without it the book learned the new id only at the next poll, up to 15 s later, and until then the session's hooks
+    // and `task` commands were taken for a session of this PC's own. Since moves, so a list read before the /clear, which
+    // still names the old conversation, does not put it back (Seen, "A LIST OLDER THAN THE RECORD").
+    public HostedBook Cleared(string job, string sessionId, DateTimeOffset now) =>
+        new(Sessions.Select(s => s.State is HostedState.Running or HostedState.Ended && s.SessionId != sessionId
+                && string.Equals(s.ShortId, job, StringComparison.OrdinalIgnoreCase)
+            ? s with { SessionId = sessionId, Since = now }
+            : s).ToValueList());
+
     // Whether the record is the session's, by its full id or by its short id as a prefix (as TaskOf matches).
     static bool Names(HostedSession s, string sessionId) =>
         s.SessionId == sessionId || (s.ShortId is { Length: > 0 } sid && sessionId.StartsWith(sid, StringComparison.OrdinalIgnoreCase));

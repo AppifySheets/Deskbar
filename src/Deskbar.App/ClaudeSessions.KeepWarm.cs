@@ -351,7 +351,7 @@ public sealed partial class ClaudeSessions
             {
                 // A stop that fails is no resume either: the session still runs, and a resume would start a copy beside it.
                 // A stop that worked waits before the resume, or the resume forks a copy (StopBeforeResume, task 07603ada).
-                if (stopFirst && await StopBeforeResume(Some(session.Id)) is { IsFailure: true } stop)
+                if (stopFirst && await StopBeforeResume(JobShortOf(session.Id)) is { IsFailure: true } stop)
                     return Result.Failure<string>($"its stop failed: {stop.Error}");
                 return await RunResume(["--bg", "--resume", session.Id, message], session);
             })
@@ -373,7 +373,7 @@ public sealed partial class ClaudeSessions
                 // the wake ledger for it: a round is not a wake (it takes no slot), and WakeReason has no kind for it.
                 NoteCopy(call.TaskId, session, resumed, Maybe<(DateTimeOffset At, WakeReason Reason)>.None);
                 ClaudeAgents.ShortIdFromStart(resumed.Value)
-                    .Where(printed => !session.Id.StartsWith(printed, StringComparison.OrdinalIgnoreCase))
+                    .Where(printed => IsCopy(session.Id, printed))
                     .Tap(keepWarm!.LearnCopy);
             });
     }
@@ -476,8 +476,8 @@ public sealed partial class ClaudeSessions
             keepWarm?.End();
             return;
         }
-        // A session's short id is the first eight characters of its id, also after a resume (measured).
-        OffThread(() => cli.Run(["stop", replier[..Math.Min(8, replier.Length)]], null, LaunchTimeout))
+        // A session's short id is the first eight characters of its id, also after a resume (measured), but not after a /clear.
+        OffThread(() => cli.Run(["stop", JobShortOf(replier)], null, LaunchTimeout))
             .Catch((Exception e) => Observable.Return(Result.Failure<string>(e.Message)))
             .TakeUntil(stopping)
             .Subscribe(stopped =>
@@ -507,7 +507,7 @@ public sealed partial class ClaudeSessions
         var ids = new[] { round.SessionId }.Concat(round.Copy is { } copy ? [copy] : []).ToList();
         ids.ForEach(id => desk.MarkTurn(id, resumed: true));
         trace?.Invoke($"claude sessions: keep-warm of {round.SessionId} was under way when Deskbar stopped; it is stopped now");
-        OffThread(() => Task.WhenAll(ids.Select(id => cli.Run(["stop", Some(id)], null, LaunchTimeout))))
+        OffThread(() => Task.WhenAll(ids.Select(id => cli.Run(["stop", JobShortOf(id)], null, LaunchTimeout))))
             .TakeUntil(stopping)
             .Subscribe(_ => { }, error => trace?.Invoke($"claude sessions: keep-warm stop after a restart threw: {error.Message}"));
     }
@@ -566,11 +566,11 @@ public sealed partial class ClaudeSessions
             {
                 // Read now: the resume's answer may have named its copy meanwhile (LearnCopy).
                 var running = desk.InFlight.Where(c => c.IssuedAt == call.IssuedAt).GetValueOrDefault(call);
-                var ids = new[] { Some(running.SessionId) }.Concat(running.Copy.ToList().Select(Some)).Distinct().ToList();
+                var ids = new[] { running.SessionId }.Concat(running.Copy.ToList()).DistinctBy(Some).ToList();
                 // Every caller goes on to resume or stop the session (a click's or a comment's resume within a second), so
                 // the stop waits until a resume no longer forks a copy (StopBeforeResume, task 07603ada); the stops run
                 // side by side, so it is one wait.
-                return OffThread(() => Task.WhenAll(ids.Select(StopBeforeResume)))
+                return OffThread(() => Task.WhenAll(ids.Select(id => StopBeforeResume(JobShortOf(id)))))
                     .Catch((Exception e) => Observable.Return(Array.Empty<Result<string>>()));
             })
             .Select(_ =>
@@ -582,6 +582,11 @@ public sealed partial class ClaudeSessions
 
     // A session's short id: the first eight characters of its id (measured), or the short id itself.
     static string Some(string id) => id[..Math.Min(8, id.Length)];
+
+    // The short id `claude stop` takes for a session: its own, or its job's when a /clear began it there (Deskbar task
+    // 5d29f42c, ClaudeJobFile.JobOf). Reads files, so off the UI thread.
+    string JobShortOf(string id) =>
+        Some(System.IO.File.Exists(FirstResume.JobFile(claudeHome, id)) ? id : ClaudeJobFile.JobOf(claudeHome, id).GetValueOrDefault(id));
 
     // Whether a round is on the session named by its full id or its short id.
     static bool RoundNames(KeepWarmDesk.Call call, string id) =>

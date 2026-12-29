@@ -60,6 +60,13 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
     public bool Background { get; init; }
 
     /// <summary>
+    /// The name of the background job (its short id) a cleared session runs in, when that is not its own id's start: a
+    /// /clear gives the conversation a new id while its job keeps the first one's. None for every other session. Parse
+    /// cannot tell, since the job's file says it; RemoteControl.HookIn sets it (Deskbar task 5d29f42c).
+    /// </summary>
+    public Maybe<string> ClearedJob { get; init; }
+
+    /// <summary>
     /// A Stop hook's stop_hook_active: Claude is already continuing because a Stop hook blocked the stop, so this turn
     /// was nudged once and must be let go (stalled tasks, spec 2026-11-23-stalled-claude-tasks-design.md, part 3). Only
     /// a JSON true counts; anything else reads as false.

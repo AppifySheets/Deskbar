@@ -448,6 +448,15 @@ public sealed class RemoteHosting : IDisposable
         string? held = null;
         lock (gate)
         {
+            // A /clear gave the session a new id inside its job: the record follows it before anything looks the id up, and
+            // the client is sent the rows at once, since it takes calls only of sessions it knows (Deskbar task 5d29f42c).
+            if (caller.ClearedJob is { HasValue: true } job && book.Cleared(job.Value, caller.SessionId, DateTimeOffset.Now) is var cleared && cleared != book)
+            {
+                book = cleared;
+                Save();
+                trace($"remote hosting: job {job.Value} was cleared; its conversation is {caller.SessionId} now");
+                _ = Task.Run(SendRows);
+            }
             if (book.TaskOf(caller.SessionId) is { HasValue: true } byId)
             {
                 taskId = byId.Value;

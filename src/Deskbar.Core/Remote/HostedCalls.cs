@@ -298,7 +298,14 @@ public static class HostedCallFallback
 // id, the folder it came from (normalised, or null), the whole pipe arguments (verb first, the client's --caller-session
 // already taken off), and whether it is a hook, which decides the budget and what the session gets when the call cannot
 // be carried.
-public sealed record HostedCaller(string SessionId, string? Folder, IReadOnlyList<string> Args, bool Hook);
+public sealed record HostedCaller(string SessionId, string? Folder, IReadOnlyList<string> Args, bool Hook)
+{
+    /// <summary>
+    /// The job a cleared session's hook runs in (ClaudeHookEvent.ClearedJob), which is the short id the book still knows
+    /// the session by (HostedBook.Cleared, Deskbar task 5d29f42c). None for every other call.
+    /// </summary>
+    public Maybe<string> ClearedJob { get; init; }
+}
 
 // A HOSTED CALL'S ARGUMENTS, MADE THIS PC'S (the client's side of step 4). The call carries the server's folders: the
 // session's `--from` and its hook JSON's `cwd` are the server's clone, and `transcript_path` a file only the server has.
