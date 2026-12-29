@@ -41,7 +41,8 @@ namespace Deskbar.Core.Tasks;
 // woke it). Three corrections, because the ledger cannot know them:
 //   * Keep-warm pings and the compaction Deskbar runs before a resume have no wake reason of their own, so their turns
 //     read as "typed", the user's. The usage log records both, by task and minute (UsageEventKind.KeepWarm, Compact):
-//     a "typed" call of that task's sessions next to one of those events takes the event's cause instead.
+//     a call of that task's sessions next to one of those events, "typed" or not (see Counted), takes the event's cause instead. The digest
+//     names the pings by the same rule (WithKeepWarm, report #211).
 //   * A call before the ledger's first entry (it began on 2026-11-30) is "unknown", never "typed": the honest answer
 //     for a day the ledger did not see, and kept apart from both sides.
 
@@ -253,6 +254,27 @@ public static class UsageAudit
             ? session.TaskId.HasValue && session.TaskId.Value == e.TaskId.Value
             : session.TaskId.HasNoValue && session.Label == ManagerLabel;
 
+    // Whether a call falls from `before` ahead of one of these events to `after` past it, in the session the event is about.
+    static bool Near(DigestCall call, AuditSession? session, IReadOnlyList<UsageEvent> events, TimeSpan before, TimeSpan after) =>
+        session is not null && events.Any(e => About(e, session) && call.Call.At >= e.At - before && call.Call.At <= e.At + after);
+
+    /// <summary>
+    /// The calls with those of Deskbar's keep-warm pings given the cause "keep-warm", by the usage log's time WHATEVER the
+    /// ledger said (see Counted). The audit and the digest both name pings here, so one call never reads "keep-warm" in
+    /// one comment and "typed" in the other (report #211). A compaction's own call is never a ping's.
+    /// </summary>
+    public static IReadOnlyList<DigestCall> WithKeepWarm(IEnumerable<DigestCall> calls, IReadOnlyList<AuditSession> sessions,
+        IReadOnlyList<UsageEvent> events)
+    {
+        var byId = sessions.ToDictionary(s => s.SessionId, StringComparer.OrdinalIgnoreCase);
+        var pings = events.Where(e => e.Kind == UsageEventKind.KeepWarm).ToList();
+        return calls
+            .Select(c => !c.Call.Compaction && Near(c, byId.GetValueOrDefault(c.SessionId), pings, KeepWarmBefore, KeepWarmAfter)
+                ? c with { Cause = KeepWarm }
+                : c)
+            .ToList();
+    }
+
     /// <summary>
     /// The range's calls with their causes corrected (see CAUSES in the header) and their points. A "typed" call of a
     /// session keep-warm pinged around that moment is "keep-warm"; one in the minutes before a compaction of its task is
@@ -264,23 +286,19 @@ public static class UsageAudit
     public static IReadOnlyList<AuditCall> Counted(AuditInput input, ReckoningRate rate)
     {
         var sessions = input.Sessions.ToDictionary(s => s.SessionId, StringComparer.OrdinalIgnoreCase);
-        var pings = input.Events.Where(e => e.Kind == UsageEventKind.KeepWarm).ToList();
         var compactions = input.Events.Where(e => e.Kind == UsageEventKind.Compact).ToList();
-        return InRange(input)
+        return WithKeepWarm(InRange(input), input.Sessions, input.Events)
             .OrderBy(c => c.Call.At)
             .Select(c =>
             {
-                var session = sessions.GetValueOrDefault(c.SessionId);
-                var near = (IReadOnlyList<UsageEvent> events, TimeSpan before, TimeSpan after) =>
-                    session is not null && events.Any(e => About(e, session) && c.Call.At >= e.At - before && c.Call.At <= e.At + after);
                 // Keep-warm and compaction go by the usage log's time, WHATEVER the ledger said: a compaction is recorded
                 // under the wake that asked for it (ClaudeSessions.RunCompaction: "stall-ask", "reserve-resume"), and a
                 // ping's turn can fold into the turn before it, so neither reliably reads as "typed". Both only ever reach an
                 // idle session, so the calls in those few minutes are theirs (measured on the 12-01 evening: with the
                 // "typed"-only rule both lines read 0.0 points beside 51 pings and 28 compactions).
                 // A compaction's own call is never a ping's. One Claude Code ran by itself keeps the cause of the turn it ran in.
-                var cause = !c.Call.Compaction && near(pings, KeepWarmBefore, KeepWarmAfter) ? KeepWarm
-                    : near(compactions, CompactionBefore, TimeSpan.Zero) ? Compaction
+                var cause = c.Cause == KeepWarm ? KeepWarm
+                    : Near(c, sessions.GetValueOrDefault(c.SessionId), compactions, CompactionBefore, TimeSpan.Zero) ? Compaction
                     : c.Cause != WakeLedger.Typed ? c.Cause
                     : input.LedgerFrom.Map(start => c.Call.At < start).GetValueOrDefault(true) ? Unknown
                     : c.Cause;

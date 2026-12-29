@@ -387,4 +387,41 @@ public sealed class UsageAuditTests
         Assert.Equal(empty, report.Avoidable.Any(a => a.Kind == AuditSuspect.NothingToDo && a.SessionId == "w1"));
         Assert.Equal(empty, UsageDigest.EmptyWakes(digest).Any(w => w.SessionId == "w1"));
     }
+
+    // Report #211: the wake ledger has no entry for a keep-warm ping, so the digest listed one-call pings as "typed" beside an
+    // audit that named them from the usage log. Both of the digest's tables now say what the audit says.
+    [Fact]
+    public void The_digest_names_a_keep_warm_ping_as_the_audit_does()
+    {
+        var input = Evening();
+        var ping = Assert.Single(input.Calls, c => c.SessionId == "b1" && c.Call.At == At(18, 0));
+        Assert.Equal(WakeLedger.Typed, ping.Cause);
+
+        var named = UsageAudit.WithKeepWarm(input.Calls, input.Sessions, input.Events);
+        var digest = new DigestInput(At(18, 5), At(17, 55), null, UsageReckoning.Default, [], [], named, Maybe<double>.None);
+
+        Assert.Equal([UsageAudit.KeepWarm], UsageDigest.ByCause(digest).Select(r => r.Cause));
+        Assert.Equal(UsageAudit.KeepWarm, Assert.Single(UsageDigest.Top(digest)).Cause);
+        // Only the ping changed: every other call keeps the ledger's name.
+        Assert.Equal(input.Calls.Where(c => c != ping), named.Where(c => c.Cause != UsageAudit.KeepWarm));
+    }
+
+    // A ping whose turn folded into the wake before it is no step of that wake, in the digest as in the audit: the wake
+    // stays empty with it, and the ping's own call is not counted among the wake's.
+    [Fact]
+    public void A_ping_folded_into_a_wake_is_not_one_of_its_calls()
+    {
+        var input = Evening() with
+        {
+            Calls =
+            [
+                Call("b1", At(17, 30), 170_000, "watch-nudge", At(17, 30)),
+                Call("b1", At(18, 0), 10_000, "watch-nudge", At(17, 30)),
+            ],
+        };
+        var named = UsageAudit.WithKeepWarm(input.Calls, input.Sessions, input.Events);
+        var digest = new DigestInput(To, From, null, UsageReckoning.Default, [], [], named, Maybe<double>.None);
+
+        Assert.Equal(1, Assert.Single(UsageDigest.EmptyWakes(digest)).Calls);
+    }
 }

@@ -129,18 +129,26 @@ public sealed partial class UsageInvestigationActions
     {
         read ??= Transcripts(range.From);
         var calls = UsageDigest.Once(read.SelectMany(t => UsageDigest.CallsOf(t.SessionId, t.Lines, entries, range.From)));
-        var spending = calls.Select(c => c.SessionId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var auditSessions = read.Where(t => spending.Contains(t.SessionId))
-            .Select(t => who.TryGetValue(t.SessionId, out var known)
-                ? new AuditSession(t.SessionId, known.Label, known.TaskId, t.Path)
-                : new AuditSession(t.SessionId, $"no task, {t.Project}", Maybe<Guid>.None, t.Path))
-            .ToList();
+        var auditSessions = AuditSessions(read, calls, who);
         // Before the ledger's first entry a turn's road is not known, so a "typed" call there is "unknown" (UsageAudit.Counted).
         var ledgerFrom = entries.Count == 0 ? Maybe<DateTimeOffset>.None : Maybe.From(entries.Min(e => e.At));
         var input = new AuditInput(range.From, range.To, range.WholeWindow, auditSessions, calls, events, ledgerFrom,
             // The compactions the transcripts record: the usage log only has those run before a resume (report #188).
             read.SelectMany(t => ClaudeUsage.CompactionsOf(t.Lines).Select(boundary => (t.SessionId, boundary))).ToList(), rate);
         return UsageAudit.Build(input);
+    }
+
+    // The sessions that made these calls, each with its task: what a usage-log line (logged by task) is matched to a session
+    // by. The digest names its keep-warm pings with the same list (UsageAudit.WithKeepWarm).
+    static IReadOnlyList<AuditSession> AuditSessions(IReadOnlyList<(string SessionId, string Project, string Path, IReadOnlyList<string> Lines)> read,
+        IReadOnlyList<DigestCall> calls, IReadOnlyDictionary<string, (string Label, Maybe<Guid> TaskId)> who)
+    {
+        var spending = calls.Select(c => c.SessionId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return read.Where(t => spending.Contains(t.SessionId))
+            .Select(t => who.TryGetValue(t.SessionId, out var known)
+                ? new AuditSession(t.SessionId, known.Label, known.TaskId, t.Path)
+                : new AuditSession(t.SessionId, $"no task, {t.Project}", Maybe<Guid>.None, t.Path))
+            .ToList();
     }
 
     // THE EXPLAINER on a task holding an audit: its record, then its session, through the investigator's folder and allow list
