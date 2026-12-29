@@ -200,7 +200,14 @@ public sealed class HostedCallRunner : IDisposable
         var known = sessions.Any(p => p.Session.Host.HasValue && p.Session.Host.Value == server);
         var listed = starts.Runs(call.TaskId, call.SessionId, server);
         var first = starts.WaitsFor(call.TaskId, server) && sessions.All(p => p.Session.Hosted);
-        if (!(known || listed || first))
+        // The conversation a /clear began in a session this server runs for the task (Deskbar task 5d29f42c): its SessionStart
+        // comes right after the SessionEnd that marked the old one replaced, before the server's rows can name the new id.
+        // The server may still file the session under the id the task had before it was made anew (TaskItem.FormerIds).
+        var cleared = tasks.Board.Tasks
+            .TryFirst(t => t.IsOpen && (t.Id == call.TaskId || t.FormerIds.Contains(call.TaskId)))
+            .Where(t => t.Sessions.MaxBy(s => s.Joined) is { ReplacedAt.HasValue: true, Host: { HasValue: true } host } && host.Value == server);
+        var afterClear = cleared.Map(t => DateTimeOffset.Now - t.Sessions.MaxBy(s => s.Joined)!.ReplacedAt.Value <= TaskBoard.ClearedWithin).GetValueOrDefault(false);
+        if (!(known || listed || first || afterClear))
             return Refuse($"session {call.SessionId} is not one this PC sent to {MachineOf(server, "this server")}");
         // A session that continued on this PC while this server was away (Deskbar task b7135fd2, SessionMover.ContinueHere):
         // its entry names this PC, and the copy the server still lists is ended once it is back. Its calls meanwhile would
@@ -209,7 +216,12 @@ public sealed class HostedCallRunner : IDisposable
             return Refuse($"session {call.SessionId} continues on this PC now; its copy on {MachineOf(server, "this server")} is ended");
 
         tasks.RunsOn(call.SessionId, server);
-        if (!known) starts.JoinEarly(call.TaskId, call.SessionId, server);
+        // A cleared session's successor takes its place with the task's status kept, as one on this PC does
+        // (TaskService.JoinAfterClear): /clear on a Done task is not its work starting again.
+        if (!known && !first && cleared.HasValue)
+            tasks.Rejoin(cleared.Value.Id, tasks.NewSession(call.SessionId, cleared.Value.Sessions.MaxBy(s => s.Joined)!.Folder))
+                .TapError(e => trace($"hosted calls: {call.SessionId} did not take the cleared session's place on {cleared.Value.Id}: {e}"));
+        else if (!known) starts.JoinEarly(call.TaskId, call.SessionId, server);
         var folder = tasks.Board.Tasks.SelectMany(t => t.Sessions).Where(s => s.Id == call.SessionId).MaxBy(s => s.Joined)?.Folder ?? "";
         // The session's id goes along as its `--caller-session`, as a session on this PC sends its own (ControlArguments.
         // WithCallerSession): the server took the session's off before sending the call. Read by `task restart`, which waits

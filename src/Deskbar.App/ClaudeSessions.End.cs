@@ -93,9 +93,9 @@ public sealed partial class ClaudeSessions
         queue = ImmutableQueue.CreateRange(queue.Where(r => r.Session.Id != session.Id));
         wakingNow = wakingNow.Add(session.Id);
         trace?.Invoke($"claude sessions: ending {session.Id} of task {taskId} for the user (listed {row.HasValue}, process {hadProcess}, stop {stops})");
-        return EndRoundFor(shortId)
+        return EndRoundFor(session.Id)
             .SelectMany(_ => stops
-                ? OffThread(() => cli.Run(["stop", shortId], null, LaunchTimeout))
+                ? OffThread(() => cli.Run(["stop", row.HasValue ? shortId : JobShortOf(session.Id)], null, LaunchTimeout))
                 : Observable.Return(Result.Success("")))
             // Off the UI thread: reading every claude.exe's command line and killing trees takes a moment.
             .SelectMany(stopped => OffThread(() => Task.FromResult(EndProcesses(session.Id, pid))).Select(killed => (Stopped: stopped, Killed: killed)))

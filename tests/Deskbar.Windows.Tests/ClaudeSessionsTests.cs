@@ -1560,6 +1560,32 @@ public partial class ClaudeSessionsTests
         Assert.Equal(["--bg", .. FirstResume.Options(model), "--resume", sessionId, "hello"], resume.Arguments);
     }
 
+    // Deskbar task 5d29f42c: a session a /clear began runs in the cleared one's job, so its resume names that job and keeps
+    // the job's saved options; by its own id it would become a second job.
+    [Fact]
+    public async Task A_cleared_session_is_resumed_by_its_jobs_id()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeResume(false).IsSuccess);
+        var (taskId, sessionId) = rig.Dead("cleared", transcript: false);
+        BigTranscript(rig, sessionId, 20_000, Origin - TimeSpan.FromHours(3));
+        File.Delete(FirstResume.JobFile(rig.Home, sessionId));
+        var job = FirstResume.JobFile(rig.Home, "0dd0b0b0-first");
+        Directory.CreateDirectory(Path.GetDirectoryName(job)!);
+        File.WriteAllText(job, $$"""{"sessionId":"0dd0b0b0-first","resumeSessionId":"{{sessionId}}"}""");
+        rig.Begin();
+        rig.RunTo(Seconds(1));
+
+        var woken = rig.Sessions!.ResumeWith(taskId, rig.Task(taskId).Sessions.Single(), "hello");
+        rig.Run(Seconds(10));
+
+        Assert.True((await woken).IsSuccess);
+        var resume = Assert.Single(rig.Cli.Calls, call => call.Arguments[0] == "--bg");
+        Assert.Equal(["--bg", "--resume", "0dd0b0b0-first", "hello"], resume.Arguments);
+        // The resume prints the job's id, which is not a copy's.
+        Assert.DoesNotContain(rig.Traces, line => line.Contains("started a copy"));
+    }
+
     // Small, or still warm: the comment wakes it at once, with no compaction and nothing extra said.
     [Fact]
     public async Task Resuming_with_a_comment_a_small_session_is_not_compacted()

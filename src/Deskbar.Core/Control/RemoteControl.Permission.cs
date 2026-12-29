@@ -81,7 +81,7 @@ public sealed partial class RemoteControl
         // R5): the request also goes to the client as the task script's PermissionRequest hook would, so the client notes
         // what the dialog is about (PromptDetailNoted, for the Notification's question six seconds on) and the session's
         // mode, as for a local session. Nobody waits for its answer: the script waits on its slot, not on this.
-        ForwardHostedRequest(request);
+        ForwardHostedRequest(request, hook);
         if (permissions is not { } desk || tasks is not { } service) return Quiet;
         // Housekeeping first, so a question held past its time is not counted as on show.
         desk.Expire();
@@ -137,7 +137,7 @@ public sealed partial class RemoteControl
 
     // The permission request of a session this PC hosts, carried to the client as a `claude-hook` call with the same JSON
     // (TaskSessionCommands.Hosted decides whether the session is hosted; for any other it does nothing). The slot stays here.
-    void ForwardHostedRequest(ClaudeHookRequest request)
+    void ForwardHostedRequest(ClaudeHookRequest request, ClaudeHookEvent hook)
     {
         if (taskSessions is null) return;
         var session = PermissionRequest.Parse(request.Json!).Map(r => r.SessionId).GetValueOrDefault("");
@@ -148,7 +148,7 @@ public sealed partial class RemoteControl
             .Prepend(ControlArguments.ClaudeHookVerb)
             .Concat(["--json", request.Json!])
             .ToList();
-        _ = taskSessions.Hosted(new HostedCaller(session, Folder(request.From), args, Hook: true));
+        _ = taskSessions.Hosted(new HostedCaller(session, Folder(request.From), ForPairedPc(hook, args), Hook: true) { ClearedJob = hook.ClearedJob });
     }
 
     // THE CLIENT'S COPIES OF A SERVER'S QUESTIONS (plan docs/superpowers/plans/2026-12-11-hosted-permission-cards.md):

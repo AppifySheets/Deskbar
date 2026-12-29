@@ -354,6 +354,24 @@ public class HostedTests
         Assert.Equal(HostedState.Running, ended.StartedAgain("abcd1234-full", T0 + HostedBook.ActSettle + TimeSpan.FromSeconds(1)).Sessions[0].State);
     }
 
+    // Deskbar task 5d29f42c: a /clear gives the conversation a new id in the same job. The record follows it at once, and a
+    // list read before the /clear does not put the old id back.
+    [Fact]
+    public void A_cleared_jobs_record_follows_the_new_conversation()
+    {
+        var a = Guid.NewGuid();
+        var book = HostedBook.Empty.With(Session(a, HostedState.Running, shortId: "abcd1234", sessionId: "abcd1234-full"));
+        var at = T0.AddSeconds(10);
+
+        var cleared = book.Cleared("abcd1234", "ffff0000-new", at);
+
+        Assert.Equal(a, cleared.TaskOf("ffff0000-new").Value);
+        Assert.Equal("ffff0000-new",
+            cleared.Seen([new("abcd1234", "abcd1234-full", false, true)], at.AddSeconds(2), readAt: at.AddSeconds(-1)).Sessions[0].SessionId);
+        Assert.Equal(cleared, cleared.Cleared("abcd1234", "ffff0000-new", at.AddSeconds(5)));
+        Assert.Equal(book, book.Cleared("99999999", "ffff0000-new", at));
+    }
+
     // Only an ended record of that very session changes; its short id names it too, as a hook carries the full id.
     [Fact]
     public void A_session_start_leaves_running_and_other_records_alone()

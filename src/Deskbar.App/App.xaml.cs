@@ -2865,8 +2865,8 @@ public partial class App : Application
                 // never adopted (task 98a6378a, ThrowawayFolder).
                 Throwaway = folder => Core.Control.ThrowawayFolder.Is(folder, Path.GetTempPath(),
                     Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), LongPath.Of),
-                // The conversation a background job runs after a /clear, so a cleared assistant's hooks count as its own
-                // (Deskbar task a550456f, RemoteControl.HookIn).
+                // The conversation a background job runs after a /clear, so a cleared session's hooks count as its own
+                // (Deskbar tasks a550456f and 5d29f42c, RemoteControl.HookIn).
                 JobConversation = Core.Tasks.ClaudeJobFile.Conversation,
                 // A session this PC runs for the paired client has no task here: its hooks and task commands go to the
                 // client's task (remote sessions step 4, RemoteHosting.Hosted), and its caller polls for the answer.
