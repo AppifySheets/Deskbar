@@ -672,6 +672,30 @@ public sealed class TaskServiceTests
         Assert.Single(asked);
     }
 
+    // Deskbar task 8d3eeb72: a session on the paired server is never in the busy list, so its hooks say whether it worked. A
+    // long turn starts the asks' back-off over; a short one does not.
+    [Theory]
+    [InlineData(10, 1)]
+    [InlineData(9, 2)]
+    public void Only_a_long_turn_by_the_hooks_starts_the_asks_over(int turnMinutes, int count)
+    {
+        var s = new TaskService(store, () => clock);
+        var id = s.Create("Tasks redesign", ws, Session("s1", clock)).Value.Id;
+        var nobody = new HashSet<string>();
+        clock = clock.AddMinutes(15);
+        s.Stalled(nobody, nobody);
+        clock = clock.AddMinutes(1);
+        s.SetStatusLine(id, "waiting on CI");
+        s.TurnStarted("s1");
+        clock = clock.AddMinutes(turnMinutes);
+        s.TurnEnded("s1");
+
+        clock = clock.AddMinutes(30);
+        s.Stalled(nobody, nobody);
+
+        Assert.Equal(count, s.StalledAskOf(id)!.Value.Count);
+    }
+
     // Deskbar task 7f745ad8 (report #153): the ask that follows a snooze carries its end, in local time; the next ask, after
     // the session answered with a status line (even the same one again), does not.
     [Fact]

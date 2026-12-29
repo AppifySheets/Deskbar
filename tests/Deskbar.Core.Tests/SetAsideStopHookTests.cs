@@ -289,6 +289,33 @@ public class SetAsideStopHookTests
         Assert.Equal(Question, tasks.Board.Tasks.Single().QuestionSetAside.Value);
     }
 
+    // Deskbar task 8d3eeb72: a session whose own cron looks at a colleague's pull request is not given work by it, so the
+    // stalled asks go on backing off; the user's words start them over.
+    [Theory]
+    [InlineData("look at the pull request", 2)]
+    [InlineData("fix the header", 1)]
+    public void A_prompt_the_session_scheduled_keeps_the_stalled_asks_backing_off(string prompt, int count)
+    {
+        var manager = Asked();
+        Said(manager, "answered");
+        var control = new RemoteControl(manager, tasks: tasks, longPath: p => p);
+        var id = tasks.Board.Tasks.Single().Id;
+        var nobody = new HashSet<string>();
+        Hooked(manager, "Stop", ""","session_crons":[{"id":"c1","prompt":"look at the pull request"}]""", control);
+        clock = clock.AddMinutes(15);
+        tasks.Stalled(nobody, nobody);
+        Assert.Equal(1, tasks.StalledAskOf(id)!.Value.Count);
+        clock = clock.AddMinutes(1);
+        Said(manager, "status-line", "until a colleague merges it");
+
+        clock = clock.AddMinutes(1);
+        Hooked(manager, "UserPromptSubmit", $",\"prompt\":\"{prompt}\"", control);
+        clock = clock.AddMinutes(30);
+        tasks.Stalled(nobody, nobody);
+
+        Assert.Equal(count, tasks.StalledAskOf(id)!.Value.Count);
+    }
+
     // A cron the session deleted is gone from the next Stop's session_crons, and its words typed after that are the user's.
     [Fact]
     public void A_deleted_crons_words_count_as_the_user_again()

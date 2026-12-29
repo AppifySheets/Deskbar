@@ -1253,7 +1253,9 @@ the same in two lines, so the Manager can tell you why a session waits.
 The same list says whether each session is working or idle. When no session has worked on a Claude task
 for 15 minutes, Deskbar first asks its session what the task is waiting on. If the next move is yours, the
 session asks you, and the task shows under Waiting on you. If it is waiting on something else, like a CI run,
-a background job or another session, it says so in its status line and the task stays with Claude. A session
+a background job or another session, it says so in its status line and the task stays with Claude. Each ask it
+answers makes the next wait longer, up to four hours, until it works again. While it waits for a colleague to merge
+its pull request, it can snooze its task instead: Deskbar still wakes it when the pull request merges. A session
 watching something with its own background command is asked once, and not again while that command runs. A snoozed
 task is not asked until 15 minutes after its snooze ends, and that ask says when the snooze ended. Only a
 session that says nothing within 5 minutes, or one Deskbar cannot reach, has its task handed back to you. It

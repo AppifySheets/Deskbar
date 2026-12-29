@@ -552,13 +552,81 @@ public sealed class StalledTasksTests
         var answered = asked.Board.SetStatusLine(id1, "Waiting on CI", At(16)).Value;
         var first = StalledTasks.Step(answered, Nobody, Nobody, asked.LastBusy, At(16), asked.Nudged, streaks: asked.Streaks);
         // The session works from minute 20 to minute 80, then goes quiet.
-        var worked = StalledTasks.Step(first.Board, S1Works, S1Works, first.LastBusy, At(80), first.Nudged, streaks: first.Streaks);
+        var began = StalledTasks.Step(first.Board, S1Works, S1Works, first.LastBusy, At(20), first.Nudged, streaks: first.Streaks);
+        var worked = StalledTasks.Step(began.Board, S1Works, S1Works, began.LastBusy, At(80), began.Nudged, streaks: began.Streaks);
         Assert.Empty(worked.Nudge);
 
         var quiet = StalledTasks.Step(worked.Board, Nobody, Nobody, worked.LastBusy, At(95), worked.Nudged, streaks: worked.Streaks);
 
         Assert.Equal([id1], quiet.Nudge);
         Assert.Equal(1, quiet.Streaks[id1].Count);
+    }
+
+    // DESKBAR TASK 8D3EEB72 (report #210). A session on the server waited for a colleague's merge and was asked "for 15
+    // minutes" every 78 minutes: Claude Code ended its idle process about an hour after each answer, which stamps the task,
+    // and by then the streak had lapsed on elapsed time alone. Nothing had worked, so the waits must go on growing.
+    [Fact]
+    public void An_idle_session_ended_by_Claude_Code_does_not_start_the_streak_over()
+    {
+        var asked = StalledTasks.Step(Claudes(TaskBoard.Empty, id1), Nobody, Nobody, NoneBusy, At(15));
+        var answered = asked.Board.SetStatusLine(id1, "Until a colleague merges it", At(16)).Value;
+        // Hosted and live, the task is not asked at all; the end of the process at minute 78 puts it back under the rule.
+        var ended = new TaskBoard([Get(answered, id1) with { UpdatedAt = At(78) }]);
+
+        var early = StalledTasks.Step(ended, Nobody, Nobody, asked.LastBusy, At(107), asked.Nudged, streaks: asked.Streaks);
+        Assert.Empty(early.Nudge);
+        var second = StalledTasks.Step(early.Board, Nobody, Nobody, early.LastBusy, At(108), early.Nudged, streaks: early.Streaks);
+
+        Assert.Equal([id1], second.Nudge);
+        Assert.Equal(2, second.Streaks[id1].Count);
+        Assert.Equal(TimeSpan.FromMinutes(30), second.Streaks[id1].Waited);
+    }
+
+    // A short turn of the session's own (a notice about a job, say) is not work that starts the streak over.
+    [Fact]
+    public void A_short_turn_between_asks_keeps_the_streak()
+    {
+        var asked = StalledTasks.Step(Claudes(TaskBoard.Empty, id1), Nobody, Nobody, NoneBusy, At(15));
+        var answered = asked.Board.SetStatusLine(id1, "Waiting on CI", At(16)).Value;
+        var began = StalledTasks.Step(answered, S1Works, S1Works, asked.LastBusy, At(40), asked.Nudged, streaks: asked.Streaks);
+        var still = StalledTasks.Step(began.Board, S1Works, S1Works, began.LastBusy, At(42), began.Nudged, streaks: began.Streaks);
+        var rests = StalledTasks.Step(still.Board, Nobody, Nobody, still.LastBusy, At(43), still.Nudged, streaks: still.Streaks);
+        // Another short one later: the two are not added up to one long one.
+        var again = StalledTasks.Step(rests.Board, S1Works, S1Works, rests.LastBusy, At(60), rests.Nudged, streaks: rests.Streaks);
+
+        var next = StalledTasks.Step(again.Board, Nobody, Nobody, again.LastBusy, At(90), again.Nudged, streaks: again.Streaks);
+
+        Assert.Equal([id1], next.Nudge);
+        Assert.Equal(2, next.Streaks[id1].Count);
+    }
+
+    // New work (the user's words, a merge's news) starts it over at once, however short its turn and wherever it runs: a
+    // hosted session is never seen busy here.
+    [Fact]
+    public void New_work_starts_the_streak_over()
+    {
+        var asked = StalledTasks.Step(Claudes(TaskBoard.Empty, id1), Nobody, Nobody, NoneBusy, At(15));
+        var answered = asked.Board.SetStatusLine(id1, "Waiting on CI", At(16)).Value;
+
+        var next = StalledTasks.Step(answered, Nobody, Nobody, asked.LastBusy, At(31), asked.Nudged, streaks: asked.Streaks,
+            workGiven: new Dictionary<string, DateTimeOffset> { ["s1"] = At(16) });
+
+        Assert.Equal([id1], next.Nudge);
+        Assert.Equal(1, next.Streaks[id1].Count);
+    }
+
+    // The snooze's end is the wake the session chose, so it is asked a plain 15 minutes after it, not hours later.
+    [Fact]
+    public void A_snooze_ends_the_streak()
+    {
+        var streaks = ImmutableDictionary<Guid, AskStreak>.Empty.Add(id1, new AskStreak(At(0), 5));
+        var snoozed = new TaskBoard([Get(Claudes(TaskBoard.Empty, id1), id1) with { SnoozedUntil = At(60) }]);
+
+        var asleep = StalledTasks.Step(snoozed, Nobody, Nobody, NoneBusy, At(30), streaks: streaks);
+        var over = StalledTasks.Step(asleep.Board, Nobody, Nobody, asleep.LastBusy, At(75), asleep.Nudged, streaks: asleep.Streaks);
+
+        Assert.Equal([id1], over.Nudge);
+        Assert.Equal(1, over.Streaks[id1].Count);
     }
 
     // A handed-back task starts over: taken back and quiet again, it is asked after 15 minutes.

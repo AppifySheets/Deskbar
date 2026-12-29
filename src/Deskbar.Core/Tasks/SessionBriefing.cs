@@ -741,6 +741,11 @@ public static class SessionBriefing
         // Deskbar task ac886ef1 (report #75): a snoozed task is not asked, and the snooze's end is the wake a session
         // waiting on a time wants, so a long timed wait is put off with the snooze instead of answered every few hours.
         + $"- if that is a time more than an hour away, also run {Shim} task snooze {task.Id} <n>h|<n>d|tomorrow so Deskbar asks again only once it is due\n"
+        // Deskbar task 8d3eeb72 (report #210): a colleague's merge has no time, so sessions answered every ask instead. GitHub
+        // cannot tell Deskbar who will merge when the user may too, so the session says it, with the snooze: the repository
+        // watch wakes a snoozed task's session on its own pull request's merge all the same (RepoWatch.Flying). Not said of
+        // a close without a merge, which the watch does not tell.
+        + $"- if that is a merge of your own pull request that is not the user's to make: also run {Shim} task snooze {task.Id} 1d. Deskbar still wakes you when it merges (then {Shim} task wake {task.Id}), and asks nothing until the snooze ends\n"
         // Task 59d0aac1: done comes after the deploy, as in the briefing's order, not at the merge.
         + $"- the work is finished and deployed (or has nothing to deploy): run {Shim} task done --session <your session id>, with what to try in the status line\n"
         + (mergeIsEnough is { Count: > 0 } ? $"- {MergeIsEnough.Line(mergeIsEnough)}\n" : "")
