@@ -294,6 +294,9 @@ public sealed partial class TasksBoard
         // THE RECENT TAB'S LINES (Deskbar task 21476d41, InboxRecent): picked from each split's own lines, so the totals'
         // split gets its own Recent count for the card's "of N" too. The local calendar decides today and yesterday.
         var byId = tasks.Board.Tasks.ToDictionary(t => t.Id);
+        // The tasks closed as duplicates, by the task each ended up folded into: his touch of one counts for that task in Recent
+        // (Deskbar task 5fcddb3a, InboxRecent has the why).
+        var duplicates = tasks.Board.DuplicatesByOriginal();
         // The GitHub watch's last look, read once for the project lines' merge chips (InboxProjects.GreenPulls).
         var watch = tasks.Watch;
         var at = now();
@@ -302,7 +305,8 @@ public sealed partial class TasksBoard
         // is marked by Split; this covers the awake tasks a sleeping project still has.
         var asleep = TasksOfSleepingProjects(manager.State.Projects);
         InboxView SplitOf(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
-            InboxRecent.With(SplitOnly(groups, moved, kinds), id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None, at, TimeZoneInfo.Local)
+            InboxRecent.With(SplitOnly(groups, moved, kinds), id => byId.TryGetValue(id, out var task) ? task : Maybe<TaskItem>.None,
+                    id => duplicates[id], at, TimeZoneInfo.Local)
                 .WithAsleep(asleep);
         InboxView SplitOnly(IReadOnlyList<TaskGroup> groups, IReadOnlySet<Guid> moved, IReadOnlyDictionary<Guid, TaskGroupKind> kinds) =>
             InboxTabs.Split(groups, moved, tasks.Board, LimitWait(),

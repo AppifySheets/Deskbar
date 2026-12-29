@@ -1206,7 +1206,7 @@ public class InboxTabsTests
         var snoozed = Note("Added and snoozed");
         Change(b => b.Snooze(snoozed, clock.AddDays(1), clock));
 
-        var recent = InboxRecent.With(InboxWithSnoozed(), id => board.Tasks.TryFirst(t => t.Id == id), clock, TimeZoneInfo.Utc);
+        var recent = InboxRecent.With(InboxWithSnoozed(), id => board.Tasks.TryFirst(t => t.Id == id), _ => [], clock, TimeZoneInfo.Utc);
 
         Assert.DoesNotContain(snoozed, recent.Recent.Select(l => l.Id));
     }
