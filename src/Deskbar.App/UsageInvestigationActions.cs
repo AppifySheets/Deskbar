@@ -214,7 +214,7 @@ public sealed partial class UsageInvestigationActions : IDisposable
                     var read = Transcripts(since);
                     var report = Result.Try(() => Audited(range, events, who, entries, read, known));
                     var rate = known ?? report.Match(r => r.Rate, _ => UsageReckoning.Default);
-                    return (Digest: Digest(trip, fiveHour, since, burstStart, labels, entries, read, rate),
+                    return (Digest: Digest(trip, fiveHour, since, burstStart, labels, who, entries, events, read, rate),
                         Audit: report.Map(r => UsageAudit.Markdown(r, title, zone)));
                 }, TaskPoolScheduler.Default)
             .ObserveOn(scheduler)
@@ -249,8 +249,8 @@ public sealed partial class UsageInvestigationActions : IDisposable
 
     // The digest's markdown (UsageDigest.Markdown) from every transcript written since the window or the burst began, the earlier. Off the UI thread.
     Result<string> Digest(UsageTrip trip, UsageWindow? fiveHour, DateTimeOffset since, DateTimeOffset burstStart,
-        IReadOnlyDictionary<string, string> labels,
-        IReadOnlyList<WakeEntry> entries, IReadOnlyList<(string SessionId, string Project, string Path, IReadOnlyList<string> Lines)> read,
+        IReadOnlyDictionary<string, string> labels, IReadOnlyDictionary<string, (string Label, Maybe<Guid> TaskId)> who,
+        IReadOnlyList<WakeEntry> entries, IReadOnlyList<UsageEvent> events, IReadOnlyList<(string SessionId, string Project, string Path, IReadOnlyList<string> Lines)> read,
         ReckoningRate rate)
     {
         var calls = UsageDigest.Once(read.SelectMany(t => UsageDigest.CallsOf(t.SessionId, t.Lines, entries, since)));
@@ -258,8 +258,9 @@ public sealed partial class UsageInvestigationActions : IDisposable
         var digestSessions = read.Where(t => spending.Contains(t.SessionId))
             .Select(t => new DigestSession(t.SessionId, labels.TryGetValue(t.SessionId, out var label) ? label : $"no task, {t.Project}", t.Path))
             .ToList();
+        // The usage log names the keep-warm pings, as in the audit under the digest: the ledger calls them "typed" (report #211).
         var input = new DigestInput(trip.At, burstStart, fiveHour, rate, [trip],
-            digestSessions, calls, Maybe<double>.None);
+            digestSessions, UsageAudit.WithKeepWarm(calls, AuditSessions(read, calls, who), events), Maybe<double>.None);
         return UsageDigest.Markdown(input, zone);
     }
 

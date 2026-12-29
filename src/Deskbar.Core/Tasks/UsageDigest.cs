@@ -15,8 +15,9 @@ namespace Deskbar.Core.Tasks;
 // needs.
 //
 // PURE: calls in, markdown out. The App reads the transcripts (every one written since the window began), names each
-// call's cause from the wake ledger (WakeLedger.Attribute over the turn starts ClaudeTurns reads), labels each session
-// by its task, and hands it all here.
+// call's cause from the wake ledger (WakeLedger.Attribute over the turn starts ClaudeTurns reads) and the keep-warm pings
+// from the usage log (UsageAudit.WithKeepWarm: the ledger has no entry for them, so they would read as "typed", report
+// #211), labels each session by its task, and hands it all here.
 //
 // POINTS. The window's own unit is a percent of it (a "point"); what a call costs is in dollars at API prices. A point here
 // is dollars without cache reads at one rate (UsageReckoning.Counting): the rate the trip was counted at, which the audit
@@ -210,8 +211,9 @@ public static class UsageDigest
         // A wake's calls are taken from the whole list, not the burst's: one that began before the burst and went on into
         // it made more calls than the burst shows.
         return input.Calls
-            // A compaction's own call is no step of the wake, and its price is not the wake's either.
-            .Where(c => c.WokenAt.HasValue && !c.Call.Compaction && UsageAudit.SideOf(c.Cause) == AuditSide.Deskbar)
+            // A compaction's own call is no step of the wake, and its price is not the wake's either. Nor is a keep-warm
+            // ping's, whose turn can fold into the wake before it (the audit leaves it out too, UsageAudit.Avoidable).
+            .Where(c => c.WokenAt.HasValue && !c.Call.Compaction && c.Cause != UsageAudit.KeepWarm && UsageAudit.SideOf(c.Cause) == AuditSide.Deskbar)
             .GroupBy(c => (c.SessionId, WokenAt: c.WokenAt.Value))
             .Where(g => g.Key.WokenAt >= input.BurstFrom && g.Key.WokenAt <= input.At)
             .Select(g => (Wake: g.Key, Calls: g.ToList()))
@@ -242,7 +244,7 @@ public static class UsageDigest
         var reloads = burst.Where(c => c.Call.Written >= ReloadTokens && !c.Call.Compaction).ToList();
         var compactions = burst.Where(c => c.Call.Compaction).ToList();
         var text = new StringBuilder();
-        text.AppendLine("Usage digest (Deskbar's own tables, from this machine's transcripts and the wake ledger).");
+        text.AppendLine("Usage digest (Deskbar's own tables, from this machine's transcripts, the wake ledger and the usage log).");
         text.AppendLine();
 
         // The window: its start and reset, what the reading says is used, and the rate.
