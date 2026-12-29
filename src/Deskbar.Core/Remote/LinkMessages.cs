@@ -239,13 +239,18 @@ public sealed record HostedLoad(long? BusyForMs, string Why, bool Measuring);
 // What keep-warm on the client needs to judge a hosted session (remote sessions step 5, part B; Petre's pick B: "this PC
 // decides"), read by the server from the session's transcript, which exists only there: the last billed call (none when the
 // transcript has none), how long its cache lives, and why a round must not go now (KeepWarm.Blocked's reasons: a turn cut
-// off, an API error, a usage limit's note), none when nothing blocks it. Sent on every HostedRow the server can read it for.
+// off, an API error, a usage limit's note, unfinished subagents), none when nothing blocks it. Sent on every HostedRow the server can read it for.
 public sealed record HostedWarmth(UsageCall? Last, long CacheLifeMs, string? Blocked)
 {
     // How long before the rows were sent the last call was, by the server's clock (review of the branch): Last.At is the
     // server's moment, and the two PCs' clocks need not agree, so the client rebuilds Last.At from this on arrival
     // (HostedStarts.Rows). None from a server that sends none: Last.At is then used as it came.
     public long? LastAgoMs { get; init; }
+
+    // The id of the last turn when an Esc ended it (ClaudeTranscript.InterruptedTurn, Deskbar-reports #209), empty when its
+    // marker has none; null when it ended any other way, and from a server that sends none. Not a Blocked reason: Deskbar's
+    // own Hold and Stop can leave the same marker, and only the client knows those turns (KeepWarm.Interrupted).
+    public string? InterruptedTurn { get; init; }
 
     [JsonIgnore] public TimeSpan CacheLife => TimeSpan.FromMilliseconds(CacheLifeMs);
 }
