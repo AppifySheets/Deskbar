@@ -1085,11 +1085,12 @@ public sealed class ManagerActions : IDisposable
         var id = record.SessionId;
         var row = listed.TryFirst(agent => agent.SessionId == id);
         var mayLook = record.Day == today()
+            && scheduler.Now >= nextUnclaimedRestart
             && !(lastResume is { } resumed && scheduler.Now - resumed < InboxPickup.Within)
             && !OwnWindowOpen
             && !sessions.HeldByLimit(new TaskSession(id, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None));
         unclaimed = mayLook
-            ? InboxPickup.Watch(unclaimed, inbox!.Unread(id), inbox.Generation(id), inbox.WrittenAt(id), row, scheduler.Now)
+            ? InboxPickup.Watch(unclaimed, inbox!.Unread(id), WaiterOf(id), inbox.WrittenAt(id), row, scheduler.Now)
             : Maybe<InboxPickup.Sighting>.None;
         if (!InboxPickup.Overdue(unclaimed, scheduler.Now)) return false;
         var generation = unclaimed.Value.Generation;
@@ -1098,8 +1099,20 @@ public sealed class ManagerActions : IDisposable
         return true;
     }
 
+    // The waiter generation the look goes by, 0 for no waiter at all (Deskbar task a550456f). A message handed to a busy
+    // manager waits for the waiter its Stop registers, and when that registration fails (the hook reached a stuck Deskbar, or
+    // Deskbar refused it) there is no gen file, so a look that needed one never saw the stranded inbox. No waiter while the
+    // manager is idle is as sure a sign that nobody will read it as a dead one.
+    Maybe<long> WaiterOf(string id) => inbox!.Generation(id).GetValueOrDefault(0);
+
     // The first sighting of the manager's inbox unclaimed (RestartIfUnclaimed); touched only on `scheduler`.
     Maybe<InboxPickup.Sighting> unclaimed = Maybe<InboxPickup.Sighting>.None;
+
+    // After a restart that did not go through, no other for this long (Deskbar task a550456f). The failed one put the words
+    // back in the inbox with the waiter retired, which looks just like the stranded inbox it started from, so without the
+    // pause a manager that `claude stop` cannot stop would be stopped again every half minute.
+    static readonly TimeSpan UnclaimedRetry = TimeSpan.FromMinutes(10);
+    DateTimeOffset nextUnclaimedRestart = DateTimeOffset.MinValue;
 
     // The restart itself, under `pending` like a wake, so a click or a page message meanwhile waits and runs after it
     // (Settled). As the hosting PC's own (HostedSessionActs.Unclaimed):
@@ -1119,25 +1132,32 @@ public sealed class ManagerActions : IDisposable
             .SelectMany(fresh =>
             {
                 var row = fresh.IsSuccess ? fresh.Value.TryFirst(agent => agent.SessionId == id) : Maybe<ClaudeAgent>.None;
-                if (!InboxPickup.Missed(inbox!.Unread(id), generation, inbox.Generation(id), row))
+                if (!InboxPickup.Missed(inbox!.Unread(id), generation, WaiterOf(id), row))
                     return Observable.Return(Result.Failure("claimed or in a turn by the time the list was read again, so left alone"));
                 trace?.Invoke($"manager: the inbox of {id} went unclaimed for {InboxPickup.Within.TotalSeconds:0} s while it was idle, so its waiter is gone; restarting it with the inbox");
                 inbox.Retire(id);
                 var words = inbox.Take(id);
                 if (words.HasNoValue) return Observable.Return(Result.Failure("the inbox was empty once taken"));
                 return StopFirst(row, "today's", thenResumed: true)
-                    .SelectMany(_ => ResumedWith(id, words.Value.TrimEnd() + "\n\n" + SessionBriefing.RestartedForUnread, RestoreChecks));
+                    .SelectMany(_ => ResumedWith(id, WithRestartLine(words.Value), RestoreChecks));
             })
             .Catch((Exception e) => Observable.Return(Result.Failure(e.Message)))
             .Subscribe(sent =>
             {
                 pending = waking = false;
+                // Words put back count as a success of ResumedWith (Waits), so the inbox itself says whether they went out.
+                var handedOver = sent.IsSuccess && !inbox!.Unread(id);
+                nextUnclaimedRestart = handedOver ? DateTimeOffset.MinValue : scheduler.Now + UnclaimedRetry;
                 // A cut-off turn picked up again: the keeper's reason, for the wake ledger.
-                if (sent.IsSuccess) recordWake(new WakeEntry(issued, id, Maybe<Guid>.None, WakeReason.KeeperResume));
-                else trace?.Invoke($"manager: its unclaimed inbox was not handed over: {sent.Error}");
+                if (handedOver) recordWake(new WakeEntry(issued, id, Maybe<Guid>.None, WakeReason.KeeperResume));
+                else trace?.Invoke($"manager: its unclaimed inbox was not handed over: {(sent.IsFailure ? sent.Error : "put back")}; next try in {UnclaimedRetry.TotalMinutes:0} min at the earliest");
                 Settled();
             });
     }
+
+    // The inbox's words with the line that says why the session was restarted, once: words a failed restart put back have it.
+    static string WithRestartLine(string words) =>
+        words.Contains(SessionBriefing.RestartedForUnread, StringComparison.Ordinal) ? words.TrimEnd() : words.TrimEnd() + "\n\n" + SessionBriefing.RestartedForUnread;
 
     // COMPACTING THE MANAGER ONCE IT HAS GONE COLD (task a9ca4329; why cold and not warm, and the arithmetic, are in Core's
     // ManagerCompaction). The steps, all under `pending` so nothing else resumes the manager meanwhile:

@@ -1198,6 +1198,53 @@ public class ManagerActionsTests
         Assert.Equal(["--bg", "--resume", Earlier, "--", ManagerSession.PageMessage("hello", Maybe<string>.None)], rig.Cli.Acts[1].Arguments);
     }
 
+    // Deskbar task a550456f, as measured on 2026-12-29: a message sent while the manager was in a turn with no waiter went into
+    // its inbox, the turn ended without registering one, and the message stayed there. Once the manager has been idle for
+    // InboxPickup.Within with it unread, it is restarted with the message, also with no waiter to go by.
+    [Fact]
+    public void A_message_sent_in_a_turn_that_leaves_no_waiter_reaches_the_manager_by_a_restart()
+    {
+        using var rig = PageRig(busy: true, waiter: false);
+        rig.Manager.Send("talk to it", Maybe<TaskItem>.None);
+        rig.Settle();
+        Assert.StartsWith(ManagerSession.PageMessageOpening, InboxText(rig));
+        Assert.Empty(rig.Cli.Acts);
+
+        // The turn ends: listed idle, no waiter registered.
+        rig.Cli.Listed.Clear();
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
+        rig.Clock.AdvanceBy(TimeSpan.FromMinutes(2).Ticks);
+
+        Assert.Equal(["stop", Earlier[..8]], rig.Cli.Acts[0].Arguments);
+        Assert.Equal(["--bg", "--resume", Earlier, "--"], rig.Cli.Acts[1].Arguments.Take(4));
+        Assert.Contains("talk to it", rig.Cli.Acts[1].Arguments[4]);
+        Assert.False(rig.Inbox.Unread(Earlier));
+        Assert.Equal(2, rig.Cli.Acts.Count);
+    }
+
+    // The same with a manager `claude stop` cannot stop: the words go back into the inbox, and the next try waits ten minutes
+    // instead of following at once (review of a550456f). The line saying why it was restarted is there once.
+    [Fact]
+    public void A_restart_that_cannot_stop_the_manager_keeps_the_message_and_waits_before_the_next_try()
+    {
+        using var rig = PageRig(busy: true, waiter: false);
+        rig.Cli.Stop = () => Result.Failure<string>("it would not stop");
+        rig.Manager.Send("talk to it", Maybe<TaskItem>.None);
+        rig.Settle();
+        rig.Cli.Listed.Clear();
+        rig.Cli.Listed.Add(new Row(Earlier, rig.Folder, Busy: false));
+
+        rig.Clock.AdvanceBy(TimeSpan.FromMinutes(6).Ticks);
+
+        Assert.Equal(["stop", Earlier[..8]], Assert.Single(rig.Cli.Acts).Arguments);
+        Assert.Contains("talk to it", InboxText(rig));
+
+        rig.Clock.AdvanceBy(TimeSpan.FromMinutes(10).Ticks);
+
+        Assert.Equal(2, rig.Cli.Acts.Count);
+        Assert.Equal(2, InboxText(rig).Split(SessionBriefing.RestartedForUnread).Length);
+    }
+
     // Task fdfa49d9, as measured on 2026-11-28: the page's open resumed an ended manager while the waiter its last turn
     // started (orphaned with that process) still stood in the gen file, so the next page message went into the inbox and
     // the orphan swallowed it. The resume retires that waiter and carries ManagerSession.ResumedMessage, so the manager

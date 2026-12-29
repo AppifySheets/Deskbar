@@ -133,6 +133,15 @@ public class ManagerQuestionTests
         Assert.False(kept.Replying);
     }
 
+    // The overview Deskbar asks a cleared manager for is not the user's message (Deskbar task a550456f): it must leave the
+    // question open, and its turn's end is no answer to the user.
+    [Fact]
+    public void The_overview_deskbar_asks_for_is_not_the_users_message()
+    {
+        Assert.True(ManagerQuestion.AfterPrompt(Stored("open"), Id, ManagerSession.FirstMessage).HasNoValue);
+        Assert.False(ManagerQuestion.AfterPrompt(Record() with { Replying = true }, Id, ManagerSession.FirstMessage).Value.Replying);
+    }
+
     [Fact]
     public void The_end_of_a_reply_stores_its_first_line_and_when()
     {

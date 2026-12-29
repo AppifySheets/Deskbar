@@ -62,7 +62,7 @@ public sealed partial class RemoteControl
             : Quiet;
 
     ControlReply Asked(ClaudeHookRequest request) =>
-        ClaudeHookEvent.Parse(request.Json!, request.Entrypoint, request.Attended, request.Job)
+        HookIn(request)
             .Bind(hook => PermissionRequest.Parse(request.Json!).Map(asked => (Hook: hook, Asked: asked)))
             .Map(found => Registered(request, found.Hook, found.Asked))
             .GetValueOrDefault(Quiet);
