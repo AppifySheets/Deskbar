@@ -126,9 +126,12 @@ public sealed partial class ClaudeSessions
     void NoteCarryOnWaits()
     {
         var reason = MessagesHeldBecause();
+        var stops = StopsAutomaticWork();
         tasks.Board.Tasks
             .Where(task => task.IsOpen)
-            .Select(task => (Task: task, Line: CarryOnWait.LineFor(task.StatusLine, reason)))
+            // One that skips a full pace (CarriesPastPace, Deskbar task 7e9980b9) is not held by it, so its line names nothing.
+            .Select(task => (Task: task, Line: CarryOnWait.LineFor(task.StatusLine,
+                !stops && CarriesPastPace(task.Id) ? Maybe<string>.None : reason)))
             .Where(item => item.Line.HasValue && item.Line.Value != item.Task.StatusLine)
             .ToList()
             .ForEach(item => tasks.RewordStatusLine(item.Task.Id, item.Line.Value)

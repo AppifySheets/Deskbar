@@ -37,7 +37,9 @@ namespace Deskbar.App;
 //
 // Left out on purpose: CommentWaker's deliveries and `task go` through the pipe. They wake sessions too, but the cap and
 // the pace already hold them, a message from Petre must not wait a quarter hour behind the spread, and the burst this
-// guards against (21 limit resumes within six minutes of a reset, 2026-11-29) was the keeper's.
+// guards against (21 limit resumes within six minutes of a reset, 2026-11-29) was the keeper's. The one exception is
+// COUNTED, though not spread: a reserve carry-on after an account switch skips the pace (CarriesPastPace, Deskbar task
+// 7e9980b9) and every cache is cold then, so WakeWith admits it, and the setting's line sees the ones before it.
 public sealed partial class ClaudeSessions
 {
     // The cold reloads Deskbar let go, pruned to ReloadSpread.Span whenever one is added. In memory only: after a restart

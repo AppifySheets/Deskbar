@@ -117,7 +117,12 @@ public sealed partial class CommentWakerTests : IDisposable
         // Deskbar task 3fa342e8: whether usage is inside the reserve, for his held comments (CommentWakerTests.Marks.cs).
         inReserve: () => inReserve,
         // Deskbar task a70d8864: why the usage holds Deskbar's messages now (ClaudeSessions.MessagesHeldByUsage), set by a test.
-        messagesHeldByUsage: () => heldBecause);
+        messagesHeldByUsage: () => heldBecause,
+        // Deskbar task 7e9980b9: the tasks whose reserve carry-on skips a full pace (ClaudeSessions.CarriesPastPace).
+        carriesPastPace: carriesPastPace.Contains);
+
+    // Tasks an account no longer signed in stopped at the reserve (CommentWaker.SkipsPace); none by default.
+    readonly HashSet<Guid> carriesPastPace = [];
 
     // What holds Deskbar's messages, in the pace's words (CommentWaker.ReportHeld); none by default.
     Maybe<string> heldBecause;
@@ -1023,6 +1028,31 @@ public sealed partial class CommentWakerTests : IDisposable
 
         Assert.Equal(!heldMeanwhile, File.Exists(Path.Combine(folder, "aaaaaaaa-1.md")));
         Assert.Equal(0, waker.HeldCount);
+    }
+
+    // Deskbar-reports #215: a carry-on waiting behind a full pace goes once the account that stopped its session is switched
+    // away, but not while the pace is 0, and Deskbar's other messages to the same task go on waiting.
+    [Fact]
+    public void A_carry_on_owed_by_the_old_account_skips_a_full_pace_but_not_a_pace_of_0()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        Assert.True(tasks.SetStatusLine(id, ReserveStop.CarryOnLine).IsSuccess);
+        atCap = true;
+        live.OnNext([]);
+        using var waker = Waker();
+        tasks.SendWatchNudge(new WatchNudge(id, ReserveStop.CarryOnMessage) { Reason = WakeReason.ReserveResume });
+        tasks.SendWatchNudge(new WatchNudge(id, "the runs finished"));
+        Assert.Equal(2, waker.HeldCount);
+
+        carriesPastPace.Add(id);
+        paceStopped = true;
+        live.OnNext([]);
+        Assert.Empty(resumed);
+
+        paceStopped = false;
+        live.OnNext([]);
+        Assert.Contains(ReserveStop.CarryOnMessage, Assert.Single(resumed).Message);
+        Assert.Equal(1, waker.HeldCount);
     }
 
     // A busy session reads its inbox at its Stop, inside a turn already counted: at the cap the message still goes there.

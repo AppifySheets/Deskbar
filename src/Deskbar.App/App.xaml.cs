@@ -3663,7 +3663,10 @@ public partial class App : Application
             // limit, not under "Waiting for a slot" (CommentWaker.ReportHeld, TaskService.WakeHeldByUsage).
             messagesHeldByUsage: claudeSessions.MessagesHeldByUsage,
             // Task e139c2a4: a ticked comment or a "Stop and send" press first presses Esc and types, keeping the session.
-            escapeForComment: claudeSessions.EscapeForComment)
+            escapeForComment: claudeSessions.EscapeForComment,
+            // Deskbar task 7e9980b9: after an account switch the tasks the old account's reserve stopped carry on past a full
+            // pace, up to claude-max-sessions.
+            carriesPastPace: claudeSessions.CarriesPastPace)
         {
             // Deskbar-reports #32: while a session of the task waits on a question at its start (the project's MCP servers to
             // approve, say), a comment starts and resumes nothing there and the thread says so once (WakePlan.WaitsAtStart).

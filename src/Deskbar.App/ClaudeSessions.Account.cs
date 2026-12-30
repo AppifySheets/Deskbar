@@ -38,6 +38,8 @@ namespace Deskbar.App;
 //   * every session's prompt cache counts as cold from the switch on (task f6fc30fc, CacheSince): a cache belongs to one
 //     account. Keep-warm drops its plans and judges again at once, leaving out every session whose last call came before
 //     the switch; a wake of a big one is compacted first (ResumeCompaction.VerdictOf); the reload estimate prices it cold.
+//   * the tasks the usage reserve stopped under the old account carry on without waiting for the pace's slots (Deskbar task
+//     7e9980b9, NoteStoppedByOldAccount in ClaudeSessions.ReserveStop.cs).
 // The probe's answer still counts as proof that the usage limit is gone when a session waits for one (limitWait in
 // ReadUsageIfDue): switching to an account with room is exactly what lifts a limit stop.
 //
@@ -128,6 +130,7 @@ public sealed partial class ClaudeSessions
         accountGeneration++;
         var at = seenAt ?? scheduler.Now;
         manager.ForgetUsage(account, at);
+        NoteStoppedByOldAccount();
         // The kept plans were judged under the old account (task f6fc30fc): none goes, and the next poll's scan judges every
         // candidate again with CacheSince, which leaves out each one last called before the switch.
         keepWarmPlans = [];

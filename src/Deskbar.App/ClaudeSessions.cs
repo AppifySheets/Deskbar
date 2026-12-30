@@ -2224,6 +2224,8 @@ public sealed partial class ClaudeSessions : IDisposable
         ledger = ledger.Record(session.Id, at);
         wakingNow = wakingNow.Add(session.Id);
         Woke(session.Id);
+        // A carry-on that skips the pace after an account switch counts its cold reload (ClaudeSessions.Reloads.cs, header).
+        if (reason == WakeReason.ReserveResume && stoppedByOldAccount.Contains(taskId)) Admit(session.Id, taskId, at);
         // The turns the Stop button ended (task e58a63c4), read here on `scheduler` where the board is (CutOff).
         var stoppedTurns = StoppedTurns();
         // Taken on `scheduler` for the verdict off it (task f6fc30fc: a call before an account switch is cold).

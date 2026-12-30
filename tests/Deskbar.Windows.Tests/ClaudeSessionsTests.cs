@@ -2727,6 +2727,59 @@ public partial class ClaudeSessionsTests
         Assert.Equal(touched, rig.Task(told.TaskId).UpdatedAt);
     }
 
+    // Deskbar-reports #215 (2026-12-30): the week reserve stopped four sessions, the user switched to an account at 0%, and
+    // the pace then let their carry-ons out one at a time over 16 minutes. After a switch the tasks stopped until then
+    // carry on past the pace, up to claude-max-sessions; without one, or for a task stopped by nothing, they do not.
+    [Fact]
+    public void After_an_account_switch_the_tasks_the_reserve_stopped_carry_on_past_the_pace()
+    {
+        using var rig = new Rig();
+        Assert.True(rig.Manager.SetClaudeMaxSessions(1).IsSuccess);
+        SignIn(rig, "old");
+        var stopped = rig.Dead("Stopped at the reserve", cutOff: false);
+        Assert.True(rig.Tasks.SetStatusLine(stopped.TaskId, ReserveStop.Line + "Thu 06:00").IsSuccess);
+        var told = rig.Dead("Told to carry on", cutOff: false);
+        Assert.True(rig.Tasks.SetStatusLine(told.TaskId, ReserveStop.CarryOnLine).IsSuccess);
+        var other = rig.Dead("Own line", cutOff: false);
+        Assert.True(rig.Tasks.SetStatusLine(other.TaskId, "watching CI").IsSuccess);
+        var sessions = rig.Begin();
+        sessions.AccountMayHaveChanged(force: true);
+        Assert.False(sessions.CarriesPastPace(stopped.TaskId));
+
+        SignIn(rig, "new");
+        sessions.AccountMayHaveChanged(force: true);
+        // Not before the new account's window is read: it could be inside its own reserve.
+        Assert.False(sessions.CarriesPastPace(stopped.TaskId));
+        rig.Manager.RecordUsage(new UsageReading(new UsageWindow(0, rig.Clock.Now + TimeSpan.FromHours(5), "allowed", rig.Clock.Now), null));
+
+        Assert.True(sessions.CarriesPastPace(stopped.TaskId));
+        Assert.True(sessions.CarriesPastPace(told.TaskId));
+        Assert.False(sessions.CarriesPastPace(other.TaskId));
+
+        // The setting's ceiling still holds them: one session runs, and one is all it allows.
+        var busy = rig.Running("Busy");
+        rig.Cli.Busy.Add(busy.SessionId);
+        rig.Run(ClaudeSessions.Poll + Seconds(1));
+        Assert.False(sessions.CarriesPastPace(told.TaskId));
+
+        // Its session wrote its own line again: the carry-on arrived, so the task has nothing more owed.
+        Assert.True(rig.Tasks.SetStatusLine(told.TaskId, "building").IsSuccess);
+        rig.Cli.Busy.Remove(busy.SessionId);
+        rig.Tasks.TurnEnded(busy.SessionId);
+        rig.Run(ClaudeSessions.Poll + Seconds(1));
+        Assert.False(sessions.CarriesPastPace(told.TaskId));
+        // The other one is still owed its carry-on, so it was not the ceiling that answered.
+        Assert.True(sessions.CarriesPastPace(stopped.TaskId));
+    }
+
+    // Signs Claude Code in to a made-up account: the credentials file ClaudeSessions tells accounts apart by.
+    static void SignIn(Rig rig, string account)
+    {
+        Directory.CreateDirectory(rig.Home);
+        File.WriteAllText(Path.Combine(rig.Home, ".credentials.json"),
+            "{\"claudeAiOauth\":{\"refreshToken\":\"r\",\"accountUuid\":\"" + account + "\",\"organizationUuid\":\"org\"}}");
+    }
+
     // C3: a start nobody clicked for (a subtask's own session, a recurring run, `task start` through the pipe) waits for a
     // free slot, its task's status line says so, and it goes once a slot frees. The user's own click goes at once.
     [Fact]

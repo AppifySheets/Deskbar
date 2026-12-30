@@ -116,7 +116,15 @@ sealed class CommentWaker : IDisposable
     // pace, the machine-busy hold or the 85% reserve say, read when each one goes. priorityRuns (ClaudeSessions.PriorityRuns)
     // already says no under his own hold, a lost login and the last 5% of either usage window; his hold is checked here
     // again on its own road, and Claude's own limit keeps sending the message to the inbox (heldByLimit), as for any task.
-    bool SkipsPace(Delivery delivery) => delivery.PastPace || delivery.PastFullPace && !paceStopped() || priorityRuns(delivery.TaskId);
+    // A CARRY-ON THE OLD ACCOUNT'S LIMITS OWE goes past a full pace too (Deskbar task 7e9980b9, ClaudeSessions.CarriesPastPace,
+    // which has the why). Read when it goes, not set on the nudge, so a carry-on already waiting here when the user
+    // switches accounts goes as well, and each one counts the sessions the ones before it woke.
+    bool SkipsPace(Delivery delivery) =>
+        delivery.PastPace
+        || (delivery.PastFullPace || delivery.Reason == WakeReason.ReserveResume && carriesPastPace(delivery.TaskId)) && !paceStopped()
+        || priorityRuns(delivery.TaskId);
+    // Whether a task's reserve carry-on skips a full pace now (above). None, no task's does.
+    readonly Func<Guid, bool> carriesPastPace;
     // Whether a task is a priority task Deskbar may wake now (above). None, no task is.
     readonly Func<Guid, bool> priorityRuns;
 
@@ -457,8 +465,11 @@ sealed class CommentWaker : IDisposable
         Func<string, bool>? cardHeld = null, Func<string, DateTimeOffset, bool>? answeredOnCardSince = null,
         Func<bool>? inReserve = null, Func<Guid, bool>? priorityRuns = null, Func<string, Maybe<string>>? coldWakeHeld = null,
         PendingNudges? pendingNudges = null, Func<Maybe<string>>? messagesHeldByUsage = null,
-        Func<Guid, TaskSession, string, Task<Result<(IClaudeKeyboard Keys, bool StoppedTurn)>>>? escapeForComment = null)
+        Func<Guid, TaskSession, string, Task<Result<(IClaudeKeyboard Keys, bool StoppedTurn)>>>? escapeForComment = null,
+        Func<Guid, bool>? carriesPastPace = null)
     {
+        // Deskbar task 7e9980b9 (SkipsPace). None: every reserve carry-on waits for a slot under the pace.
+        this.carriesPastPace = carriesPastPace ?? (_ => false);
         // Deskbar task e139c2a4 (the real Esc in STOP AND SEND). None: every ticked comment takes `claude stop`.
         this.escapeForComment = escapeForComment;
         // Deskbar task a70d8864 (ReportHeld). None: the usage never holds the messages, so every held one waits for a slot.
@@ -2648,7 +2659,9 @@ sealed class CommentWaker : IDisposable
         // cold then if its plan wakes a cold session, with the right words in the usage log (review of the branch).
         var coldHeld = held.Where(h => h.ColdReason is not null && HeldCold(h, ChosenSession(h.TaskId)).HasValue).ToList();
         // A rebase nudge or a red main's owner news (PastFullPace) skips the pace but not the line: one held cold goes with intoTurn below, or waits.
-        var relays = held.Where(h => SkipsPace(h) && !heldByYou(h.TaskId) && !coldHeld.Contains(h)).ToList();
+        // In the keeper's order: carry-ons after an account switch (carriesPastPace) can be more than the ceiling has room for.
+        var relays = SessionKeeper.QueueOrder(held.Where(h => SkipsPace(h) && !heldByYou(h.TaskId) && !coldHeld.Contains(h)).OrderBy(h => h.HeldAs),
+            h => tasks.Board.Tasks.TryFirst(t => t.Id == h.TaskId)).ToList();
         // INTO A TURN ALREADY RUNNING (Deskbar-reports #20, 2026-12-03). A message held while its session was idle stayed
         // held after the user's comments woke that session: two watch nudges waited behind a pace of 0 while the very
         // session they were for worked. A session in a turn reads its inbox at that turn's Stop, inside a turn the cap
