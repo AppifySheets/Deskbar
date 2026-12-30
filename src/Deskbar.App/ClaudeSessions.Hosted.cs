@@ -67,7 +67,11 @@ public sealed partial class ClaudeSessions
     /// the caller reads the list again; one that failed or timed out ran too, and never stops the resume. The session does
     /// not run now. <paramref name="reason"/> is the comment's, for the wake ledger. Called on the UI thread; completes there.
     /// </summary>
-    public Task<bool> CompactHosted(TaskSession session, Maybe<Guid> taskId, WakeReason reason)
+    public async Task<bool> CompactHosted(TaskSession session, Maybe<Guid> taskId, WakeReason reason) =>
+        (await CompactUnlessClosing(session, taskId, reason)).GetValueOrDefault(false);
+
+    // CompactHosted's run, with none when Deskbar closed during it: its `claude` may then still be writing the transcript.
+    Task<Maybe<bool>> CompactUnlessClosing(TaskSession session, Maybe<Guid> taskId, WakeReason reason)
     {
         var at = scheduler.Now;
         // Taken here, on the UI thread, for the verdict off it. This PC's account is the one a hosted session runs on.
@@ -75,10 +79,25 @@ public sealed partial class ClaudeSessions
         return OffThread(() => Compact(session, at, cacheSince, new WakeEntry(at, session.Id, taskId, reason)))
             .Catch((Exception e) => Observable.Return(new Compaction(true, Maybe<(long, long)>.None, $"was not compacted before its resume: {e.Message}")))
             .Do(compaction => { if (compaction.Ran) trace?.Invoke($"claude sessions: hosted {session.Id} {compaction.Trace}"); })
-            .Select(compaction => compaction.Ran)
+            .Select(compaction => Maybe.From(compaction.Ran))
             .TakeUntil(stopping)
-            .DefaultIfEmpty(false)
+            .DefaultIfEmpty(Maybe<bool>.None)
             .ToTask();
+    }
+
+    /// <summary>
+    /// Compacts a session just moved to this PC, before RemoteHosting resumes it in <paramref name="folder"/> (Deskbar task
+    /// 7fa337d4): CompactHosted, on the transcript the move put there. A session that ran on this PC before may have an
+    /// older copy remembered in another folder (TranscriptOf), so the new one is remembered first, or the verdict would
+    /// judge the old conversation. Answers whether a compaction ran, or a failure when Deskbar closed during it, after which
+    /// the session must not be resumed. Called on the UI thread; completes there.
+    /// </summary>
+    // QueuedStart: the server cannot tell his "Restart on" from a move Deskbar made, and nobody clicked on this PC.
+    public async Task<Result<bool>> CompactMoved(Guid taskId, string sessionId, string folder)
+    {
+        var session = new TaskSession(sessionId, folder, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None);
+        HostedPath(sessionId, folder).Tap(path => { Found(session, path); });
+        return (await CompactUnlessClosing(session, taskId, WakeReason.QueuedStart)).ToResult(HostedBook.RestartedMidStart);
     }
 
     Maybe<IReadOnlyList<string>> HostedTail(string sessionId, string folder) => HostedPath(sessionId, folder).Map(ReadTail);

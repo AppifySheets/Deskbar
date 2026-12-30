@@ -138,8 +138,12 @@ public sealed class RemoteHosting : IDisposable
         Func<string, Maybe<HostedOutcome>>? outcomeOf = null, Func<string, Maybe<DateTimeOffset>>? jobBegan = null,
         Func<string, bool>? unread = null, string? picturesFolder = null,
         Action<IReadOnlyCollection<string>>? approveMoves = null, Func<IReadOnlyList<string>>? logins = null,
-        Action<WakeEntry>? recordWake = null, string? trustFile = null)
+        Action<WakeEntry>? recordWake = null, string? trustFile = null,
+        Func<Guid, string, string, Task<Result<bool>>>? compactMoved = null)
     {
+        // Deskbar task 7fa337d4: compacts a big session that arrived cold, by its task, session id and folder here, before
+        // its resume (Run). Answers whether a compaction ran, or a failure when Deskbar closed during it. None by default (a rig, the Linux host): it resumes as it came.
+        this.compactMoved = compactMoved;
         // Claude Code's own .claude.json, where a folder's trust is written; a test names a file of its own.
         this.trustFile = trustFile ?? ClaudeTrustFile.DefaultPath;
         // Report Deskbar-reports #166: the wake a hosted session's Stop nudge starts, recorded in this PC's ledger, where the
@@ -1378,7 +1382,29 @@ public sealed class RemoteHosting : IDisposable
         // smallest window is left for another write of .claude.json to put an older copy back; the logins are also kept
         // there, so every later list and switch on this PC writes them again (review of this change, finding 2). Never
         // fails the start: a failure is traced inside, and costs only the picker.
-        if (start.Logins.Count > 0) approveMoves?.Invoke(start.Logins);
+        ApproveMoves(start);
+
+        // A BIG SESSION THAT ARRIVED COLD IS COMPACTED BEFORE ITS RESUME (Deskbar task 7fa337d4). On 2026-12-29 session
+        // 72d2d77c moved to IT-PC094 17 days after its last call, and its first call there wrote 289K tokens to the cache.
+        // Here rather than on the machine it left, so a move from another server is covered too. The rule is the one every
+        // other wake follows (ResumeCompaction): THE MOVE ITSELF DOES NOT COOL A SESSION. In 19 moves less than an hour
+        // after the last call (transcripts on IT-PC094, 2026-12-30) the first call on the new machine read the whole old
+        // prompt from the cache, so a warm session is left alone, whatever its size. (Between two Claude accounts the cache does
+        // not carry over; which login the client last used is not known here, so such a session may still resume whole.)
+        // After the approval, since the compaction loads the conversation as this PC's account; before the launch window,
+        // since the hooks of a `claude -p` run are nobody's (ClaudeHookEvent.Headless). It may take minutes, so the start
+        // must still be wanted after it, and the approval is written again: the compaction's own claude, or another
+        // session, may have saved an older .claude.json meanwhile. A compaction that failed costs nothing: the resume goes.
+        // Cut short by Deskbar closing, its `claude` may still write the transcript, so nothing is resumed: the refusal is the
+        // "not now" of a restart mid-start, and the client sends the start again.
+        if (start.Resume is { } moved && compactMoved is { } compact)
+        {
+            var compacted = await compact(start.TaskId, moved, folder.Value).ConfigureAwait(false);
+            if (compacted.IsFailure) return Result.Failure<Ran>(compacted.Error);
+            if (!StillAttempting(start.TaskId, attempt))
+                return Result.Failure<Ran>("The start was given up while its conversation was being compacted.");
+            if (compacted.Value) ApproveMoves(start);
+        }
 
         lock (gate) launching = launching.SetItem(start.TaskId, folder.Value);
         try
@@ -1436,6 +1462,11 @@ public sealed class RemoteHosting : IDisposable
                 if (!launching.Values.Any(f => paths.Same(f, folder.Value))) calls.Unconfirmed(folder.Value);
             }
         }
+    }
+
+    void ApproveMoves(StartHosted start)
+    {
+        if (start.Logins.Count > 0) approveMoves?.Invoke(start.Logins);
     }
 
     // The clone made or brought up to date, and for a branch its worktree; the folder to start in. Under the repo's lock.
@@ -1778,6 +1809,7 @@ public sealed class RemoteHosting : IDisposable
     // Whether words wait in a hosted session's inbox here (see the constructor); null when this host has no inbox to look in.
     readonly Func<string, bool>? unread;
     readonly Action<IReadOnlyCollection<string>>? approveMoves;
+    readonly Func<Guid, string, string, Task<Result<bool>>>? compactMoved;
     readonly Func<IReadOnlyList<string>>? logins;
 
     // The logins last read for the rows, and when (Environment.TickCount64). The rows go after every poll, and a read opens
@@ -1877,13 +1909,19 @@ public sealed class RemoteHosting : IDisposable
         : sessionId is { Length: >= 8 } id ? id[..8]
         : null;
 
-    // Applies f to the task's record while it is still this starting attempt; whether it did.
+    /// <summary>Whether a start for the client is being prepared or launched here now (App's restart holds).</summary>
+    public bool StartsUnderWay
+    {
+        get { lock (gate) return book.Sessions.Any(s => s.State == HostedState.Starting); }
+    }
+
     // Whether the record still says this attempt is starting: nothing gave it up or replaced it meanwhile. Reads only.
     bool StillAttempting(Guid taskId, DateTimeOffset attempt)
     {
         lock (gate) return book.Of(taskId).Map(s => s.State == HostedState.Starting && s.Since == attempt).GetValueOrDefault(false);
     }
 
+    // Applies f to the task's record while it is still this starting attempt; whether it did.
     bool Attempt(Guid taskId, DateTimeOffset attempt, Func<HostedSession, HostedSession> f)
     {
         lock (gate)

@@ -299,4 +299,43 @@ public partial class ClaudeSessionsTests
         }
         Assert.Single(rig.Cli.Compactions);
     }
+
+    // A session moved to this server (Deskbar task 7fa337d4) goes by the same rule: cold and big it is compacted before its
+    // resume; warm it is not, since its cache survives the move.
+    [Theory]
+    [InlineData(200_000, 102, true)]
+    [InlineData(200_000, 10, false)]
+    [InlineData(100_000, 102, false)]
+    public async Task A_moved_session_is_compacted_only_when_big_and_cold(long prompt, int idleMinutes, bool compacts)
+    {
+        using var rig = new Rig();
+        var id = Guid.NewGuid().ToString();
+        BigTranscript(rig, id, prompt, Origin - TimeSpan.FromMinutes(idleMinutes), cutOff: false);
+
+        var ran = await Finish(rig, rig.Begin().CompactMoved(Guid.NewGuid(), id, HostedFolder));
+
+        Assert.Equal(compacts, ran.Value);
+        Assert.Equal(compacts ? 1 : 0, rig.Cli.Compactions.Count);
+        Assert.Empty(rig.Cli.Resumes);
+    }
+
+    // It ran on this server before, in another folder, and its old copy's place is remembered: the copy the move just
+    // brought is the one judged.
+    [Fact]
+    public async Task A_moved_session_is_judged_by_the_transcript_the_move_brought()
+    {
+        using var rig = new Rig();
+        var id = Guid.NewGuid().ToString();
+        const string before = @"E:\repos\Before";
+        var old = ClaudeTranscript.PathOf(rig.Home, before, id);
+        Directory.CreateDirectory(Path.GetDirectoryName(old)!);
+        File.WriteAllText(old, """{"type":"user","message":{"role":"user","content":"start"}}""");
+        var sessions = rig.Begin();
+        Assert.Equal(old, sessions.TranscriptOf(new TaskSession(id, before, DateTimeOffset.MinValue, Maybe<DateTimeOffset>.None)).Value);
+        BigTranscript(rig, id, 200_000, Origin - TimeSpan.FromMinutes(102), cutOff: false);
+
+        Assert.True((await Finish(rig, sessions.CompactMoved(Guid.NewGuid(), id, HostedFolder))).Value);
+
+        Assert.Equal(HostedFolder, Assert.Single(rig.Cli.Compactions).Folder);
+    }
 }

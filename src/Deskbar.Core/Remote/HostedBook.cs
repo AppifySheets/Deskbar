@@ -279,11 +279,14 @@ public sealed record HostedBook(ValueList<HostedSession> Sessions)
             .ToValueList());
     }
 
+    /// <summary>Why a start this PC's Deskbar closed in the middle of is refused; the client reads it as "not now" (StartRefusals).</summary>
+    public const string RestartedMidStart = "Deskbar restarted on the server during the start.";
+
     // After a restart of Deskbar on this PC: a start that was in flight died with it, so it is refused at once instead of
     // waiting out StartLimit; the client's re-send starts it again.
     public HostedBook Restarted(DateTimeOffset now) =>
         new(Sessions.Select(s => s.State == HostedState.Starting
-            ? s with { State = HostedState.Refused, Problem = "Deskbar restarted on the server during the start.", Since = now }
+            ? s with { State = HostedState.Refused, Problem = RestartedMidStart, Since = now }
             : s).ToValueList());
 
     // What the client is sent after every poll.
