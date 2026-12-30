@@ -115,6 +115,39 @@ public class KeepWarmEvidenceTests
         Assert.Contains("subagents", Judged([Prompt(T), Reply(T.AddMinutes(1)), Launch(T.AddMinutes(2), "a1"), marker], [id]).Error);
     }
 
+    // Deskbar-reports #212: a resume of a session whose last entry has no reply first writes this entry, then the message it
+    // was resumed with. Cut from a held session's transcript of 2026-12-15 (CLI 2.1.348) to the fields read.
+    static string ResumeFiller(DateTimeOffset at, string stop = "stop_sequence") =>
+        "{\"type\":\"assistant\",\"isSidechain\":false,\"uuid\":\"f" + at.Ticks + "\",\"timestamp\":\"" + Stamp(at)
+        + "\",\"message\":{\"model\":\"<synthetic>\",\"role\":\"assistant\",\"stop_reason\":\"" + stop + "\",\"stop_sequence\":\"\",\"content\":"
+        + "[{\"type\":\"text\",\"text\":\"No response requested.\"}]},\"isApiErrorMessage\":false}";
+
+    // The held session's own sequence: the stop's marker, the ping's resume (filler, ping, OK), then the next scan.
+    [Theory]
+    [InlineData("[Request interrupted by user for tool use]")]
+    [InlineData("a prompt `claude stop` ended before its reply")]
+    public void A_held_session_is_warmed_again_after_its_first_round(string last)
+    {
+        string[] stopped = [Prompt(T), Reply(T.AddMinutes(1)), Prompt(T.AddMinutes(2), last)];
+        string[] warmed = [.. stopped, ResumeFiller(T.AddMinutes(20)), Prompt(T.AddMinutes(20), Round), Reply(T.AddMinutes(20), "OK")];
+        var id = ClaudeTranscript.LastTurnId(stopped).Value;
+
+        Assert.Equal(id, ClaudeTranscript.LastTurnId(warmed).Value);
+        Assert.True(Judged(warmed, [id]).IsSuccess);
+        // One the user stopped or a crash cut off still gets no round.
+        Assert.True(Judged(warmed, NoStops).IsFailure);
+    }
+
+    // The filler answers nothing, so what stood before it decides. The same words with end_turn close a turn that ran.
+    [Fact]
+    public void A_resumes_filler_is_no_turn_of_its_own()
+    {
+        Assert.True(ClaudeTranscript.WasCutOff([Prompt(T), ResumeFiller(T.AddMinutes(1))]));
+        Assert.False(ClaudeTranscript.WasCutOff([Prompt(T), Prompt(T, "[Request interrupted by user]"), ResumeFiller(T.AddMinutes(1))]));
+        Assert.True(ClaudeTranscript.LastTurnError([Prompt(T), LimitError(T.AddMinutes(1)), ResumeFiller(T.AddMinutes(2))]).HasValue);
+        Assert.False(ClaudeTranscript.WasCutOff([Prompt(T), ResumeFiller(T.AddMinutes(1), stop: "end_turn")]));
+    }
+
     [Fact]
     public void A_session_whose_turn_ended_with_subagents_out_gets_no_round_until_a_turn_ends_with_none()
     {
