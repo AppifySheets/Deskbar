@@ -74,6 +74,7 @@ public static class ClaudeTranscript
     //     they are skipped too: the turn before them decides. A skill invoked as a slash command (/summary) also
     //     starts with <command-message>/<command-name>, and one cut off before its reply is then read as finished;
     //     that errs toward not continuing, the safe side.
+    // Nor is the assistant entry a resume writes before its own message a reply (IsResumeFiller): it is skipped too.
     public static bool WasCutOff(IEnumerable<string> jsonLines) =>
         LastEntry(jsonLines) is { } last && !last.Finished;
 
@@ -338,6 +339,8 @@ public static class ClaudeTranscript
                 ApiError = StringOf(root, "apiError") ?? "",
                 Text = TextOfAssistant(root) ?? "",
             }),
+            // What a resume writes before its message is no turn (IsResumeFiller): the entry before it decides.
+            "assistant" when IsResumeFiller(root) => null,
             "assistant" => new Turn(root.TryGetProperty("message", out var message)
                 && message.ValueKind == JsonValueKind.Object
                 && message.TryGetProperty("stop_reason", out var reason)
@@ -347,6 +350,20 @@ public static class ClaudeTranscript
         };
         return turn is null ? null : turn with { Id = id };
     }
+
+    // THE FILLER A RESUME WRITES (Deskbar-reports #212). When Claude Code resumes a session whose last entry has no reply (a
+    // prompt, a tool's result, an Esc's marker), it first writes an assistant entry "No response requested." of its own
+    // ("<synthetic>", stop_reason "stop_sequence", no API error), then the message it was resumed with. Read as a turn, it
+    // hid the entry before it: after a held session's first keep-warm round, the last turn's id was the filler's and not
+    // the stopped turn's (TaskSession.StoppedTurn), so the session read as cut off and was never warmed again.
+    // Only the stop_sequence form is skipped. Claude Code also ends a turn that did run with the same words and stop_reason
+    // "end_turn", which is a finished turn (all 32 entries on one machine, 2026-12-30, CLI 2.1.337 to 2.1.358: the 14 with
+    // stop_sequence came right after an entry with no reply, the 18 with end_turn at the end of a turn).
+    static bool IsResumeFiller(JsonElement root) =>
+        At(root, "message") is { ValueKind: JsonValueKind.Object } message
+        && StringOf(message, "model") == "<synthetic>"
+        && StringOf(message, "stop_reason") == "stop_sequence"
+        && TextOfAssistant(root) == "No response requested.";
 
     // The openings a local slash command's own entries start with (see WasCutOff). The caveat is normally isMeta, and
     // is listed in case a version writes it without the flag.
