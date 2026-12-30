@@ -114,6 +114,32 @@ public sealed class MemorySnapshotTests
         Assert.Equal((long)(6.8 * Gib) + 7 * Gib, session.Bytes);
     }
 
+    // Deskbar-reports #214: another account's claude processes cannot be read, so they get a line saying so instead of the
+    // table passing over them. Claude Code's daemon and a `claude agents` poll are no session and are never counted.
+    [Fact]
+    public void Claude_processes_no_session_could_be_named_for_are_counted_under_the_table()
+    {
+        var snapshot = Build(
+        [
+            .. Processes.Select(p => p with { WindowsSession = 2 }),
+            P(30, "claude", 0, 1 * Gib) with { WindowsSession = 3 },   // another account's: nothing can be read
+            P(31, "claude", 30, 1 * Gib) with { WindowsSession = 3 },
+            P(32, "node", 31, 1 * Gib) with { WindowsSession = 3 },
+            P(40, "claude", 0, 1 * Gib) with { WindowsSession = 2 },   // its own, with no id anywhere
+            P(50, "claude", 0, 1 * Gib) with { WindowsSession = 2 },   // the daemon
+            P(51, "conhost", 50, 1 * Gib) with { WindowsSession = 2 },
+            P(60, "claude", 0, 1 * Gib) with { WindowsSession = 2 },   // Deskbar's own poll
+        ],
+        pid => pid switch { 40 => "claude.exe", 50 => "claude.exe daemon run --origin transient", 60 => "claude.exe agents --json", _ => CommandLine(pid) });
+
+        Assert.Single(snapshot.Sessions);
+        Assert.Equal([new UnnamedClaudes(3, false, 2, 3 * Gib), new UnnamedClaudes(2, true, 1, 1 * Gib)], snapshot.Unnamed);
+        var text = snapshot.Markdown(TimeZoneInfo.Utc);
+        Assert.Contains("Not in the table: 2 claude.exe in Windows sign-in session 3, 3.0 GB with everything under them. Deskbar could not read", text);
+        Assert.Contains("Not in the table: 1 claude.exe in Windows sign-in session 2, 1.0 GB", text);
+        Assert.DoesNotContain("Not in the table", Build().Markdown(TimeZoneInfo.Utc));
+    }
+
     [Fact]
     public void Process_with_no_claude_ancestor_has_no_owner()
     {

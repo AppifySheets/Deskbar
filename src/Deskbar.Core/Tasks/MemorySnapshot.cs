@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Rehydration;
+using Deskbar.Core.Remote;
 
 namespace Deskbar.Core.Tasks;
 
@@ -105,6 +106,19 @@ public static class ProcessOwners
         board.Tasks.TryFirst(t => t.Sessions.Any(s => s.Id.Equals(sessionId, StringComparison.OrdinalIgnoreCase)
             || s.Id.StartsWith(sessionId, StringComparison.OrdinalIgnoreCase)));
 
+    // The nearest claude at or above a process, whatever it is known to run: what says whose memory it is when Of finds no
+    // session. The same bounded walk as Of.
+    internal static Maybe<ProcessSample> NearestClaude(int processId, IReadOnlyDictionary<int, ProcessSample> byPid)
+    {
+        var at = processId;
+        for (var hop = 0; hop <= MaxHops && byPid.TryGetValue(at, out var process); hop++)
+        {
+            if (IsClaude(process)) return process;
+            at = process.ParentProcessId;
+        }
+        return Maybe<ProcessSample>.None;
+    }
+
     // The process and every descendant, parents before children. Built from the parent links, with a seen set so a loop
     // in the (pid-reuse-prone) list cannot run forever.
     public static IReadOnlyList<int> Tree(int processId, IReadOnlyDictionary<int, ProcessSample> byPid)
@@ -132,6 +146,16 @@ public sealed record ProgramGroup(string Name, int Count, long Bytes, int New, l
 /// <summary>One of the top processes: the sample, its (cut) command line, its owner and whether `memory stop` would accept it.</summary>
 public sealed record SnapshotRow(ProcessSample Process, string CommandLine, Maybe<ClaudeOwner> Owner, Result Stoppable);
 
+/// <summary>
+/// Running claude processes no session could be named for, of one Windows sign-in session: how many, and the private memory
+/// of them and what runs under them. Readable is whether their command lines could be read.
+/// </summary>
+// WHY (Deskbar-reports #214). On a PC two people are signed in to, one person's Deskbar listed only its investigator's own
+// session while 60 claude processes ran: they were the other person's. Windows gives an account neither the command line nor
+// the session files of another account's processes, so their sessions can never have rows, and a table that said nothing
+// read as "the others are not running".
+public sealed record UnnamedClaudes(int WindowsSession, bool Readable, int Count, long Bytes);
+
 /// <summary>The snapshot (see the file header). Groups are per program, Top per process, Sessions per Claude session.</summary>
 public sealed record MemorySnapshot(
     DateTimeOffset At,
@@ -144,6 +168,9 @@ public sealed record MemorySnapshot(
 {
     /// <summary>The PC's memory beyond the percentage: available, commit charge, Windows' low-memory signals (SystemMemory.cs).</summary>
     public MemoryState State { get; init; } = MemoryState.Unknown;
+
+    /// <summary>The claude processes missing from Sessions because nothing named their session (UnnamedClaudes).</summary>
+    public IReadOnlyList<UnnamedClaudes> Unnamed { get; init; } = [];
 
     const double GiB = 1024d * 1024 * 1024;
 
@@ -182,6 +209,14 @@ public sealed record MemorySnapshot(
     static string NewText(ProgramGroup group) =>
         group.New == 0 ? "none" : $"{group.New} new, {Gb(group.NewBytes)}, by {group.NewStartedBy}";
 
+    // Why these claude processes have no row, and who can say more. The sign-in session's number is the ID `quser` lists.
+    static string UnnamedText(UnnamedClaudes unnamed) =>
+        $"Not in the table: {unnamed.Count} claude.exe in Windows sign-in session {unnamed.WindowsSession}, {Gb(unnamed.Bytes)} with everything under them. "
+        + (unnamed.Readable
+            ? "Neither their command lines nor Claude Code's session files name a session."
+            : "Deskbar could not read their command lines, which Windows keeps from other accounts, so it cannot tell which sessions they run. "
+              + "One session is often two or more of them. If another person is signed in there, only they can see and close them.");
+
     static string Program(string name) => name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name : name + ".exe";
 
     /// <summary>The snapshot as the Markdown Deskbar writes on the task: a heading line and three small tables.</summary>
@@ -217,6 +252,7 @@ public sealed record MemorySnapshot(
         text.AppendLine("| Claude session | Everything under it |");
         text.AppendLine("|---|---|");
         Sessions.ToList().ForEach(s => text.AppendLine($"| {Cell(OwnerText(s.Owner))} | {Gb(s.Bytes)} |"));
+        Unnamed.ToList().ForEach(u => text.AppendLine().AppendLine(UnnamedText(u)));
         return text.ToString();
     }
 
@@ -270,14 +306,28 @@ public static class MemorySnapshots
         // The pty host and the session under it name the same session, the host by its first 8 characters and the session
         // by its full id, so they are one key (the first 8 characters) and the full-id owner is the one shown. Every live
         // session gets its row: a table cut to the largest five read as "the others are not running" (reports #186, #187).
-        var sessions = processes
-            .Select(p => (p.PrivateBytes, Owner: OwnerOf(p)))
+        var owned = processes.Select(p => (Process: p, p.PrivateBytes, Owner: OwnerOf(p))).ToArray();
+        var sessions = owned
             .Where(x => x.Owner.HasValue)
             .GroupBy(x => x.Owner.Value.SessionId.ToLowerInvariant()[..Math.Min(8, x.Owner.Value.SessionId.Length)])
             .Select(g => (Owner: g.Select(x => x.Owner.Value).MaxBy(o => o.SessionId.Length)!, Bytes: g.Sum(x => x.PrivateBytes)))
             .OrderByDescending(s => s.Bytes).ToArray();
 
-        return new MemorySnapshot(at, memoryPercent, totalGb, average, groups, top, sessions) { State = state ?? MemoryState.Unknown };
+        // What no session owns but a claude is above: that claude's session is running, it only could not be named. Claude
+        // Code's own processes that hold no session (the daemon, a `claude agents` poll) are left out where the command line
+        // tells. A claude with an owner is never counted, even when the hop limit ended the walk of something far below it.
+        var unnamed = owned
+            .Where(x => x.Owner.HasNoValue)
+            .Select(x => (x.Process, Claude: ProcessOwners.NearestClaude(x.Process.ProcessId, byPid)))
+            .Where(x => x.Claude.HasValue && OwnerOf(x.Claude.Value).HasNoValue)
+            .Select(x => (x.Process, Claude: x.Claude.Value, Line: commandLineOf(x.Claude.Value.ProcessId)))
+            .Where(x => x.Line.Map(ClaudeProcesses.IsSession).GetValueOrDefault(true))
+            .GroupBy(x => (x.Claude.WindowsSession, Readable: x.Line.HasValue))
+            .Select(g => new UnnamedClaudes(g.Key.WindowsSession, g.Key.Readable,
+                g.Select(x => x.Claude.ProcessId).Distinct().Count(), g.Sum(x => x.Process.PrivateBytes)))
+            .OrderByDescending(u => u.Bytes).ToArray();
+
+        return new MemorySnapshot(at, memoryPercent, totalGb, average, groups, top, sessions) { State = state ?? MemoryState.Unknown, Unnamed = unnamed };
     }
 
     static string ProgramOf(string name) => name.Replace(".exe", "", StringComparison.OrdinalIgnoreCase) + ".exe";
