@@ -21,7 +21,8 @@ namespace Deskbar.App;
 //     leaves the session alone (LeftForReserve) and keep-warm counts it as held work, so its cache is kept warm within
 //     keep-warm's own budget and rules. On failure the trace says so and the next poll tries again.
 //   * CarryOn: a watch nudge with WakeReason.ReserveResume. It is Deskbar's own delivery, so the pace holds it in
-//     CommentWaker until a slot is free (usage pacing step 3). The line becomes ReserveStop.CarryOnLine.
+//     CommentWaker until a slot is free (usage pacing step 3), except after an account switch (STOPPED FOR AN ACCOUNT NO
+//     LONGER SIGNED IN, below). The line becomes ReserveStop.CarryOnLine.
 //   * ClearLine: the line is taken back, so the session's own status line shows again.
 //
 // `reserveStopping` keeps a session out of the plan while its stop is in flight, and `reserveStopped` for StoppedGrace
@@ -39,6 +40,44 @@ public sealed partial class ClaudeSessions
     // When this run of Deskbar first saw the window inside the reserve, and the reset of the window it belongs to; null
     // before that and once that window has reset (see ReserveStopTick).
     (DateTimeOffset Since, DateTimeOffset Until)? reserveSince;
+
+    // STOPPED FOR AN ACCOUNT NO LONGER SIGNED IN (Deskbar task 7e9980b9, Deskbar-reports #215). On 2026-12-30 at 01:10:12 the
+    // week reserve stopped the four sessions that were running; 21 seconds later the user switched to an account at 0%.
+    // Their carry-ons then went through the usage pace, which gave the empty window 2 sessions and soon 1 (an even sum
+    // over five hours, at a rate it had yet to learn), so two of them waited 13 and 16 minutes behind the others. The
+    // user's words: "tasks are being held after a fresh claude limit, after i changed the subscription".
+    //
+    // The pace decides who may START next and by design never cuts a running turn short; these turns were cut only because
+    // the old account ran low. So after a switch the tasks stopped until then get their carry-ons without waiting for the
+    // pace's slots (CommentWaker.SkipsPace asks CarriesPastPace). What still holds one: a pace of 0 (the new account's own
+    // reserve, the usage alarm's hold, the busy machine), the user's own hold, the cold-wake line, and the setting's
+    // ceiling, so a long list of stopped tasks comes back as slots under claude-max-sessions free up.
+    //
+    // By task id, in memory only: after a restart in between, the carry-ons go at the pace's speed as they did before.
+    ImmutableHashSet<Guid> stoppedByOldAccount = ImmutableHashSet<Guid>.Empty;
+
+    // Whether a task waits on the reserve stop's record: stopped, or told to carry on and not yet seen working.
+    static bool AwaitsCarryOn(TaskItem task) =>
+        ReserveStop.StoppedForLimits(task.StatusLine) || task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal);
+
+    // The account changed (AccountSwitched): every task stopped for the limits until now was stopped for the old one. One
+    // whose stop is still running has no line yet; StopAndMark adds it when the stop lands.
+    void NoteStoppedByOldAccount() =>
+        stoppedByOldAccount = tasks.Board.Tasks.Where(task => task.IsOpen && AwaitsCarryOn(task)).Select(task => task.Id).ToImmutableHashSet();
+
+    /// <summary>
+    /// Whether the task's reserve carry-on goes without waiting for a slot under the usage pace: the limits of an account no
+    /// longer signed in stopped it, and fewer sessions run than the setting allows (claude-max-sessions). The caller still
+    /// asks whether the pace is 0 (StopsAutomaticWork). Called on the UI thread.
+    /// </summary>
+    // Only once the new account's five-hour window has been read: the switch dropped the old reading, and until the probe
+    // answers nobody knows whether the new account is inside its own reserve. Nor while the pace climbs back out of a busy
+    // spell: that climb is about the machine, which an account switch does nothing for.
+    public bool CarriesPastPace(Guid taskId) =>
+        stoppedByOldAccount.Contains(taskId)
+        && manager.State.Usage?.FiveHour is not null
+        && !UsagePace.ClimbsBackAfterBusy(CurrentPace())
+        && Running() < manager.State.ClaudeMaxSessionsInEffect;
 
     void ReserveStopTick(IReadOnlyCollection<ClaudeAgent> listed, DateTimeOffset now)
     {
@@ -114,6 +153,9 @@ public sealed partial class ClaudeSessions
             .ToList()
             .ForEach(step => TakeReserveStep(step, listed,
                 priorityTasks.Contains(step.TaskId) && inPriorityReserve ? priority : reserve.GetValueOrDefault(decision), usage, now));
+        // A task that works again, rests or closed no longer waits for the carry-on the old account's stop owed it.
+        if (!stoppedByOldAccount.IsEmpty)
+            stoppedByOldAccount = stoppedByOldAccount.Intersect(tasks.Board.Tasks.Where(task => task.IsOpen && AwaitsCarryOn(task)).Select(task => task.Id));
         // A session whose task no longer carries the carry-on line is forgotten.
         carriedOn = carriedOn
             .Where(pair => tasks.Board.Tasks.Any(task => task.IsOpen && task.StatusLine.StartsWith(ReserveStop.CarryOnLine, StringComparison.Ordinal)
@@ -191,7 +233,9 @@ public sealed partial class ClaudeSessions
                 if (!again)
                     Say(carryOn.TaskId, byHand
                         ? "The usage limits are back, so the hold lifts and the session is told to carry on as soon as the pace has a slot for it."
-                        : "The usage reserve is over, so it is told to carry on as soon as the pace has a slot for it.");
+                        : CarriesPastPace(carryOn.TaskId)
+                            ? "The Claude account changed and the new one is out of the reserve, so it is told to carry on without waiting for the pace."
+                            : "The usage reserve is over, so it is told to carry on as soon as the pace has a slot for it.");
                 tasks.SetStatusLine(carryOn.TaskId, ReserveStop.CarryOnLine)
                     .TapError(e => trace?.Invoke($"claude sessions: no status line on {carryOn.TaskId}: {e}"));
                 tasks.SendWatchNudge(new WatchNudge(carryOn.TaskId,
@@ -257,6 +301,7 @@ public sealed partial class ClaudeSessions
     // its delivery records his wake, which exempts the session from the stop (ExemptWakeAt).
     async Task StopAndMark(ReserveStep.Stop stop, TaskSession session, string shortId, string note, string line)
     {
+        var generation = accountGeneration;
         var result = await StopForReserve(stop.TaskId, session, shortId);
         reserveStopping = reserveStopping.Remove(stop.SessionId);
         if (result.IsFailure)
@@ -265,6 +310,11 @@ public sealed partial class ClaudeSessions
             return;
         }
         reserveStopped = reserveStopped.SetItem(stop.SessionId, scheduler.Now);
+        // Whose limits stopped it: the old account's when the switch came while `claude stop` ran, the new one's otherwise,
+        // also for a task the old account had stopped before (STOPPED FOR AN ACCOUNT NO LONGER SIGNED IN, above).
+        stoppedByOldAccount = generation == accountGeneration
+            ? stoppedByOldAccount.Remove(stop.TaskId)
+            : stoppedByOldAccount.Add(stop.TaskId);
         tasks.SetStatusLine(stop.TaskId, line)
             .TapError(e => trace?.Invoke($"claude sessions: no status line on {stop.TaskId}: {e}"));
         Say(stop.TaskId, note);

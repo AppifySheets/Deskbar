@@ -27,7 +27,8 @@ namespace Deskbar.Core.Tasks;
 //     held work (while it carries Line).
 //   * AFTER THE RESERVE (the window reset, or the reading fell back under the line), each task still carrying Line gets one
 //     "carry on" message (CarryOnMessage) as a watch nudge. It is Deskbar's own delivery, so the pace holds it until a slot
-//     is free, in the keeper's order: the stopped sessions come back paced, not in one crowd.
+//     is free, in the keeper's order: the stopped sessions come back paced, not in one crowd. After the user switches to
+//     another Claude account they skip a full pace (Deskbar task 7e9980b9, ClaudeSessions.CarriesPastPace has the why).
 //
 // THE STATUS LINE IS THE RECORD. It lives in tasks.json, so a Deskbar restart while sessions are stopped still tells them
 // to carry on afterwards (held deliveries are in memory only). Two lines, two states:
