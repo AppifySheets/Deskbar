@@ -158,13 +158,13 @@ public class ReloadSpreadTests
         Assert.True(ReloadSpread.WaitsUntil(full, ReloadCost.Start, Now).HasNoValue);
     }
 
-    // The 2026-11-29 morning: 21 big Opus resumes went within six minutes. At today's default k ($1.18 a point, measured
-    // after the design's "about seven" was written at about $1.85) a 300K Opus reload is about 2 points, so four go each
-    // quarter hour and the 21 spread over 75 minutes; no 15 minutes ever hold more than the 10 points.
+    // The 2026-11-29 morning: 21 big Opus resumes went within six minutes. At the starting k ($1.90 a point, near the
+    // $1.85 of the design's "about seven") a 300K Opus reload is about 1.3 points, so seven go each quarter hour and
+    // the 21 spread over 30 minutes; no 15 minutes ever hold more than the 10 points.
     [Fact]
     public void Twenty_one_big_resumes_spread_out_and_never_pass_the_share()
     {
-        var cost = ReloadSpread.Of(Maybe.From(Last(600, 300_000)), Now, UsageReckoning.Default);
+        var cost = ReloadSpread.Of(Maybe.From(Last(600, 300_000)), Now, UsageReckoning.Start);
         var issued = Enumerable.Range(0, 21).Aggregate(ImmutableList<AdmittedReload>.Empty, (admitted, i) =>
         {
             var last = admitted.IsEmpty ? Now : admitted[^1].At;
@@ -172,8 +172,8 @@ public class ReloadSpreadTests
             return admitted.Add(new AdmittedReload($"s{i}", TaskA, at, cost.Points));
         });
 
-        Assert.Equal(2.03, cost.Points, 2);
-        Assert.Equal(TimeSpan.FromMinutes(75), issued[^1].At - issued[0].At);
+        Assert.Equal(1.26, cost.Points, 2);
+        Assert.Equal(TimeSpan.FromMinutes(30), issued[^1].At - issued[0].At);
         Assert.All(issued, reload => Assert.True(ReloadSpread.InSpan(issued.Where(r => r.At <= reload.At), reload.At) <= ReloadSpread.Share));
     }
 

@@ -100,7 +100,7 @@ public class UsageReckoningTests
         var ledger = new UsageLedger([Spent(5, 0.005m), Spent(30, 0.005m)]);
 
         Assert.True(UsageReckoning.Learn(readings, ledger).HasNoValue);
-        Assert.Equal(UsageReckoning.Default, UsageReckoning.RateFor(readings, ledger, Maybe<ReckoningRate>.None));
+        Assert.Equal(UsageReckoning.Start, UsageReckoning.RateFor(readings, ledger, Maybe<ReckoningRate>.None));
     }
 
     // At the floor the rate still counts: it only refuses a rate far below anything this machine's own work has taught.
@@ -113,13 +113,13 @@ public class UsageReckoningTests
         Assert.Equal(UsageReckoning.MinRate, UsageReckoning.Learn(readings, ledger).Value.DollarsPerPoint);
     }
 
-    // A state.json from before the floor can hand a too-low rate on as the window before's: the default is used instead.
+    // A state.json from before the floor can hand a too-low rate on as the window before's: the starting rate is used instead.
     [Fact]
-    public void A_too_low_rate_from_the_window_before_gives_way_to_the_default()
+    public void A_too_low_rate_from_the_window_before_gives_way_to_the_starting_rate()
     {
         var before = Maybe.From(new ReckoningRate(0.002m, "learned over 54 min and 8 points"));
 
-        Assert.Equal(UsageReckoning.Default, UsageReckoning.RateFor(Maybe<ReckoningRate>.None, before));
+        Assert.Equal(UsageReckoning.Start, UsageReckoning.RateFor(Maybe<ReckoningRate>.None, before));
     }
 
     // After a reset, a too-low Carried from a state.json written before the floor must not hide a good Before.
@@ -143,13 +143,13 @@ public class UsageReckoningTests
     }
 
     [Fact]
-    public void Without_a_rate_of_its_own_the_window_before_and_then_the_default_are_used()
+    public void Without_a_rate_of_its_own_the_window_before_and_then_the_starting_rate_are_used()
     {
         var readings = new[] { Reading(0, 10) };
         var before = new ReckoningRate(2m, "learned over 60 min and 10 points");
 
         Assert.Equal(new ReckoningRate(2m, "learned in the window before"), UsageReckoning.RateFor(readings, UsageLedger.Empty, before));
-        Assert.Equal(UsageReckoning.Default, UsageReckoning.RateFor(readings, UsageLedger.Empty, Maybe<ReckoningRate>.None));
+        Assert.Equal(UsageReckoning.Start, UsageReckoning.RateFor(readings, UsageLedger.Empty, Maybe<ReckoningRate>.None));
     }
 
     // --- across a restart (ReckoningMemory, Deskbar task 4ac85cbd) ------------------------------------------------------------
@@ -186,6 +186,42 @@ public class UsageReckoningTests
         Assert.Empty(readings);
         Assert.Equal(learned, before.Value);
         Assert.Equal(new ReckoningRate(3.4m, "learned in the window before"), UsageReckoning.RateFor(readings, UsageLedger.Empty, before));
+    }
+
+    // Deskbar task d93834c0: a switch back to an account starts from the rate it taught, not from the default, and from none
+    // of its old readings. An account never seen before still starts with nothing.
+    [Fact]
+    public void An_account_switched_back_to_starts_from_its_own_rate()
+    {
+        var manager = new WorkspaceManager(new FakeDesktops(), new FakeMonitor(), new FakeTitles(), new FakeStore());
+        Assert.True(manager.Start().IsSuccess);
+        var big = new ReckoningRate(4.01m, "learned over 40 min and 9 points");
+        var small = new ReckoningRate(2.10m, "learned over 60 min and 12 points");
+        manager.NoteUsageAccount("big");
+        manager.RecordUsage(new UsageReading(Reading(36, 12), null), UsageReckoning.Remember([Reading(0, 3), Reading(36, 12)], big, Maybe<ReckoningRate>.None));
+
+        manager.ForgetUsage("small", T0.AddMinutes(40), big);
+        Assert.Null(manager.State.Usage);
+        Assert.Null(manager.State.ReckoningMemory);
+
+        manager.ForgetUsage("big", T0.AddMinutes(80), small);
+        var (readings, before) = UsageReckoning.Restore(manager.State.ReckoningMemory, T0.AddMinutes(80));
+        Assert.Empty(readings);
+        Assert.Equal(big, before.Value);
+
+        // Left again before it taught anything new: what is filed for it stays, and the other one's comes back.
+        manager.ForgetUsage("small", T0.AddMinutes(90), Maybe<ReckoningRate>.None);
+        Assert.Equal(small, UsageReckoning.Restore(manager.State.ReckoningMemory, T0.AddMinutes(90)).Before.Value);
+        Assert.Equal(big, manager.State.UsageAccountRates!["big"]);
+    }
+
+    // The reckoning starts an account it knows nothing of at Start; the alarm, whose thresholds were set in Default's points,
+    // goes on counting it at Default.
+    [Fact]
+    public void The_alarm_counts_the_starting_rate_at_the_default()
+    {
+        Assert.Equal(UsageReckoning.Default, UsageReckoning.Counting(UsageReckoning.Start));
+        Assert.Equal(1.90m, UsageReckoning.Counting(UsageReckoning.Start with { Source = "learned over 60 min and 10 points" }).DollarsPerPoint);
     }
 
     [Fact]
@@ -342,11 +378,11 @@ public class UsageReckoningTests
 
         var line = UsageReckoning.TraceLine(reading, earlier, Maybe<ReckoningRate>.None, ledger, estimate, Zone);
 
-        Assert.StartsWith("usage reckoning: read 23% at 14:10:00 (resets 16:10, allowed); reckoned 22.0% (off by +1.0)", line);
+        Assert.StartsWith("usage reckoning: read 23% at 14:10:00 (resets 16:10, allowed); reckoned 21.2% (off by +1.8)", line);
         Assert.Contains("since 14:00:00 (20%): +3 points", line);
         Assert.Contains("$2.36 without reads ($2.56 with), written 295K, output 0, read 1.0M, input 0", line);
         Assert.Contains("by model claude-opus-5-5 $2.36", line);
-        Assert.Contains("rate $1.18 a point (the default)", line);
+        Assert.Contains("rate $1.90 a point (a starting guess, nothing learned yet)", line);
     }
 
     [Fact]

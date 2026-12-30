@@ -1,4 +1,5 @@
 ﻿using System.IO;
+using System.Collections.Immutable;
 using System.Reactive;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
@@ -5307,8 +5308,23 @@ public sealed partial class WorkspaceManager(
     // bar's usage line shows nothing until the new account's first reading, a few seconds later, rather than the old
     // account's figures; Merge would otherwise keep a window the new reading did not name.
     // `at` is when the switch was seen, recorded as AppState.UsageAccountSince: the old account's prompt caches end there.
-    public void ForgetUsage(string account, DateTimeOffset at) =>
-        Persist(State with { Usage = null, ReckoningMemory = null, UsageAccount = account, UsageAccountSince = at });
+    // `learned` is the rate the old account taught, filed under it (AppState.UsageAccountRates, task d93834c0). The new
+    // account's memory then starts with the rate filed for it, if any, and no readings: calls made on the other account
+    // since its last reading would count against its points, so its old readings must never teach a rate again.
+    public void ForgetUsage(string account, DateTimeOffset at, Maybe<Tasks.ReckoningRate> learned)
+    {
+        var rates = (State.UsageAccountRates ?? new Dictionary<string, Tasks.ReckoningRate>()).ToImmutableDictionary();
+        // With no account recorded nobody knows whose rate it is, so it is dropped.
+        if (State.UsageAccount is { } old && learned.HasValue) rates = rates.SetItem(old, learned.Value);
+        Persist(State with
+        {
+            Usage = null,
+            ReckoningMemory = rates.TryGetValue(account, out var known) ? new Tasks.ReckoningMemory([], known, known) : null,
+            UsageAccountRates = rates,
+            UsageAccount = account,
+            UsageAccountSince = at,
+        });
+    }
 
     // The account the kept usage belongs to, recorded at the first look when nothing was recorded yet (an older
     // state.json) or when nothing is kept. An unchanged one writes nothing.

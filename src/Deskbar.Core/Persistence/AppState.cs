@@ -588,8 +588,8 @@ public sealed record AppState(
 
     // WHAT THE DEAD RECKONING LEARNS ITS RATE FROM (UsageReckoning.Remember, Deskbar task 4ac85cbd): the five-hour window's
     // readings and the rate the window before taught, so a restart learns the window's rate again on its first sum instead
-    // of pricing points at the default for the half hour or more the window needs to teach one. Written with each reading
-    // (WorkspaceManager.RecordUsage), read once when ClaudeSessions starts. Null in every state.json that predates it,
+    // of pricing points at a guess for the half hour or more the window needs to teach one. Written with each reading
+    // (WorkspaceManager.RecordUsage), read when ClaudeSessions starts and after an account switch. Null in every state.json that predates it,
     // which is a start with nothing learned, as before, so no migration.
     public Tasks.ReckoningMemory? ReckoningMemory { get; init; }
 
@@ -598,6 +598,13 @@ public sealed record AppState(
     // account at its first look after a start, so a /login made while Deskbar was closed drops the old account's figures
     // too. Null in every state.json that predates it: the first look then only records the account, as before.
     public string? UsageAccount { get; init; }
+
+    // THE RATE EACH CLAUDE ACCOUNT LAST TAUGHT, by the same key as UsageAccount (Deskbar task d93834c0): dollars a point
+    // differ between accounts ($4.01 on one, $1.90 to $3 on another), so a switch files the old account's rate here and
+    // starts the new one from its own (WorkspaceManager.ForgetUsage), not from UsageReckoning.Start. An entry is written only by a
+    // switch away from its account; while the account is signed in, ReckoningMemory is the fresher record. Null in every
+    // state.json that predates it: the first switch to each account then starts from Start.
+    public IReadOnlyDictionary<string, Tasks.ReckoningRate>? UsageAccountRates { get; init; }
 
     // WHEN THAT ACCOUNT TOOK OVER (Deskbar task f6fc30fc): the moment Deskbar saw the switch to UsageAccount. A prompt cache
     // belongs to one account, so every session's last call before it is cold, however recent (ResumeCompaction.Warm):

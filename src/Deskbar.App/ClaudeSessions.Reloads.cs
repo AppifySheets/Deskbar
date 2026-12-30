@@ -70,7 +70,7 @@ public sealed partial class ClaudeSessions
         ReloadSpread.Of(
             KnownCalls().TryGetValue(sessionId, out var last) ? Maybe.From(last) : Maybe<SessionLastCall>.None,
             scheduler.Now,
-            Estimate?.Rate ?? UsageReckoning.Default,
+            Estimate?.Rate ?? UsageReckoning.Start,
             // A last call before an account switch is cold, however recent (task f6fc30fc).
             CacheSince);
 

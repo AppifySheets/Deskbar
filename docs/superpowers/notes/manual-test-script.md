@@ -590,7 +590,7 @@ Manage ticked. Use a throwaway folder Claude Code already trusts, not a real rep
     trace carries "usage event as printed: ..." with the refused event as Claude printed it: copy that line into the
     usage pacing task, since that shape was not measured when this was built.
 86h. Dead reckoning (usage pacing step 2). With `trace.on` set and sessions working, `deskbar.cmd usage` has a
-    "reckoning" line, "reckoned N.N% now; $1.18 a point without cache reads (the default); ...", and an `estimate`
+    "reckoning" line, "reckoned N.N% now; $1.90 a point without cache reads (a starting guess, nothing learned yet); ...", and an `estimate`
     block. Its percent sits within a point or two of the five-hour reading and climbs between readings while sessions
     work. After ten minutes of work the line gives the burn ("burning N.N points an hour over K min") and perBusy.
     Each meter reading is followed, within 30 seconds, by a trace line "usage reckoning: read N% at HH:mm:ss ...;

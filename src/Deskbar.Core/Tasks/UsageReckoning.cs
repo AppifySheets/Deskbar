@@ -19,14 +19,14 @@ namespace Deskbar.Core.Tasks;
 // and a three-term fit put cache reads at 0.022 points a million tokens: the meter barely counts them, while 553M of them
 // were a third of the day's plain dollars. Tokens alone do not tell models apart (Fable moved the meter about three times
 // as much per written token as Opus), dollars do (Opus 0.88, Fable 0.84 points a dollar). So the unit is the call's
-// dollars less its cache reads (UsageSpend.Units), and the default k is 1/0.85, about $1.18 a point, until the window has
-// readings far enough apart to learn its own. The fit script was fit.py in that session's job folder; the trace lines
+// dollars less its cache reads (UsageSpend.Units), and that day's k was 1/0.85, about $1.18 a point (Default). Until a window has
+// readings far enough apart to learn its own, k is the higher Start. The fit script was fit.py in that session's job folder; the trace lines
 // below carry every component (dollars with and without reads, written, output and read tokens, per model) so step 0 can
 // refit any other unit offline.
 //
 // THE RATE (k, dollars a point) is learned per five-hour window, from its widest span of readings at least 30 minutes and
 // 5 points apart: with one-percent resolution a shorter span says little. Until the window has such a span the rate learned
-// in the window before is used, and before any the default. A refused reading (the limit holds) is left out: it reads
+// in the window before is used, and before any Start. A refused reading (the limit holds) is left out: it reads
 // 100% whatever was spent. A rate under MinRate is not learned either (Deskbar-reports #103): it means this machine's
 // spend explains almost none of the points the meter moved, so the points came from use it cannot see (claude.ai,
 // another computer), and pricing this machine's next call at it turns cents into a hundred points. The window's readings and the rate of the window before are kept in state.json
@@ -108,7 +108,8 @@ public sealed record ReckoningRate(decimal DollarsPerPoint, string Source);
 /// </remarks>
 /// <param name="Readings">The latest window's readings, compacted (UsageReckoning.Remember): the first reading of each
 /// figure and the latest, which is all Learn reads.</param>
-/// <param name="Before">The rate the window before taught, if any.</param>
+/// <param name="Before">The rate the window before taught, if any; after an account switch, the one the account now signed in
+/// taught when it was last used (AppState.UsageAccountRates).</param>
 /// <param name="Carried">The rate a later window inherits: this window's own if it taught one, else
 /// <paramref name="Before"/>. Restored when the window has reset while Deskbar was closed, because its calls are then
 /// past the look-back and it cannot be learned again.</param>
@@ -142,11 +143,28 @@ public sealed record BusySample(DateTimeOffset At, int Busy);
 public static class UsageReckoning
 {
     /// <summary>
-    /// The default rate before any window has taught one: 1/0.85 points a dollar, measured 2026-11-29 (see the header).
+    /// The rate the alarm, the digest and the audit count at while nothing higher was learned (<see cref="Counting"/>):
+    /// 1/0.85 points a dollar, measured 2026-11-29 (see the header). The estimate and the pace start from <see cref="Start"/>.
     /// </summary>
+    /// <remarks>
+    /// Left at $1.18 when Start was split off (Deskbar task d93834c0): the alarm's thresholds were set in these points, and
+    /// at $1.90 the burst of 2026-11-29 they were set for would no longer trip fast burn (UsageAlarmTests' Morning).
+    /// </remarks>
     public static readonly ReckoningRate Default = new(1.18m, "the default");
 
-    /// <summary>The source of a rate this window has not taught yet, carried over from the one before (RateFor).</summary>
+    /// <summary>
+    /// The rate the estimate, the pace and the reload spread start from before the signed-in account has taught one.
+    /// </summary>
+    /// <remarks>
+    /// Deskbar task d93834c0: they started from Default, and after an account switch on 2026-12-30 that priced a session at
+    /// 11.3 points an hour, which held the pace at 1 for 37 minutes; the account then taught $4.01 and the same work read
+    /// about 3. The 42 windows in Counting's remarks taught $1.90 to $3 where the machine had them mostly to itself. This is
+    /// the low end of those, so an account not known yet is still paced carefully.
+    /// </remarks>
+    public static readonly ReckoningRate Start = new(1.90m, "a starting guess, nothing learned yet");
+
+    /// <summary>The source of a rate this window has not taught yet, carried over from the account's window before, which after a
+    /// switch back to it may be days old (RateFor).</summary>
     public const string FromBefore = "learned in the window before";
 
     /// <summary>A span of readings must be at least this long to teach a rate.</summary>
@@ -157,7 +175,7 @@ public static class UsageReckoning
 
     /// <summary>
     /// The lowest rate a window may teach, or carry over from the window before: under it the points came mostly from
-    /// use this machine cannot see, and the rate is set aside (the window before's or the default is used instead).
+    /// use this machine cannot see, and the rate is set aside (the window before's or Start is used instead).
     /// </summary>
     /// <remarks>
     /// Deskbar-reports #103, 2026-12-13 on IT-PC094: the meter rose from 4% at 07:44 to 12% at 08:38 (UTC) while this
@@ -187,8 +205,11 @@ public static class UsageReckoning
     /// 12-25: busy windows it had mostly to itself taught $1.90 to $3 a point, while one shared with another computer
     /// taught $0.51 (85 points on $44), so 6.8 points in an alarm could be under 3 on the meter.
     /// </remarks>
+    // A rate an account taught before a switch away from it counts as it is, like any rate carried from the window before.
+    // Start is a guess and not a learned rate, so it counts as Default, as a rate not learned yet did before the two were split.
     public static ReckoningRate Counting(ReckoningRate rate) =>
-        rate.DollarsPerPoint < Default.DollarsPerPoint ? new(Default.DollarsPerPoint, Floored) : rate;
+        rate == Start ? Default
+        : rate.DollarsPerPoint < Default.DollarsPerPoint ? new(Default.DollarsPerPoint, Floored) : rate;
 
     /// <summary>What calls cost in points at a rate: their dollars without cache reads (UsageSpend.Units) over it.</summary>
     public static double PointsOf(IEnumerable<UsageCall> calls, ReckoningRate rate) => PointsOf(UsageSpend.Of(calls).Units, rate);
@@ -258,7 +279,7 @@ public static class UsageReckoning
     }
 
     /// <summary>
-    /// The rate to reckon with: the window's own, else the one learned in the window before, else the default.
+    /// The rate to reckon with: the window's own, else the one learned in the window before, else Start.
     /// </summary>
     public static ReckoningRate RateFor(IReadOnlyList<UsageWindow> readings, UsageLedger ledger, Maybe<ReckoningRate> before) =>
         RateFor(Learn(readings, ledger), before);
@@ -271,7 +292,7 @@ public static class UsageReckoning
     public static ReckoningRate RateFor(Maybe<ReckoningRate> own, Maybe<ReckoningRate> before) =>
         own.Where(Plausible)
             .Or(() => before.Where(Plausible).Map(rate => rate with { Source = FromBefore }))
-            .GetValueOrDefault(Default);
+            .GetValueOrDefault(Start);
 
     // --- across a restart (ReckoningMemory, Deskbar task 4ac85cbd) ----------------------------------------------------------
 

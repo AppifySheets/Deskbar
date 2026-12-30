@@ -28,7 +28,8 @@ namespace Deskbar.App;
 //
 // WHAT A SWITCH DOES:
 //   * the reading kept and the reckoning's memory go (WorkspaceManager.ForgetUsage), and so does the reckoning held here
-//     (its readings, this window's rate and the estimate): they were the old account's. The usage line is empty for the
+//     (its readings, this window's rate and the estimate): they were the old account's. Its rate is filed under it, and the
+//     new account starts from the rate filed when it was last left (AppState.UsageAccountRates). The usage line is empty for the
 //     few seconds the probe takes, which is better than the old account's numbers under the new one's name;
 //   * a reading is owed (owedReading) and ReadUsageIfDue sends it ahead of the schedule, whether or not anything runs.
 //     The probe opens a five-hour window on the new account if none is open, the cost UsageMeter's header weighs for
@@ -122,24 +123,30 @@ public sealed partial class ClaudeSessions
     }
 
     // The reckoning held here goes whole, the rate the window before taught included: a Max plan's points cost a
-    // different share of dollars than a Pro plan's, so the new account learns its own rate rather than borrow the old one.
+    // different share of dollars than a Pro plan's, so the new account never borrows the old one's rate. It starts from the
+    // rate it taught when it was last signed in, and from UsageReckoning.Start only the first time (task d93834c0: on 2026-12-30 the
+    // default, $1.18, priced a session at 11.3 points an hour instead of 3, and the pace stayed at 1 for 37 minutes).
     // `seenAt`: when the switch happened, if better known than now (SwitchMomentOf); now otherwise, which a poll sees within
     // its 15 seconds.
     void AccountSwitched(string account, DateTimeOffset? seenAt = null)
     {
         accountGeneration++;
         var at = seenAt ?? scheduler.Now;
-        manager.ForgetUsage(account, at);
+        // The old account's rate: this window's, else what state.json would hand on (a switch made while Deskbar was closed
+        // comes before the first sum, so nothing is learned in memory yet), else the window before's.
+        manager.ForgetUsage(account, at, rateOfWindow
+            .Or(() => manager.State.ReckoningMemory?.Carried is { } carried ? Maybe.From(carried) : Maybe<ReckoningRate>.None)
+            .Or(rateBefore));
         NoteStoppedByOldAccount();
         // The kept plans were judged under the old account (task f6fc30fc): none goes, and the next poll's scan judges every
         // candidate again with CacheSince, which leaves out each one last called before the switch.
         keepWarmPlans = [];
         lastKeepWarmScan = DateTimeOffset.MinValue;
-        windowReadings = windowReadings.Clear();
         previousReadings = previousReadings.Clear();
         untraced = untraced.Clear();
         rateOfWindow = Maybe<ReckoningRate>.None;
-        rateBefore = Maybe<ReckoningRate>.None;
+        // No readings, and the new account's own rate as the window before's, if it taught one (ForgetUsage left it there).
+        RestoreReckoning();
         lastReckoned = Maybe<DateTimeOffset>.None;
         Estimate = null;
         owedReading = "the Claude account changed";

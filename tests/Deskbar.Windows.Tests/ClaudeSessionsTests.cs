@@ -2772,6 +2772,32 @@ public partial class ClaudeSessionsTests
         Assert.True(sessions.CarriesPastPace(stopped.TaskId));
     }
 
+    // Deskbar task d93834c0: the rate each account taught survives a switch away and back, in what ClaudeSessions reckons
+    // with too: the first reading after the switch writes its memory to state.json, and the account's own rate is in it.
+    [Fact]
+    public void A_switch_back_to_an_account_reckons_at_the_rate_it_taught()
+    {
+        using var rig = new Rig();
+        var taught = new ReckoningRate(4.01m, "learned over 40 min and 9 points");
+        rig.Manager.NoteUsageAccount("old/org");
+        rig.Manager.RecordUsage(new UsageReading(new UsageWindow(0.5, rig.Clock.Now + TimeSpan.FromHours(3), "allowed", rig.Clock.Now), null),
+            new ReckoningMemory([], null, taught));
+        SignIn(rig, "old");
+        var sessions = rig.Begin();
+        sessions.AccountMayHaveChanged(force: true);
+
+        SignIn(rig, "new");
+        sessions.AccountMayHaveChanged(force: true);
+        Assert.Null(rig.Manager.State.ReckoningMemory);
+        Assert.Equal(taught, rig.Manager.State.UsageAccountRates!["old/org"]);
+
+        SignIn(rig, "old");
+        sessions.AccountMayHaveChanged(force: true);
+        Assert.Equal(taught, rig.Manager.State.ReckoningMemory!.Before);
+        rig.Run(Seconds(5));
+        Assert.Equal(taught.DollarsPerPoint, sessions.Estimate!.Rate.DollarsPerPoint);
+    }
+
     // Signs Claude Code in to a made-up account: the credentials file ClaudeSessions tells accounts apart by.
     static void SignIn(Rig rig, string account)
     {

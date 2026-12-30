@@ -25,7 +25,8 @@ namespace Deskbar.App;
 //     is also queued for its trace line, which is written once the next sum has read the transcripts past it, so the
 //     line's "reckoned" figure (what the reckoning said just before the reading) counts every call made before it.
 //
-// In memory only: after a restart the rate starts from the default until a window teaches one again. A subagent's file
+// The readings and rates are kept in state.json (RestoreReckoning), and each account's last rate over a switch
+// (AppState.UsageAccountRates); the sums are in memory only. A subagent's file
 // counts only while its parent transcript was written within the look-back, which a session running a subagent is.
 public sealed partial class ClaudeSessions
 {
