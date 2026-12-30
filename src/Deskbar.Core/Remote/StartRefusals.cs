@@ -56,7 +56,7 @@ public static class StartRefusals
     /// </summary>
     public static bool NotNow(string? problem) =>
         problem is { } p && (p.TrimEnd().EndsWith("the start is tried again later.", StringComparison.OrdinalIgnoreCase)
-                             || p.Trim().Equals("Deskbar restarted on the server during the start.", StringComparison.OrdinalIgnoreCase));
+                             || p.Trim().Equals(HostedBook.RestartedMidStart, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>The note on the refused task that names the filed one.</summary>
     public static string Filed(string machine, Guid filedId, RefusedAct act = RefusedAct.Start) =>

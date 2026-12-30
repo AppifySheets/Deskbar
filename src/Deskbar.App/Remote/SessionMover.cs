@@ -39,6 +39,10 @@ namespace Deskbar.App.Remote;
 // session's folder here, or sends it on to the next server. Every source keeps its folder as it was and a backup ref, so an
 // apply that refuses loses nothing: the move then goes on without the work and says where it stayed.
 //
+// A BIG, COLD SESSION IS COMPACTED WHERE IT ARRIVES (Deskbar task 7fa337d4), so nothing here does it: on a server between the
+// transcript's placing and the resume (RemoteHosting.Run), on this PC inside ResumeWith, as before any message's wake. A
+// warm session is not: its cache survives a move between machines signed in to the same Claude account.
+//
 // Threads: called on the UI thread (a menu click, the pipe); every await comes back to it, where the tasks live. The
 // transcript is read off it, one chunk at a time.
 public sealed class SessionMover : IDisposable

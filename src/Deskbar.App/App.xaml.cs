@@ -947,6 +947,9 @@ public partial class App : Application
             (hostedStarts?.StartsUnderWay == true, "a start on its way to a server"),
             // A session that asked to move here once its turn ends (`task restart --after-turn`, Deskbar task baf4e710):
             // the queue lives in memory, so a restart now would drop the move with the session already idle on the server.
+            // One being started here for the paired PC (Deskbar task 7fa337d4): a session moved here cold may be compacted for
+            // minutes first, and a restart then would leave that `claude` writing the transcript the next start resumes.
+            (remoteHosting?.StartsUnderWay == true, "a session starting for the paired PC"),
             (sessionMover?.HasQueuedMoves == true, "a session waiting to move"),
             // A move under way (Deskbar task 06a12c6c: the automatic ones come by themselves): a restart would cut it short.
             (sessionMover?.MovesUnderWay == true, "a session moving to another machine"),
@@ -3355,7 +3358,11 @@ public partial class App : Application
             logins: claudeAccounts.Logins,
             // And records in this PC's wake ledger the Stop nudges the client answers its hosted sessions' turn ends with
             // (report Deskbar-reports #166), since their transcripts, which the usage digest reads, are on this PC.
-            recordWake: wakes!.Record);
+            recordWake: wakes!.Record,
+            // And compacts a big session that was moved here cold before its resume (Deskbar task 7fa337d4), on the UI
+            // thread where ClaudeSessions lives.
+            compactMoved: (taskId, sessionId, folder) =>
+                Dispatcher.InvokeAsync(() => claudeSessions.CompactMoved(taskId, sessionId, folder)).Task.Unwrap());
         // And relays a hosted session's permission questions to the client's task page, applying the clicks that come back.
         hostedQuestionRelay = new Deskbar.Hosting.HostedQuestionRelay(PermissionDesk, remoteLink!, remoteHosting.TaskOfSession,
             manager.StateChanged.StartWith(System.Reactive.Unit.Default).Select(_ => manager.State.ClaudePermissionsInEffect),
