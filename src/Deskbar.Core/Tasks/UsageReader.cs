@@ -23,10 +23,11 @@ public sealed class UsageReader
     // and times (ClaudeTurns.PromptsOf), from which the usage alarm tells when each of the session's turns began.
     // AfterCompaction holds the keys of the first call after each compact_boundary in the file, and Pending says a boundary
     // was read whose first call has not been written yet (it may land in the next read), for the reload storm (task 55a27e9a).
-    sealed record Seen(string Transcript, long Offset, IReadOnlyList<UsageCall> Calls, IReadOnlyList<(string PromptId, DateTimeOffset At, bool FollowUp)> Prompts,
-        IReadOnlyList<string> AfterCompaction, bool Pending)
+    // Launches: in a helper's file, the turns that gave it work (ClaudeTurns.LaunchesOf, report #213); none in the transcript.
+    sealed record Seen(string Transcript, long Offset, IReadOnlyList<UsageCall> Calls, IReadOnlyList<TurnPrompt> Prompts,
+        IReadOnlyList<string> AfterCompaction, bool Pending, IReadOnlyList<HelperLaunch> Launches)
     {
-        public static Seen Empty(string transcript) => new(transcript, 0, [], [], [], false);
+        public static Seen Empty(string transcript) => new(transcript, 0, [], [], [], false, []);
     }
 
     readonly ConcurrentDictionary<string, Seen> files = new(StringComparer.OrdinalIgnoreCase);
@@ -42,17 +43,15 @@ public sealed class UsageReader
     public IReadOnlyList<UsageCall> OwnCallsOf(string transcript) => Read(transcript, transcript).Calls;
 
     /// <summary>
-    /// When each of the session's turns began, from its transcript file (a subagent's lines are not its turns), as far as
-    /// it has been read: what the wake ledger's attribution (WakeLedger.Attribute) takes to tie a call to the wake that
-    /// started its turn. Usage watch step 1's alarm, docs/superpowers/specs/2026-11-29-usage-watch-design.md section 2.
+    /// The prompts of the session's own transcript (a subagent's lines are not its turns), as far as it has been read: what
+    /// ties a call to the wake that started its turn (UsageDigest.Attributed, as the digest and the audit do). Usage watch
+    /// step 1's alarm, docs/superpowers/specs/2026-11-29-usage-watch-design.md section 2.
     /// </summary>
-    public IReadOnlyList<DateTimeOffset> TurnStartsOf(string transcript) => ClaudeTurns.StartsOf(Read(transcript, transcript).Prompts);
+    public IReadOnlyList<TurnPrompt> PromptsOf(string transcript) => Read(transcript, transcript).Prompts;
 
-    /// <summary>
-    /// Which of those turn starts a turn-end hook's feedback began (ClaudeTurns.FollowUpsOf): WakeLedger.Attribute charges
-    /// such a turn to the wake before it, as the digest and the audit do (report #159, Deskbar task a133662d).
-    /// </summary>
-    public IReadOnlySet<DateTimeOffset> FollowUpsOf(string transcript) => ClaudeTurns.FollowUpsOf(Read(transcript, transcript).Prompts);
+    /// <summary>Which of the session's turns gave its helpers their work, from the helpers' files (report #213): the other half of it.</summary>
+    public IReadOnlyList<HelperLaunch> LaunchesOf(string transcript) =>
+        FilesOf(transcript).SelectMany(file => Read(transcript, file).Launches).ToArray();
 
     /// <summary>
     /// The keys of the session's calls whose big cache write is expected work rather than a context gone cold, which the
@@ -71,7 +70,8 @@ public sealed class UsageReader
     /// Lets go of every call made before <paramref name="cutoff"/>, keeping each file's read position, so a reader that
     /// only ever needs the recent hours (the usage pacing's dead reckoning) does not hold a long transcript's whole history.
     /// Of the prompts before it, the last prompt's lines stay: a call after the cutoff may belong to a turn that began
-    /// before it, and attribution needs that turn's start.
+    /// before it, and attribution needs that turn's start. The helpers' launches all stay: a helper has a few at most, and one
+    /// that began before the cutoff may still be calling.
     /// </summary>
     public void ForgetBefore(DateTimeOffset cutoff) =>
         files.Where(entry => entry.Value.Calls.Any(call => call.At < cutoff) || entry.Value.Prompts.Any(p => p.At < cutoff)).ToList()
@@ -85,7 +85,7 @@ public sealed class UsageReader
             });
 
     // The prompts at or after the cutoff, and every line of the last prompt that began before it.
-    static IReadOnlyList<(string PromptId, DateTimeOffset At, bool FollowUp)> KeptPrompts(IReadOnlyList<(string PromptId, DateTimeOffset At, bool FollowUp)> prompts,
+    static IReadOnlyList<TurnPrompt> KeptPrompts(IReadOnlyList<TurnPrompt> prompts,
         DateTimeOffset cutoff) =>
         prompts.Where(p => p.At < cutoff).OrderBy(p => p.At).TryLast()
             .Match(
@@ -122,7 +122,8 @@ public sealed class UsageReader
         // A boundary read last time whose call comes in these lines still names that call (Pending carries it over).
         var compacted = ClaudeUsage.FirstCallsAfterCompaction(lines, from.Pending);
         var now = new Seen(transcript, from.Offset + read, [.. from.Calls, .. ClaudeUsage.CallsOf(lines)],
-            [.. from.Prompts, .. ClaudeTurns.PromptsOf(lines)], [.. from.AfterCompaction, .. compacted.Keys], compacted.Pending);
+            [.. from.Prompts, .. ClaudeTurns.PromptsOf(lines)], [.. from.AfterCompaction, .. compacted.Keys], compacted.Pending,
+            [.. from.Launches, .. ClaudeTurns.LaunchesOf(lines, from.Launches)]);
         files[file] = now;
         return now;
     }

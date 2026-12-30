@@ -109,7 +109,7 @@ public static class SubagentFiles
     /// A helper's transcript lines, to be read together with its session's: the lines that would start a turn are left out.
     /// A helper's prompt is no turn of the session's, and one taken for a turn would give the calls after it to "typed"
     /// instead of the wake that started the work (ClaudeTurns, WakeLedger.Attribute). A subagent's lines say isSidechain,
-    /// which ClaudeTurns skips already; this holds without that mark, as UsageReader.TurnStartsOf does for the alarm by
+    /// which ClaudeTurns skips already; this holds without that mark, as UsageReader.PromptsOf does for the alarm by
     /// reading turns from the main transcript alone.
     /// </summary>
     public static IEnumerable<string> WithoutTurns(IEnumerable<string> lines) =>

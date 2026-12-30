@@ -181,10 +181,10 @@ public sealed partial class ClaudeSessions
             .ToDictionary(group => group.Key,
                 group => new SessionTurns(
                     group.SelectMany(transcript => transcript.Calls).OrderBy(call => call.At).ToArray(),
-                    group.SelectMany(transcript => reckoner.TurnStartsOf(transcript.Path)).Order().ToArray(),
+                    group.SelectMany(transcript => reckoner.PromptsOf(transcript.Path)).ToArray(),
                     group.SelectMany(transcript => reckoner.RewritesOf(transcript.Path)).ToHashSet(StringComparer.Ordinal),
-                    // The turn-end hook's follow-ups, charged to the wake before them (report #159, WakeLedger.Attribute).
-                    group.SelectMany(transcript => reckoner.FollowUpsOf(transcript.Path)).ToHashSet(),
+                    // Which turns started the session's helpers, whose calls are charged to those turns' wakes (report #213).
+                    group.SelectMany(transcript => reckoner.LaunchesOf(transcript.Path)).ToArray(),
                     group.Select(transcript => CreatedAt(transcript.Path)).Min()),
                 StringComparer.OrdinalIgnoreCase);
         var sessions = transcripts

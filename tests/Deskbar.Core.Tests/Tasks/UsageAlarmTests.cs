@@ -397,15 +397,15 @@ public sealed class UsageAlarmTests
             var t = WindowStart;
             File.WriteAllText(transcript, User("p1", t) + "\n" + User("p2", t.AddMinutes(10)) + "\n");
             var reader = new UsageReader();
-            Assert.Equal([t, t.AddMinutes(10)], reader.TurnStartsOf(transcript));
+            Assert.Equal([t, t.AddMinutes(10)], ClaudeTurns.StartsOf(reader.PromptsOf(transcript)));
 
             File.AppendAllText(transcript, User("p2", t.AddMinutes(11)) + "\n" + User("side", t.AddMinutes(12), sidechain: true) + "\n"
                 + User("p3", t.AddMinutes(30)) + "\n");
-            Assert.Equal([t, t.AddMinutes(10), t.AddMinutes(30)], reader.TurnStartsOf(transcript));
+            Assert.Equal([t, t.AddMinutes(10), t.AddMinutes(30)], ClaudeTurns.StartsOf(reader.PromptsOf(transcript)));
 
             // Forgetting before minute 20: p1 goes, p2 (still the turn a call at minute 25 would be in) keeps its start.
             reader.ForgetBefore(t.AddMinutes(20));
-            Assert.Equal([t.AddMinutes(10), t.AddMinutes(30)], reader.TurnStartsOf(transcript));
+            Assert.Equal([t.AddMinutes(10), t.AddMinutes(30)], ClaudeTurns.StartsOf(reader.PromptsOf(transcript)));
         }
         finally
         {
@@ -413,10 +413,75 @@ public sealed class UsageAlarmTests
         }
     }
 
-    static string User(string prompt, DateTimeOffset at, bool sidechain = false) =>
+    // Report #213: the alarm charges a helper's calls to the turn that started it, as the digest does, though it reads the
+    // helper's file in pieces. A tool result read later, stamped with the turn the session is in by then, is no new launch,
+    // and forgetting the old hours keeps the launch of a helper that may still be calling.
+    [Fact]
+    public void The_reader_keeps_a_helpers_launch_across_reads_and_forgetting()
+    {
+        var folder = Directory.CreateTempSubdirectory("deskbar-alarm-").FullName;
+        try
+        {
+            var transcript = Path.Combine(folder, "s1.jsonl");
+            var helper = Path.Combine(Directory.CreateDirectory(Path.Combine(folder, "s1", SubagentFiles.Folder)).FullName, "agent-h1.jsonl");
+            var t = WindowStart;
+            File.WriteAllText(transcript, User("p1", t) + "\n" + User("p2", t.AddMinutes(10)) + "\n");
+            File.WriteAllText(helper, User("p1", t.AddMinutes(1), sidechain: true, helper: "h1") + "\n");
+            var reader = new UsageReader();
+            HelperLaunch[] launched = [new("h1", "p1", t.AddMinutes(1))];
+            Assert.Equal(launched, reader.LaunchesOf(transcript));
+
+            File.AppendAllText(helper, User("p2", t.AddMinutes(12), sidechain: true, helper: "h1") + "\n");
+            Assert.Equal(launched, reader.LaunchesOf(transcript));
+
+            reader.ForgetBefore(t.AddMinutes(20));
+            Assert.Equal(launched, reader.LaunchesOf(transcript));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    // The reader forgets old prompts after every sum, so a hand-back can be the oldest turn it still knows, the turn that
+    // started its helper gone. The alarm runs this every 30 seconds on the UI thread: it must find the cause by the launch's
+    // time, never throw (found in the review of report #213's fix).
+    [Fact]
+    public void A_hand_back_whose_starting_turn_is_forgotten_still_has_its_cause()
+    {
+        var t = WindowStart;
+        TurnPrompt[] prompts = [new("back", t.AddMinutes(20), From: "h1"), new("typed", t.AddMinutes(40))];
+        UsageCall Call(string key, int minutes, string? helper = null) =>
+            new(key, t.AddMinutes(minutes), "claude-opus-5-5", 0, 0, 1_000, 0, 0, false, Helper: helper);
+        WakeEntry[] entries = [new(t.AddSeconds(-1), "s1", Maybe<Guid>.None, WakeReason.UserComment)];
+
+        var calls = UsageDigest.Attributed("s1", [Call("m1", 21), Call("h1-1", 22, "h1"), Call("m2", 41)], prompts,
+            [new HelperLaunch("h1", "forgotten", t.AddMinutes(1))], entries);
+
+        Assert.Equal(["user-comment", "user-comment", "typed"], calls.Select(c => c.Cause));
+    }
+
+    // A hand-back with no origin of its own names its helper only in its text, on the line after a reminder.
+    [Fact]
+    public void A_hand_back_is_known_by_its_text_when_no_line_has_an_origin()
+    {
+        var t = WindowStart;
+        string Line(string content) => System.Text.Json.JsonSerializer.Serialize(new
+        {
+            promptId = "back", type = "user", isSidechain = false, message = new { role = "user", content }, timestamp = t.AddMinutes(20).UtcDateTime.ToString("O"),
+        });
+        var prompts = ClaudeTurns.PromptsOf([User("p1", t), Line("<system-reminder>x</system-reminder>"),
+            Line("Another Claude session sent a message:\n<agent-message from=\"h1\">\n[Subagent hand-back] done")]);
+
+        var helpers = ClaudeTurns.HelpersOf(prompts, [new HelperLaunch("h1", "p1", t.AddMinutes(1))]);
+
+        Assert.Equal(new Dictionary<DateTimeOffset, DateTimeOffset> { [t.AddMinutes(20)] = t }, helpers.HandBacks);
+    }
+
+    static string User(string prompt, DateTimeOffset at, bool sidechain = false, string? helper = null) =>
         System.Text.Json.JsonSerializer.Serialize(new
         {
-            promptId = prompt, type = "user", isSidechain = sidechain, message = new { role = "user", content = "go" },
+            promptId = prompt, type = "user", isSidechain = sidechain, agentId = helper, message = new { role = "user", content = "go" },
             timestamp = at.UtcDateTime.ToString("O"),
         });
 

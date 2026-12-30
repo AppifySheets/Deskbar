@@ -52,8 +52,10 @@ namespace Deskbar.Core.Tasks;
 /// </summary>
 public sealed record UsageCall(
     string Key, DateTimeOffset At, string Model, long Input, long Written5m, long Written1h, long Read, long Output, bool Fast,
-    bool Compaction = false)
+    bool Compaction = false, string? Helper = null)
 {
+    // Helper: the id of the helper agent whose own transcript holds the call; null for the session's own. Attribution ties
+    // such a call to the turn that started the helper, not the one running meanwhile (ClaudeTurns.HelpersOf, report #213).
     // Compaction: Claude Code's own call that summarizes a context (the session's or a subagent's), not one the session's work made (the header). It is
     // spend like any other, but no reload and no step of a wake.
 
@@ -158,7 +160,7 @@ public static class ClaudeUsage
         && message.TryGetProperty("usage", out var usage) && usage.ValueKind == JsonValueKind.Object
         && Text(root, "timestamp") is { } stamp
         && DateTimeOffset.TryParse(stamp, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
-            ? Built(id + "|" + Text(root, "requestId"), at.ToUniversalTime(), model, usage)
+            ? Built(id + "|" + Text(root, "requestId"), at.ToUniversalTime(), model, usage) with { Helper = Flag(root, "isSidechain") ? Text(root, "agentId") : null }
             : Maybe<UsageCall>.None;
 
     // The usage object as a call. Without the cache_creation split, every written token counts as the cheaper 5-minute kind.
