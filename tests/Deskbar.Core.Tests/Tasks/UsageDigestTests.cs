@@ -215,6 +215,104 @@ public sealed class UsageDigestTests
         Assert.Equal(calls[0].WokenAt, calls[1].WokenAt);
     }
 
+    // Report #213, the shape of its session on 2026-12-29: the user's answer started helpers, and a watch nudge began the
+    // session's next turn while they ran. The helpers' calls, the turn a helper's hand-back opens, and a helper started in
+    // that turn all follow from the answer. A tool result's line carries the promptId of whatever turn the session is in by
+    // then, so it must not move the helper to the nudge.
+    [Fact]
+    public void Helpers_and_their_hand_backs_are_charged_to_the_wake_that_started_them()
+    {
+        var at = WindowStart;
+        var lines = new[]
+        {
+            User("answer", at),
+            Assistant("m1", at.AddSeconds(5), 1_000),
+            User("nudge", at.AddMinutes(10)),
+            Assistant("m2", at.AddMinutes(10).AddSeconds(5), 1_000),
+            HandBack("back", at.AddMinutes(20), "h1"),
+            Assistant("m3", at.AddMinutes(20).AddSeconds(5), 1_000),
+            User("typed", at.AddMinutes(30)),
+            Assistant("m4", at.AddMinutes(30).AddSeconds(5), 1_000),
+            HelperUser("h1", "answer", at.AddMinutes(1)),
+            Assistant("h1-1", at.AddMinutes(2), 1_000, helper: "h1"),
+            HelperUser("h1", "nudge", at.AddMinutes(11), toolResult: true),
+            Assistant("h1-2", at.AddMinutes(12), 1_000, helper: "h1"),
+            HelperUser("h2", "back", at.AddMinutes(21)),
+            Assistant("h2-1", at.AddMinutes(31), 1_000, helper: "h2"),
+        };
+        var entries = new[]
+        {
+            new WakeEntry(at.AddSeconds(-1), "s1", Maybe.From(Task), WakeReason.UserComment),
+            new WakeEntry(at.AddMinutes(10).AddSeconds(-1), "s1", Maybe.From(Task), WakeReason.WatchNudge),
+        };
+
+        var causes = UsageDigest.CallsOf("s1", lines, entries, at).ToDictionary(c => c.Call.Key.Split('|')[0], c => (c.Cause, c.WokenAt));
+
+        Assert.All(["m1", "h1-1", "h1-2", "m3", "h2-1"],
+            key => Assert.Equal(("user-comment", Maybe.From(at.AddSeconds(-1))), causes[key]));
+        Assert.Equal("watch-nudge", causes["m2"].Cause);
+        Assert.Equal("typed", causes["m4"].Cause);
+    }
+
+    // Report #213 again: a compaction's summary prepared ahead is written into the later turn that uses it, with the time it
+    // was prepared. The turn begins at its own first line, not then.
+    [Fact]
+    public void A_summary_prepared_ahead_does_not_date_the_turn_that_uses_it()
+    {
+        var at = WindowStart;
+
+        Assert.Equal([at.AddMinutes(10), at.AddMinutes(50)],
+            ClaudeTurns.StartsOf([User("p1", at.AddMinutes(10)), User("p2", at.AddMinutes(50)), Summary("p2", at)]));
+    }
+
+    // A helper its session writes to again (a line whose origin is "coordinator") works for the turn that wrote to it from
+    // there on. What it did before stays with the turn that started it.
+    [Fact]
+    public void A_helper_written_to_again_is_charged_to_the_turn_that_wrote()
+    {
+        var at = WindowStart;
+        var lines = new[]
+        {
+            User("answer", at),
+            User("nudge", at.AddMinutes(10)),
+            HelperUser("h1", "answer", at.AddMinutes(1)),
+            Assistant("h1-1", at.AddMinutes(2), 1_000, helper: "h1"),
+            HelperUser("h1", "nudge", at.AddMinutes(11), coordinator: true),
+            Assistant("h1-2", at.AddMinutes(12), 1_000, helper: "h1"),
+        };
+        var entries = new[]
+        {
+            new WakeEntry(at.AddSeconds(-1), "s1", Maybe.From(Task), WakeReason.UserComment),
+            new WakeEntry(at.AddMinutes(10).AddSeconds(-1), "s1", Maybe.From(Task), WakeReason.WatchNudge),
+        };
+
+        Assert.Equal(["user-comment", "watch-nudge"], UsageDigest.CallsOf("s1", lines, entries, at).Select(c => c.Cause));
+    }
+
+    // A wake recorded while its session was busy, with a helper's hand-back beginning a turn before the wake's own: the
+    // hand-back must not use the wake up, or the turn it did start would read as "typed".
+    [Fact]
+    public void A_hand_back_leaves_a_waiting_wake_for_the_turn_after_it()
+    {
+        var at = WindowStart;
+        var lines = new[]
+        {
+            User("answer", at),
+            HelperUser("h1", "answer", at.AddMinutes(1)),
+            HandBack("back", at.AddMinutes(20), "h1"),
+            Assistant("m1", at.AddMinutes(20).AddSeconds(5), 1_000),
+            User("nudge", at.AddMinutes(21)),
+            Assistant("m2", at.AddMinutes(21).AddSeconds(5), 1_000),
+        };
+        var entries = new[]
+        {
+            new WakeEntry(at.AddSeconds(-1), "s1", Maybe.From(Task), WakeReason.UserComment),
+            new WakeEntry(at.AddMinutes(19), "s1", Maybe.From(Task), WakeReason.WatchNudge, IntoTurn: true),
+        };
+
+        Assert.Equal(["user-comment", "watch-nudge"], UsageDigest.CallsOf("s1", lines, entries, at).Select(c => c.Cause));
+    }
+
     // Report #159: a wake whose outcome landed in its turn-end follow-up (a command and its reply there) did not find
     // nothing to do; one whose follow-up only stopped, in a single call, still did.
     [Fact]
@@ -290,9 +388,36 @@ public sealed class UsageDigestTests
             timestamp = at.UtcDateTime.ToString("O"),
         });
 
-    static string Assistant(string id, DateTimeOffset at, long written1h) =>
+    // A compaction's summary, as Claude Code writes it into the turn that uses it (measured 2026-12-30 on 2.1.358).
+    static string Summary(string prompt, DateTimeOffset at) =>
         JsonSerializer.Serialize(new
         {
+            promptId = prompt, type = "user", isSidechain = false, isCompactSummary = true,
+            message = new { role = "user", content = "This session is being continued" }, timestamp = at.UtcDateTime.ToString("O"),
+        });
+
+    // The turn a helper's hand-back opens: a prompt of the session's own whose origin names the helper (measured 2026-12-29).
+    static string HandBack(string prompt, DateTimeOffset at, string helper) =>
+        JsonSerializer.Serialize(new
+        {
+            promptId = prompt, type = "user", isMeta = true, origin = new { kind = "peer", from = helper },
+            message = new { role = "user", content = "[Subagent hand-back] done" }, timestamp = at.UtcDateTime.ToString("O"),
+        });
+
+    // A user line of a helper's own transcript: its instructions, a message its session sent it later, or a tool's result.
+    static string HelperUser(string helper, string prompt, DateTimeOffset at, bool toolResult = false, bool coordinator = false) =>
+        JsonSerializer.Serialize(new
+        {
+            promptId = prompt, type = "user", isSidechain = true, agentId = helper,
+            origin = coordinator ? new { kind = "coordinator" } : null,
+            message = new { role = "user", content = toolResult ? (object)new[] { new { type = "tool_result", content = "ok" } } : "go" },
+            timestamp = at.UtcDateTime.ToString("O"),
+        });
+
+    static string Assistant(string id, DateTimeOffset at, long written1h, string? helper = null) =>
+        JsonSerializer.Serialize(new
+        {
+            isSidechain = helper is not null, agentId = helper,
             type = "assistant", timestamp = at.UtcDateTime.ToString("O"), requestId = "r" + id,
             message = new
             {

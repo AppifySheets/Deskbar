@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -122,9 +123,21 @@ public static class UsageDigest
         DateTimeOffset since)
     {
         var calls = ClaudeUsage.CallsOf(lines).Where(call => call.At >= since).OrderBy(call => call.At).ToList();
-        var prompts = ClaudeTurns.PromptsOf(lines);
-        var causes = WakeLedger.Attribute(entries, sessionId, ClaudeTurns.StartsOf(prompts), calls.Select(call => call.At),
-            ClaudeTurns.FollowUpsOf(prompts));
+        return Attributed(sessionId, calls, ClaudeTurns.PromptsOf(lines), ClaudeTurns.LaunchesOf(lines), entries);
+    }
+
+    /// <summary>
+    /// These calls of one session, each with its cause: the one place the digest, the audit and the usage alarm
+    /// (ClaudeSessions.Alarm, which reads the transcripts as they grow) tie a call to a wake. A helper agent's call counts in
+    /// the turn that started the helper, however many turns began since (report #213: the user's answer started helpers that
+    /// ran for half an hour, a watch nudge began the next turn six minutes in, and their whole spend read as the nudge's).
+    /// </summary>
+    public static IReadOnlyList<DigestCall> Attributed(string sessionId, IReadOnlyList<UsageCall> calls, IReadOnlyList<TurnPrompt> prompts,
+        IReadOnlyList<HelperLaunch> launches, IEnumerable<WakeEntry> entries)
+    {
+        var helpers = ClaudeTurns.HelpersOf(prompts, launches);
+        var causes = WakeLedger.Attribute(entries, sessionId, ClaudeTurns.StartsOf(prompts), calls.Select(helpers.CountsAt),
+            ClaudeTurns.FollowUpsOf(prompts), helpers.HandBacks);
         return calls.Zip(causes, (call, cause) =>
                 new DigestCall(sessionId, call, WakeLedger.CauseName(cause.Cause), cause.Cause.Map(entry => entry.At), cause.FollowUp))
             .ToList();
@@ -320,6 +333,37 @@ public static class UsageDigest
 }
 
 /// <summary>
+/// One user line of a session's own transcript: its prompt, when, whether it is a turn-end hook's feedback
+/// (ClaudeTurns.FollowUpsOf), and the sender it names when it is a message from another agent, such as a helper's hand-back.
+/// </summary>
+public readonly record struct TurnPrompt(string PromptId, DateTimeOffset At, bool FollowUp = false, string? From = null);
+
+/// <summary>
+/// A helper agent given work: its id, the prompt of the session's turn that gave it, and when. A helper has one for its
+/// start and one for every message its session sent it later.
+/// </summary>
+public readonly record struct HelperLaunch(string Helper, string PromptId, DateTimeOffset At);
+
+/// <summary>
+/// Which turns a session's helper agents work for (ClaudeTurns.HelpersOf). <paramref name="HandBacks"/>: the turns a helper's
+/// hand-back began, each with when the turn that gave the helper its work began. <paramref name="Given"/>: the same for each
+/// time a helper was given work, by the helper's id, oldest first.
+/// </summary>
+public sealed record HelperTurns(
+    IReadOnlyDictionary<DateTimeOffset, DateTimeOffset> HandBacks,
+    IReadOnlyDictionary<string, IReadOnlyList<(DateTimeOffset At, DateTimeOffset Turn)>> Given)
+{
+    /// <summary>When a call counts for attribution: the start of the turn that gave its helper the work, or its own time.</summary>
+    public DateTimeOffset CountsAt(UsageCall call) => TurnOf(call.Helper, call.At).GetValueOrDefault(call.At);
+
+    /// <summary>The start of the turn whose work this helper was on at that moment; none for a helper not known then.</summary>
+    public Maybe<DateTimeOffset> TurnOf(string? helper, DateTimeOffset at) =>
+        helper is not null && Given.TryGetValue(helper, out var given)
+            ? given.Where(g => g.At <= at).TryLast().Map(g => g.Turn)
+            : Maybe<DateTimeOffset>.None;
+}
+
+/// <summary>
 /// When each turn of a session began, read from its transcript: every prompt (the user's, a resume's message, a hook's
 /// nudge, a comment waiter's wake) is written as `user` lines carrying one promptId, and the first of them is when the
 /// turn began. The wake ledger's attribution (WakeLedger.Attribute) takes these as its turn starts. Lines from a
@@ -332,6 +376,18 @@ public static class UsageDigest
 /// turn start like any other, but it is not new work: it is the woken turn finishing, and often where its outcome lands
 /// (the session asks the user for a deploy there). <see cref="FollowUpsOf(IEnumerable{string})"/> names those starts, so
 /// WakeLedger.Attribute can charge such a turn to the wake before it rather than read it as "typed".
+///
+/// HELPERS (report #213, Deskbar task 1a6665a7; measured 2026-12-30 on 195 helpers of a week, Claude Code 2.1.358). A
+/// helper agent's own transcript opens with its instructions, a user line whose promptId is the turn that started it. A
+/// message its session sends it later is a user line with origin kind "coordinator" and the sending turn's promptId. NO
+/// OTHER line of a helper says whose work it does: a tool result's line, and the harness's reminders, carry the promptId of
+/// whatever turn the session is in by then. When a helper is done, its hand-back opens a turn of the session's with a
+/// promptId of its own, whose line names the helper: in origin.from, or only in its text when a reminder came first.
+///
+/// A COMPACTION'S SUMMARY says nothing about when a turn began (the same report). Claude Code can prepare one ahead, and
+/// writes it into the turn that uses it with that turn's promptId and the time it was PREPARED: 55 minutes before the turn
+/// in the reported session, and earlier than its turn in 20 of a week's 76. Every such turn had lines of its own, so the
+/// summary's line is left out.
 /// </remarks>
 public static class ClaudeTurns
 {
@@ -345,7 +401,7 @@ public static class ClaudeTurns
     /// grows, for the usage alarm, docs/superpowers/specs/2026-11-29-usage-watch-design.md section 2): each prompt starts
     /// at its first line, wherever the pieces were cut.
     /// </summary>
-    public static IReadOnlyList<DateTimeOffset> StartsOf(IEnumerable<(string PromptId, DateTimeOffset At, bool FollowUp)> prompts) =>
+    public static IReadOnlyList<DateTimeOffset> StartsOf(IEnumerable<TurnPrompt> prompts) =>
         prompts
             .GroupBy(p => p.PromptId, StringComparer.Ordinal)
             .Select(g => g.Min(p => p.At))
@@ -356,7 +412,7 @@ public static class ClaudeTurns
     public static IReadOnlySet<DateTimeOffset> FollowUpsOf(IEnumerable<string> lines) => FollowUpsOf(PromptsOf(lines));
 
     /// <summary>The same from prompts read in pieces: a prompt whose first line is a turn-end hook's feedback.</summary>
-    public static IReadOnlySet<DateTimeOffset> FollowUpsOf(IEnumerable<(string PromptId, DateTimeOffset At, bool FollowUp)> prompts) =>
+    public static IReadOnlySet<DateTimeOffset> FollowUpsOf(IEnumerable<TurnPrompt> prompts) =>
         prompts
             .GroupBy(p => p.PromptId, StringComparer.Ordinal)
             .Select(g => g.MinBy(p => p.At))
@@ -364,42 +420,114 @@ public static class ClaudeTurns
             .Select(first => first.At)
             .ToHashSet();
 
-    /// <summary>Every user line's promptId, time and whether it is a turn-end hook's feedback, in the order the lines come, sidechain lines left out.</summary>
-    public static IReadOnlyList<(string PromptId, DateTimeOffset At, bool FollowUp)> PromptsOf(IEnumerable<string> lines) =>
+    /// <summary>Which turns the session's helpers work for, from its prompts and its helpers' launches: see the remarks.</summary>
+    public static HelperTurns HelpersOf(IReadOnlyList<TurnPrompt> prompts, IReadOnlyList<HelperLaunch> launches)
+    {
+        var starts = prompts.GroupBy(p => p.PromptId, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Min(p => p.At), StringComparer.Ordinal);
+        // A turn too old to be among the prompts read (UsageReader.ForgetBefore) is stood for by the moment the work was given.
+        var given = launches.GroupBy(l => l.Helper, StringComparer.Ordinal)
+            .ToDictionary(g => g.Key,
+                g => (IReadOnlyList<(DateTimeOffset, DateTimeOffset)>)g.OrderBy(l => l.At)
+                    .Select(l => (l.At, starts.TryGetValue(l.PromptId, out var start) ? start : l.At)).ToList(),
+                StringComparer.Ordinal);
+        var turns = new HelperTurns(new Dictionary<DateTimeOffset, DateTimeOffset>(), given);
+        // Only a line at the turn's very start makes it a hand-back's turn: a message that came in the middle of a turn did
+        // not begin it. A sender that is no helper of this session's (another session) leaves the turn as it was.
+        var handBacks = prompts
+            .Where(p => p.From is not null && p.At == starts[p.PromptId])
+            .Select(p => (p.At, Turn: turns.TurnOf(p.From, p.At)))
+            .Where(p => p.Turn.HasValue && p.Turn.Value < p.At)
+            .DistinctBy(p => p.At)
+            .ToDictionary(p => p.At, p => p.Turn.Value);
+        return turns with { HandBacks = handBacks };
+    }
+
+    /// <summary>
+    /// Each time a helper was given work, from its own transcript's lines (see the remarks): its first line, and each message
+    /// its session sent it after. <paramref name="known"/>: the launches of lines read before these, for a transcript read in
+    /// pieces; only new ones are returned.
+    /// </summary>
+    public static IReadOnlyList<HelperLaunch> LaunchesOf(IEnumerable<string> lines, IReadOnlyList<HelperLaunch>? known = null) =>
+        lines.Select(LaunchOf).Where(l => l.HasValue).Select(l => l.Value)
+            .Aggregate((Seen: (known ?? []).Select(l => l.Helper).ToImmutableHashSet(StringComparer.Ordinal), Found: ImmutableList<HelperLaunch>.Empty),
+                (state, l) => l.Again || !state.Seen.Contains(l.Launch.Helper)
+                    ? (state.Seen.Add(l.Launch.Helper), state.Found.Add(l.Launch))
+                    : state)
+            .Found;
+
+    // A user line of a helper's transcript, and whether it is a message its session sent it; none for any other line. The
+    // record of Claude Code's own calls is no helper's (a compaction keeps the turn it ran in).
+    static Maybe<(HelperLaunch Launch, bool Again)> LaunchOf(string line) =>
+        line.Contains("\"agentId\"", StringComparison.Ordinal)
+            ? UserLine(line, sidechain: true, (root, prompt, at) =>
+                    root.TryGetProperty("agentId", out var agent) && agent.ValueKind == JsonValueKind.String && agent.GetString() != SubagentFiles.ModelCalls
+                        ? Maybe.From((new HelperLaunch(agent.GetString()!, prompt, at), OriginOf(root, "kind") == "coordinator"))
+                        : Maybe<(HelperLaunch, bool)>.None)
+                .Bind(found => found)
+            : Maybe<(HelperLaunch, bool)>.None;
+
+    /// <summary>Every user line's prompt (TurnPrompt), in the order the lines come, sidechain lines left out.</summary>
+    public static IReadOnlyList<TurnPrompt> PromptsOf(IEnumerable<string> lines) =>
         lines.Select(PromptOf).Where(p => p.HasValue).Select(p => p.Value).ToList();
 
-    // A user line's promptId, time and follow-up flag; none for any other line. The cheap string test first, as ClaudeUsage does.
-    static Maybe<(string PromptId, DateTimeOffset At, bool FollowUp)> PromptOf(string line)
+    static Maybe<TurnPrompt> PromptOf(string line) =>
+        UserLine(line, sidechain: false, (root, prompt, at) => new TurnPrompt(prompt, at, IsFollowUp(root), SenderOf(root)));
+
+    // What `read` makes of a user line, given its promptId and time; none for any other line, and for one on the other side
+    // of `sidechain`. The cheap string test first, as ClaudeUsage does.
+    static Maybe<T> UserLine<T>(string line, bool sidechain, Func<JsonElement, string, DateTimeOffset, T> read)
     {
         if (string.IsNullOrWhiteSpace(line) || !line.Contains("\"promptId\"", StringComparison.Ordinal)
             || !line.Contains("\"user\"", StringComparison.Ordinal))
-            return Maybe<(string, DateTimeOffset, bool)>.None;
+            return Maybe<T>.None;
         try
         {
             using var document = JsonDocument.Parse(line);
             var root = document.RootElement;
             return root.ValueKind == JsonValueKind.Object
                    && root.TryGetProperty("type", out var type) && type.ValueKind == JsonValueKind.String && type.GetString() == "user"
-                   && !(root.TryGetProperty("isSidechain", out var side) && side.ValueKind == JsonValueKind.True)
+                   && !(root.TryGetProperty("isCompactSummary", out var summary) && summary.ValueKind == JsonValueKind.True)
+                   && (root.TryGetProperty("isSidechain", out var side) && side.ValueKind == JsonValueKind.True) == sidechain
                    && root.TryGetProperty("promptId", out var prompt) && prompt.ValueKind == JsonValueKind.String
                    && root.TryGetProperty("timestamp", out var stamp) && stamp.ValueKind == JsonValueKind.String
                    && DateTimeOffset.TryParse(stamp.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var at)
-                ? Maybe.From((prompt.GetString()!, at.ToUniversalTime(), IsFollowUp(root)))
-                : Maybe<(string, DateTimeOffset, bool)>.None;
+                ? Maybe.From(read(root, prompt.GetString()!, at.ToUniversalTime()))
+                : Maybe<T>.None;
         }
         catch (JsonException)
         {
-            return Maybe<(string, DateTimeOffset, bool)>.None;
+            return Maybe<T>.None;
         }
     }
+
+    static string? OriginOf(JsonElement root, string name) =>
+        root.TryGetProperty("origin", out var origin) && origin.ValueKind == JsonValueKind.Object
+        && origin.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    // Who sent a message from another agent: its origin says so, or its text does ("Another Claude session sent a message:",
+    // then <agent-message from="...">), which is all a hand-back has when a reminder line came before it in its turn.
+    static string? SenderOf(JsonElement root) =>
+        OriginOf(root, "kind") == "peer" && OriginOf(root, "from") is { } from ? from
+        : TextOf(root) is { } text && text.StartsWith(SentMessage, StringComparison.Ordinal)
+          && text.IndexOf(SenderTag, StringComparison.Ordinal) is >= 0 and var tag
+          && text.IndexOf('"', tag + SenderTag.Length) is > 0 and var end
+            ? text[(tag + SenderTag.Length)..end]
+            : null;
+
+    const string SentMessage = "Another Claude session sent a message:";
+    const string SenderTag = "<agent-message from=\"";
 
     // A turn-end hook's feedback: an isMeta line whose text (a plain string, or the first text block) opens with the
     // hook's words. A line that only mentions a Stop hook somewhere inside is not one (ClaudeChat's rule, measured 11-30).
     static bool IsFollowUp(JsonElement root) =>
         root.TryGetProperty("isMeta", out var meta) && meta.ValueKind == JsonValueKind.True
-        && root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object
-        && message.TryGetProperty("content", out var content)
-        && (content.ValueKind switch
+        && TextOf(root)?.TrimStart().StartsWith(StopHookFeedback, StringComparison.Ordinal) == true;
+
+    // A line's text: its content as a plain string, or the first text block of it.
+    static string? TextOf(JsonElement root) =>
+        !(root.TryGetProperty("message", out var message) && message.ValueKind == JsonValueKind.Object
+          && message.TryGetProperty("content", out var content)) ? null
+        : content.ValueKind switch
         {
             JsonValueKind.String => content.GetString(),
             JsonValueKind.Array => content.EnumerateArray()
@@ -409,5 +537,5 @@ public static class ClaudeTurns
                 .Select(block => block.GetProperty("text").GetString())
                 .FirstOrDefault(),
             _ => null,
-        })?.TrimStart().StartsWith(StopHookFeedback, StringComparison.Ordinal) == true;
+        };
 }

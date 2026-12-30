@@ -279,18 +279,38 @@ public static class WakeLedger
     /// so the digest and the audit count it as the same wake) and its calls are marked FollowUp. One WITH an entry of its
     /// own (a wake that happened to come by the hook) keeps its own cause. None given: every turn stands alone, as before.
     /// </param>
+    /// <param name="handBacks">
+    /// The turn starts a helper agent's hand-back began, each with when the turn that started the helper began
+    /// (ClaudeTurns.HelpersOf; report #213, Deskbar task 1a6665a7). Such a turn is the starting turn's work going on, so it
+    /// takes that turn's cause, whatever the ledger recorded meanwhile. An entry recorded meanwhile is a wake that has not
+    /// begun its turn yet, so it is left for the next turn that is no hand-back.
+    /// </param>
     public static IReadOnlyList<(DateTimeOffset At, Maybe<WakeEntry> Cause, bool FollowUp)> Attribute(IEnumerable<WakeEntry> entries,
         string sessionId, IEnumerable<DateTimeOffset> turnStarts, IEnumerable<DateTimeOffset> calls,
-        IReadOnlySet<DateTimeOffset>? followUps = null)
+        IReadOnlySet<DateTimeOffset>? followUps = null, IReadOnlyDictionary<DateTimeOffset, DateTimeOffset>? handBacks = null)
     {
         var own = entries.Where(entry => entry.SessionId == sessionId).ToList();
         var starts = turnStarts.Order().ToList();
+        bool IsHandBack(DateTimeOffset start) => handBacks?.ContainsKey(start) == true;
+        // Where the search for a turn's own entry begins: the turn before it, hand-backs passed over. When only hand-backs
+        // are known before it, the first of them, so an entry from hours ago is not taken for this turn's.
+        Maybe<DateTimeOffset> Before(int i) =>
+            starts.Take(i).Where(start => !IsHandBack(start)).TryLast().Or(starts.Take(i).TryFirst());
         // Each turn's cause in order, so a follow-up can take the one before it (a chain of follow-ups reaches back to the
-        // turn that began them). Aggregate keeps it a fold rather than a loop with an index.
+        // turn that began them) and a hand-back the one that started its helper, itself a hand-back perhaps. Aggregate keeps
+        // it a fold rather than a loop with an index.
         var turns = starts
-            .Select((start, i) => (Start: start, Own: CauseOf(own, sessionId, start, i == 0 ? Maybe<DateTimeOffset>.None : Maybe.From(starts[i - 1]))))
+            .Select((start, i) => (Start: start, Own: IsHandBack(start) ? Maybe<WakeEntry>.None : CauseOf(own, sessionId, start, Before(i))))
             .Aggregate(new List<(Maybe<WakeEntry> Cause, bool FollowUp)>(), (all, turn) =>
             {
+                if (handBacks is not null && handBacks.TryGetValue(turn.Start, out var startedIn))
+                {
+                    // `all` holds the turns before this one, so this finds the starting turn among them. Not found when it
+                    // is older than what was read: the last entry before it then, as for a call before every known turn.
+                    var starter = starts.Take(all.Count).ToList().FindLastIndex(start => start <= startedIn);
+                    all.Add(starter < 0 ? (CauseOf(own, sessionId, startedIn, Maybe<DateTimeOffset>.None), false) : all[starter]);
+                    return all;
+                }
                 var inherits = turn.Own.HasNoValue && all.Count > 0 && all[^1].Cause.HasValue && followUps?.Contains(turn.Start) == true;
                 all.Add(inherits ? (all[^1].Cause, true) : (turn.Own, false));
                 return all;

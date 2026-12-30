@@ -12,7 +12,7 @@ namespace Deskbar.App;
 //   * On every sum of the dead reckoning (ClaudeSessions.Reckoning.cs, every 30 seconds while sessions run), right after
 //     the estimate, on the UI thread. No reading, probe or model call of its own: the sum's ledger, the rate it reckoned
 //     at, the window's readings, and each session's calls and turn starts, which the sum's reader keeps as the files grow
-//     (UsageReader.TurnStartsOf). Each call is tied to the wake that started its turn with the wake ledger's own
+//     (UsageReader.PromptsOf). Each call is tied to the wake that started its turn with the wake ledger's own
 //     attribution (WakeLedger.Attribute over WakeLog's entries), the same the investigator's digest uses.
 //   * Which signals are tripped is kept in memory. A signal going from not tripped to tripped is a trip (UsageAlarm.Step),
 //     pushed on AlarmTrips; the App hands each one to the usage investigator (UsageInvestigationActions.Trip), which owns
@@ -175,20 +175,16 @@ public sealed partial class ClaudeSessions
 
     // A session's calls since the alarm's look-back, each with the wake that started its turn, as the digest ties them
     // (UsageDigest.CallsOf does the same from lines read whole).
-    static IEnumerable<DigestCall> Attributed(string sessionId, SessionTurns session, IReadOnlyList<WakeEntry> entries, DateTimeOffset since)
-    {
-        var calls = session.Calls.Where(call => call.At >= since).OrderBy(call => call.At).ToList();
-        var causes = WakeLedger.Attribute(entries, sessionId, session.TurnStarts, calls.Select(call => call.At), session.FollowUps);
-        return calls.Zip(causes, (call, cause) =>
-            new DigestCall(sessionId, call, WakeLedger.CauseName(cause.Cause), cause.Cause.Map(entry => entry.At), cause.FollowUp));
-    }
+    static IEnumerable<DigestCall> Attributed(string sessionId, SessionTurns session, IReadOnlyList<WakeEntry> entries, DateTimeOffset since) =>
+        UsageDigest.Attributed(sessionId, session.Calls.Where(call => call.At >= since).OrderBy(call => call.At).ToList(),
+            session.Prompts, session.Launches, entries);
 
     /// <summary>
-    /// A session's calls in the sum (its subagents' included), when each of its turns began, and the keys of its calls
-    /// that are expected rewrites rather than cold reloads (UsageReader.RewritesOf), and the turn starts a turn-end hook's
-    /// feedback began (UsageReader.FollowUpsOf), which attribution charges to the wake before them;
+    /// A session's calls in the sum (its subagents' included), the prompts that began its turns, the keys of its calls
+    /// that are expected rewrites rather than cold reloads (UsageReader.RewritesOf), and the turns that gave its helpers
+    /// their work (UsageReader.LaunchesOf), to which attribution charges the helpers' calls;
     /// Created is when its oldest transcript was made.
     /// </summary>
-    sealed record SessionTurns(IReadOnlyList<UsageCall> Calls, IReadOnlyList<DateTimeOffset> TurnStarts, IReadOnlySet<string> Rewrites,
-        IReadOnlySet<DateTimeOffset> FollowUps, DateTimeOffset Created);
+    sealed record SessionTurns(IReadOnlyList<UsageCall> Calls, IReadOnlyList<TurnPrompt> Prompts, IReadOnlySet<string> Rewrites,
+        IReadOnlyList<HelperLaunch> Launches, DateTimeOffset Created);
 }
