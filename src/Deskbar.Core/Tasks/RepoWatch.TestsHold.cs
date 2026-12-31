@@ -84,7 +84,7 @@ public static partial class RepoWatch
               + "Deskbar reads GitHub once a minute, so if it just turned green, ask again in a minute. "
               + (wakes
                   ? "While it runs, end your turn: Deskbar tells you when the checks finish. "
-                  : "Deskbar tells you when the checks finish only for pull requests your task records (task pr <url>). ")
+                  : "Deskbar tells you when the checks finish only for pull requests your task records (task pr <url>, for this task's own work only). Leave another session's pull request out of the question until it is green. ")
               + "If the user has to decide about it before that, ask a question, not for the merge.";
     }
 

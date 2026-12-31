@@ -1271,14 +1271,16 @@ public sealed partial class RemoteControl
     {
         var unrecorded = AskedPullRequests.In(task.Question.GetValueOrDefault(""))
             .Where(l => task.PullRequests.All(p => p.Key != l.Key) && task.DeployPullRequests.All(p => p.Key != l.Key)
-                && !board.Tasks.Any(t => t.Id != task.Id && t.PullRequests.Any(p => p.Key == l.Key)))
+                && !board.Tasks.Any(t => t.Id != task.Id && AskedPullRequests.Records(t, l)))
             .ToArray();
         return unrecorded.Length == 0
             ? Maybe<string>.None
             : $"Your question links {string.Join(", ", unrecorded.Select(l => l.Url))}, which your task does not record. "
               + "If one is a pull request you did not open whose merge comes before a deploy (a release's pull request in a stacks repository), "
               + "run deskbar.cmd task pr <url> --deploy --session <your session id>: Deskbar then tells you when it is merged, even if it already is. "
-              + "One that is your own work: deskbar.cmd task pr <url> --session <your session id>.";
+              + "One that is your own work: deskbar.cmd task pr <url> --session <your session id>. "
+              // Deskbar-reports #217: a reminder that lists other sessions' pull requests owes nothing here.
+              + "One you only list for the user, such as another session's, needs neither.";
     }
 
     // Whatever the ask answered, the session hears nothing. A refusal from RequestAttention is the app's concern (it

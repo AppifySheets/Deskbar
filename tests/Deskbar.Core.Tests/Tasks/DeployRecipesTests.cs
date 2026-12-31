@@ -983,6 +983,22 @@ public sealed class DeployRecipesTests : IDisposable
         Assert.Empty(watch.Wakes);
     }
 
+    // Deskbar-reports #217: settling records nothing, and a recipe waits only for recorded pull requests, so a merge no task
+    // records is told to the session even while the recipe is live.
+    [Fact]
+    public void A_settled_merge_no_task_records_is_told_while_a_recipe_is_live()
+    {
+        using var watch = new Watch();
+        var stranger = Portal with { Number = Portal.Number + 1000 };
+        Assert.True(watch.Tasks.Ask(watch.Id, $"Merge [iam.ge]({stranger.Url})", "s1").IsSuccess);
+        Assert.True(watch.Tasks.SetDeployRecipe(watch.Id, [Page], Maybe<string>.None).IsSuccess);
+
+        watch.Tasks.SettleQuestion(new Settlement(watch.Id, watch.Task.Question.Value, "Merged.", [(stranger, PullRequestState.Merged)]));
+
+        Assert.Equal([$"watch nudge {watch.Id}"], watch.Wakes);
+        Assert.DoesNotContain(watch.Task.PullRequests, p => p.Key == stranger.Key);
+    }
+
     // Review finding: a pull request closed without a merge is news the recipe cannot act on, so its session still hears it.
     [Fact]
     public void A_settled_question_still_tells_a_close_while_a_recipe_is_live()

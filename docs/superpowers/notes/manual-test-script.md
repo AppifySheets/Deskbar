@@ -1377,8 +1377,9 @@ PM4. Ask linking a pull request, then close it without merging: the question set
      merging".
 PM5. (Task ede8dbe8.) Open the pull request some way other than the session's `gh pr create` (on the GitHub page), so
      the task does not list it, and have the idle session ask for its merge. Merge it: within 30 seconds the question
-     settles, the task lists the pull request, and the session wakes with "Your question is settled: ... merged" and goes
-     on to its runs and deploy without anyone commenting. With PM4's close instead, it wakes with "closed without merging"
+     settles and the session wakes with "Your question is settled: ... merged", records the pull request with `task pr` and
+     goes on to its runs and deploy without anyone commenting. A task that only lists other sessions' pull requests records
+     none of them (Deskbar-reports #217). With PM4's close instead, it wakes with "closed without merging"
      and the task lists nothing.
 
 ## A reply sets the question aside while Claude works

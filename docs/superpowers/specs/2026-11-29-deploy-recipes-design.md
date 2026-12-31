@@ -124,6 +124,7 @@ live recipe must cost no session wake, so every road that wakes a session is clo
   installing a Deskbar build), and that is kept: the board is right. Only the watch nudge that would tell the session of
   a MERGE is not sent while the recipe is live (TaskService.SettleQuestion and SettleRunning); the recipe reports the
   deploy and finishes the task. A pull request closed without a merge is still told: the recipe cannot act on it.
+  So is a merge no task records (Deskbar-reports #217).
 * A recipe Deskbar dropped puts the task back on the deploy check even with a plain question open. That check tells the
   session to run `task answered` only when the open question is a deploy hand-over, and otherwise to leave the question
   to the user, so it never settles an unrelated question.

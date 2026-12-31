@@ -837,7 +837,9 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // told at once, so the next poll does not tell the same merge a second time as a deploy merge.
     public Result AddDeployPullRequest(Guid id, PullRequestLink link)
     {
-        var heard = Board.Tasks.Any(t => t.Id == id && t.PullRequests.Any(p => p.Key == link.Key))
+        // Or a settled question told it and recorded nothing (Deskbar-reports #217), which only toldBySettling remembers.
+        var heard = toldBySettling.Contains((id, link.Key))
+            || Board.Tasks.Any(t => t.Id == id && t.PullRequests.Any(p => p.Key == link.Key))
             && watch.Seen.TryGetValue(link.Key, out var seen) && seen != PullRequestState.Open;
         return ApplyIfChanged(Board.AddDeployPullRequest(id, link, now())
             .Map(board => heard ? board.DeployPullRequestsEnded(id, [link.Key]) : board));
@@ -975,7 +977,8 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     // NO WAKES WHILE A RECIPE IS LIVE. The point of a recipe is that its session costs nothing while the deploy is awaited,
     // so no road that wakes a session may lead to it: DeployWaits and StalledTasks leave the task out, DeployNotices does
     // not notice it (DeployReported tells the watch instead), a question Deskbar settles on it by a merge or the running
-    // build sends no watch nudge (SettleQuestion, SettleRunning), and the thread lines below are Deskbar's own, which are
+    // build sends no watch nudge (SettleQuestion, SettleRunning; a close, or a merge no task records, is told all the same,
+    // since the recipe cannot act on it), and the thread lines below are Deskbar's own, which are
     // never announced on Commented. A match settles a deploy hand-over on the board (TaskBoard.RecipeDeployed) and, once
     // the recipe is no longer live, wakes the session ONCE to finish the task (Deskbar-reports #131, RecipeMatchedNow).
 
@@ -2254,12 +2257,17 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>
     /// Deskbar settles a question whose pull requests are merged or closed (PullRequestWatch, task b7f987b4). Saves and
     /// pulses only when the task still waited on that very question (TaskBoard.SettleQuestion).
-    /// Since task ede8dbe8 it also (1) records each merged pull request of the question on the task, as `task pr` would:
-    /// the question was about the task's own work, and without a recorded pull request `task deployed` is refused and no
-    /// deploy notice can reach the task; and (2) wakes the session through the watch's nudges with what happened, for every
-    /// close and for each merge the minute poll does not cover (RepoWatch.Covers, judged on the task as it was before this
-    /// recorded anything), since that poll tells its own merges and one merge must not be told twice.
+    /// Since task ede8dbe8 it also wakes the session through the watch's nudges with what happened, for every close and for
+    /// each merge the minute poll does not cover (RepoWatch.Covers), since that poll tells its own merges and one merge must
+    /// not be told twice.
     /// </summary>
+    // IT RECORDS NO PULL REQUEST ON THE TASK (Deskbar-reports #217). It used to put every merged pull request of the
+    // question that no other task recorded on this one, taking the question to be about the task's own work. A repeating
+    // task that only lists the open pull requests waiting for the user's merge (task 9786c205) got 18 of them that way, one
+    // batch per reminder: watched as their author, told to later runs as its own, and asked about in deploy checks. Nothing
+    // here can tell a listed pull request from the task's own one opened some other way than `gh pr create`. The session
+    // can, so the wake names each merge no task records and says how to record it (AskedPullRequests.WakeText). That is the
+    // rule the ask's reply already follows (RemoteControl.DeployHint): a registration is never a guess from a text.
     public void SettleQuestion(Settlement settlement)
     {
         var settled = Board.SettleQuestion(settlement.TaskId, settlement.Question, settlement.Note, now(), makeId());
@@ -2267,36 +2275,48 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         var before = Board.Tasks.Single(t => t.Id == settlement.TaskId);
 
         // A pull request another task has recorded is that task's work, only mentioned here ("merge #600 so I can rebase"):
-        // it is not recorded on this one (review finding, task ede8dbe8). Recorded here too, the minute poll would count
-        // this task among its tasks, tell it the merge a second time, follow the runs for it, and its deploy would count.
+        // the session is told whose it is, not asked, and that task's poll still has to see the merge (review finding, task
+        // ede8dbe8). Its deploy pull request counts the same.
         bool OthersOwn(PullRequestLink link) =>
-            Board.Tasks.Any(t => t.Id != settlement.TaskId && t.PullRequests.Any(p => p.Key == link.Key));
+            Board.Tasks.Any(t => t.Id != settlement.TaskId && AskedPullRequests.Records(t, link));
 
-        var recorded = settlement.Ended
-            .Where(e => e.State == PullRequestState.Merged && !OthersOwn(e.Link))
-            .Aggregate(settled, (board, e) => board.AddPullRequest(settlement.TaskId, e.Link, now()) is { IsSuccess: true } added ? added.Value : board);
+        // The merges no task records, this one included: only the session knows whether they are its work (see above).
+        var unrecorded = settlement.Ended
+            .Where(e => e.State == PullRequestState.Merged && !AskedPullRequests.Records(before, e.Link) && !OthersOwn(e.Link))
+            .Select(e => e.Link)
+            .ToArray();
+        // The ones that are another task's work and not this one's: nothing about them is this session's to do.
+        var others = settlement.Ended.Select(e => e.Link).Where(l => !AskedPullRequests.Records(before, l) && OthersOwn(l)).ToArray();
         // A close is always told here: the minute poll has no rule for a pull request closed without a merge (review
         // finding), so leaving a covered one to it would tell nobody. A merge is told here unless the poll covers it.
         var untold = settlement.Ended
             .Where(e => e.State != PullRequestState.Merged || !RepoWatch.Covers(watch, before, e.Link, now()))
             .ToArray();
-        // A merge told here is remembered as seen merged when this task alone records it, so the minute poll, back from a
+        // A merge told here is remembered as seen merged unless another task records it, so the minute poll, back from a
         // spell of failed looks with the link still seen Open, does not tell it again as a new merge (review finding).
         // When another task records it, that task's poll still has to see the merge itself, so nothing is marked.
         // Through StoreWatch (review of Deskbar-reports #146/#152): watch-memory.json must drop the link too, or a restart
         // would bring it back as seen Open and the first poll would tell the merge a second time.
         StoreWatch(RepoWatch.SeenMerged(watch, untold.Where(e => e.State == PullRequestState.Merged && !OthersOwn(e.Link)).Select(e => e.Link)));
-        Commit(recorded);
+        Commit(settled);
         SettledByDeskbar(settlement.TaskId);
         // After the commit, as Watched does: the session reads a board that already shows the question settled.
         // Not a merge while Deskbar checks the task's deploy itself (task 30a1e404, NO WAKES above): the question is settled
         // on the board all the same, and the recipe reports the deploy and finishes the task once the merge runs.
         // Only the merges are held back (review finding): a pull request closed without a merge is news the recipe cannot
-        // act on, and its session must hear it.
-        var told = RecipeLive(settlement.TaskId) ? untold.Where(e => e.State != PullRequestState.Merged).ToArray() : untold;
+        // act on, and its session must hear it. So is a merge no task records: the recipe waits only for recorded ones.
+        var told = RecipeLive(settlement.TaskId)
+            ? untold.Where(e => e.State != PullRequestState.Merged || unrecorded.Contains(e.Link)).ToArray()
+            : untold;
+        toldBySettling = toldBySettling.Union(told.Select(e => (settlement.TaskId, e.Link.Key)));
         if (told.Length > 0)
-            watchNudges.OnNext(new WatchNudge(settlement.TaskId, AskedPullRequests.WakeText(told)));
+            watchNudges.OnNext(new WatchNudge(settlement.TaskId, AskedPullRequests.WakeText(told, unrecorded, others)));
     }
+
+    // The endings SettleQuestion told a task's session, by task and pull request key, so one the session then registers with
+    // `task pr --deploy` is not told again as a deploy merge (AddDeployPullRequest). In memory only: after a restart the
+    // worst case is hearing the same merge once more.
+    ImmutableHashSet<(Guid TaskId, string Key)> toldBySettling = [];
 
     /// <summary>
     /// The Stop button ended the session's turn (task e58a63c4, TaskBoard.TurnStopped): remembers which turn, so no later
