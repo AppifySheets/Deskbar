@@ -1348,15 +1348,17 @@ public sealed record TaskBoard(IReadOnlyList<TaskItem> Tasks)
     public Result<TaskBoard> MarkDone(Guid id, DateTimeOffset now, TimeZoneInfo? zone = null) =>
         Tasks.FirstOrDefault(t => t.Id == id) is { IsOpen: true, Repeat.HasValue: true } recurring
             // A QUESTION FROM AN EARLIER RUN STAYS (Deskbar task 91dbb922, RecurringRuns.QuestionOutlivesRun): the schedule goes
-            // on while the user has not answered, so a later run's done must not take the question from them.
+            // on while the user has not answered, so a later run's done must not take the question from them. RunDoneAt is then
+            // the only trace of the done, since the status stays Waiting on you (RecurringRuns.RunFinished).
             ? ChangeOpen(id, was => RecurringRuns.QuestionOutlivesRun(was)
-                ? was with { NextRun = recurring.Repeat.Value.Schedule.Next(now, zone ?? TimeZoneInfo.Local), UpdatedAt = now }
+                ? was with { NextRun = recurring.Repeat.Value.Schedule.Next(now, zone ?? TimeZoneInfo.Local), RunDoneAt = now, UpdatedAt = now }
                 : RecurringRuns.WithoutAlert(was, now) with
                 {
                     Status = TaskStatus.Backlog,
                     Question = Maybe<string>.None,
                     Assignee = Assignee.Claude,
                     NextRun = recurring.Repeat.Value.Schedule.Next(now, zone ?? TimeZoneInfo.Local),
+                    RunDoneAt = now,
                     UpdatedAt = now,
                 })
                 // A second step on purpose: Woken drops a snooze whenever the status changes in the SAME step, and this

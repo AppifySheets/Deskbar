@@ -34,6 +34,7 @@ public sealed class RecurringTasksTests : IDisposable
         {
             Repeat = new TaskRepeat(schedule, "sonnet", @"C:\repos\TaskSpaces"),
             NextRun = next,
+            RunDoneAt = next.AddHours(-1),
         });
         var store = new JsonTaskStore(dir);
 
@@ -46,6 +47,7 @@ public sealed class RecurringTasksTests : IDisposable
         Assert.Equal(@"C:\repos\TaskSpaces", loaded.Repeat.Value.Folder);
         Assert.Equal(next, loaded.NextRun.Value);
         Assert.Equal(TimeSpan.Zero, loaded.NextRun.Value.Offset);
+        Assert.Equal(next.AddHours(-1), loaded.RunDoneAt.Value);
     }
 
     [Fact]
@@ -58,6 +60,7 @@ public sealed class RecurringTasksTests : IDisposable
 
         Assert.DoesNotContain("\"repeat\"", text);
         Assert.DoesNotContain("\"nextRun\"", text);
+        Assert.DoesNotContain("\"runDoneAt\"", text);
     }
 
     [Theory]

@@ -153,7 +153,9 @@ public static class KeepWarm
             .Where(pair => pair.Latest is { HasValue: true, Value.Replaced: false, Value.EndedByUser: false, Value.Moved: false }
                 && (!pair.Latest.Value.Hosted || hostedWarmable?.Invoke(pair.Latest.Value) == true))
             .Select(pair => (pair.Task, Session: pair.Latest.Value,
-                Since: pair.Task is { Status: TaskStatus.WaitingOnYou, Question.HasValue: true }
+                // Not for a repeating task's question that its finished run did not ask (Deskbar-reports #216): that run
+                // has no work left and the next one starts a fresh session. Work held for the session still counts.
+                Since: pair.Task is { Status: TaskStatus.WaitingOnYou, Question.HasValue: true } && !RecurringRuns.RunFinished(pair.Task)
                     ? Maybe.From((At: pair.Task.WaitingSince.GetValueOrDefault(pair.Task.Raised), Asked: true))
                     : heldSince.TryGetValue(pair.Latest.Value.Id, out var held) ? Maybe.From((At: held, Asked: false))
                     : Maybe<(DateTimeOffset At, bool Asked)>.None))

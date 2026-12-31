@@ -953,6 +953,14 @@ public sealed record TaskItem(
     public Maybe<DateTimeOffset> NextRun { get; init; }
 
     /// <summary>
+    /// When a run of this repeating task last finished with `task done` (TaskBoard.MarkDone), or none. The status cannot
+    /// say it while an earlier run's question is open: the task stays Waiting on you through that done (Deskbar-reports
+    /// #216). Read through RecurringRuns.RunFinished, which checks that no newer run or question came after it. Stored as
+    /// an optional `runDoneAt`.
+    /// </summary>
+    public Maybe<DateTimeOffset> RunDoneAt { get; init; }
+
+    /// <summary>
     /// Whether the task is waiting for its next run (task 0b78269e): it repeats, is open, and sits in Backlog or Done,
     /// the two statuses a finished or not yet started run leaves it in. A run in progress (InProgress, WaitingOnYou) is
     /// not between runs, so the schedule skips an occurrence that falls while one is going rather than queueing it.

@@ -160,7 +160,7 @@ public static class RecurringRuns
     public static RunPresence PresenceOf(TaskItem task, bool held, bool working, bool waitsOnOwnJob, bool windowOpen,
         Maybe<DateTimeOffset> lastSign, DateTimeOffset now) =>
         !held ? RunPresence.None
-        : working || waitsOnOwnJob && !task.IsBetweenRuns
+        : working || waitsOnOwnJob && !RunFinished(task)
             ? lastSign.Map(at => now - at >= StuckAfter).GetValueOrDefault(false) ? RunPresence.Idle : RunPresence.Working
         // The user may be talking to a finished run in its window: not closed under them while they do.
         : windowOpen && lastSign.Map(at => now - at < InUseWithin).GetValueOrDefault(false) ? RunPresence.Working
@@ -249,6 +249,22 @@ public static class RecurringRuns
         && task.Sessions.MaxBy(s => s.Joined) is { } latest && latest.FirstJoined.GetValueOrDefault(latest.Joined) > asked
         && !task.Comments.Any(c => MemoryStops.IsUsersReply(c) && c.At > asked);
 
+    /// <summary>
+    /// Whether the task's last run finished and nothing has begun since: the task is between runs, or it waits on the user
+    /// only for a question that is not that run's (an earlier run's, or one of Deskbar's own about a run that did not
+    /// start) and the run has said `task done`. Its session then has no work left, so it is not kept warm
+    /// (KeepWarm.Candidates), and the next run ends it without a word (Deskbar-reports #216: an hourly check with an old
+    /// question open was warmed after every run and then called "no longer working" five times in a row).
+    /// </summary>
+    // Not finished any more once a newer session joins (a new run), the finished session asks something itself, or the user
+    // writes on the task: his words are that session's to read.
+    public static bool RunFinished(TaskItem task) =>
+        task.IsBetweenRuns
+        || task is { Repeat.HasValue: true, Status: TaskStatus.WaitingOnYou, RunDoneAt: { HasValue: true, Value: var done } }
+            && task.Sessions.MaxBy(s => s.Joined) is { } latest && done >= latest.FirstJoined.GetValueOrDefault(latest.Joined)
+            && (done >= RepliedTasks.AskedAt(task) || IsAlert(task.Question) || IsRepeatQuestion(task.Question))
+            && !task.Comments.Any(c => MemoryStops.IsUsersReply(c) && c.At > done);
+
     // THE SWEEP'S DECISION (task 0b78269e, plan task 4). Pure: the runner asks the machine the two questions it passes in,
     // applies what comes back and never decides anything itself, so every rule below is testable without a disk, a process
     // or a clock.
@@ -295,7 +311,7 @@ public static class RecurringRuns
             ? task.Status is TaskStatus.WaitingOnYou && task.Question == FolderGoneQuestion
                 ? new RunDecision.Skip(task.Id, "its folder is still gone")
                 : new RunDecision.FolderGone(task.Id, task.Repeat.Value.Folder)
-        : RunToEnd(task, found) ? new RunDecision.TakeOver(task.Id, task.Repeat.Value, task.NextRun.Value, RunSince(task))
+        : RunToEnd(task, found) ? new RunDecision.TakeOver(task.Id, task.Repeat.Value, task.NextRun.Value, RunSince(task)) { Finished = RunFinished(task) }
         : new RunDecision.Start(task.Id, task.Repeat.Value);
 
     static RunDecision.Overrun Overrun(TaskBoard board, TaskItem task)
@@ -333,7 +349,11 @@ public abstract record RunDecision(Guid TaskId)
     public sealed record Start(Guid TaskId, TaskRepeat Repeat) : RunDecision(TaskId);
 
     /// <summary>End what is left of the last run (since <paramref name="Since"/>, when known), then start this one.</summary>
-    public sealed record TakeOver(Guid TaskId, TaskRepeat Repeat, DateTimeOffset Due, Maybe<DateTimeOffset> Since) : RunDecision(TaskId);
+    public sealed record TakeOver(Guid TaskId, TaskRepeat Repeat, DateTimeOffset Due, Maybe<DateTimeOffset> Since) : RunDecision(TaskId)
+    {
+        /// <summary>That run finished (RecurringRuns.RunFinished): only its idle session is left, so the thread says nothing.</summary>
+        public bool Finished { get; init; }
+    }
 
     /// <summary>The run before still waits for its turn (<paramref name="Line"/>, its status line): alert, start nothing more.</summary>
     public sealed record StartWaits(Guid TaskId, DateTimeOffset Due, string Line) : RunDecision(TaskId);

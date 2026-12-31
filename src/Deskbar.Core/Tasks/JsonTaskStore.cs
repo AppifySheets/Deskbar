@@ -209,6 +209,9 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
         RepeatDto? Repeat = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), JsonConverter(typeof(TolerantTimeConverter))]
         DateTimeOffset? NextRun = null,
+        // TaskItem.RunDoneAt (Deskbar-reports #216): when a run last finished, or null. Left out while null, and read
+        // tolerantly, so a wrong-typed value reads as none. Still version 2.
+        [property: JsonConverter(typeof(TolerantTimeConverter)), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DateTimeOffset? RunDoneAt = null,
         // TaskItem.QuestionOptions (the inbox's answer buttons): the answers offered with the open question, as strings. Left
         // out of the file while empty, so a task without any is written as before. Read tolerantly like PullRequests: anything
         // but an array reads as none and a non-string entry is skipped (FromDto then keeps them only with a question). Still
@@ -618,6 +621,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
             // The schedule is stored as its canonical text, which TaskRepeats.Parse reads back to the same schedule.
             t.Repeat.HasValue ? new RepeatDto(t.Repeat.Value.Schedule.Text, t.Repeat.Value.Model, t.Repeat.Value.Folder) : null,
             t.NextRun.HasValue ? t.NextRun.Value.ToUniversalTime() : null,
+            t.RunDoneAt.HasValue ? t.RunDoneAt.Value.ToUniversalTime() : null,
             t.QuestionOptions.Count > 0 ? t.QuestionOptions : null,
             t.DeployPullRequests.Count > 0 ? t.DeployPullRequests.Select(p => p.Url).ToArray() : null,
             t.DeployPullRequestsEnded.Count > 0 ? t.DeployPullRequestsEnded : null,
@@ -762,6 +766,7 @@ public sealed class JsonTaskStore(string baseDirectory, Action<string>? trace = 
                 .DistinctBy(p => p.Key).ToArray(),
             Repeat = RepeatOf(d.Repeat),
             NextRun = d.NextRun is { } due ? due.ToUniversalTime() : Maybe<DateTimeOffset>.None,
+            RunDoneAt = d.RunDoneAt is { } runDone ? runDone.ToUniversalTime() : Maybe<DateTimeOffset>.None,
             // The options only mean something beside a question, and only when they obey the limits (AnswerOptions.Check): a
             // hand-edited list that does not reads as none, as a list with no question does, rather than as buttons the
             // rules would never have let an ask store.
