@@ -136,7 +136,7 @@ public static class AskedPullRequests
     //
     // A question that only asks for a merge (AsksMerge) keeps every link: "Merge [#600] so I can rebase on it" asks Petre
     // for exactly that other task's merge, so the merge answers it (the case TaskService.SettleQuestion's OthersOwn was
-    // written for, which then leaves the link off this task's record).
+    // written for).
     //
     // A PULL REQUEST NO TASK RECORDS, AND A QUESTION THAT ASKS FOR DECISIONS (Deskbar-reports #28, #53 and #55, 2026-12-12).
     // The rule above still let two kinds of mention settle a question:
@@ -178,11 +178,11 @@ public static class AskedPullRequests
     // before the ask stand in: that merge is the work the question asked for. Only merges: a merge-only question whose links
     // were all closed WITHOUT a merge before the ask still waits (review finding), since settling it would tell nobody and
     // take a broken hand-over off the user's list. And only as a fallback (review finding): when something linked did end
-    // after the ask, the old rule picks the links, so "merge [#505], stacked on [#504], merged yesterday" neither records
-    // nor tells #504.
+    // after the ask, the old rule picks the links, so "merge [#505], stacked on [#504], merged yesterday" does not
+    // tell #504.
 
     /// <summary>
-    /// The links of a question whose ending settles it, and so the ones its session hears about and its task records
+    /// The links of a question whose ending settles it, and so the ones its session hears about
     /// (Settlement.Ended): the links merged or closed at or after <paramref name="waitingSince"/>; when there are none and
     /// <paramref name="asksMerge"/>, the links merged before it (see above). Empty while any link is unknown or still open:
     /// <paramref name="facts"/> holds what was learned, keyed by <see cref="PullRequestLink.Key"/>, and unknown settles nothing.
@@ -333,15 +333,30 @@ public static class AskedPullRequests
     /// What the session hears when its question was settled by what happened to <paramref name="ended"/>, each link with
     /// its final state: a merge asks it to check the merge commit's runs itself (nothing follows them for a pull request
     /// the minute poll did not watch) and carry on in the briefing's order; a close without a merge asks it to see why.
+    /// <paramref name="unrecorded"/> are the merges no task records: the session is told to put its own work on the task and
+    /// to leave alone what it only listed for the user (Deskbar-reports #217, TaskService.SettleQuestion).
+    /// <paramref name="others"/> are another task's work: their runs, deploy or close are that task's session's to handle.
     /// </summary>
-    // Each link's news, then the instruction for merges once, however many merged.
-    public static string WakeText(IReadOnlyList<(PullRequestLink Link, PullRequestState State)> ended) =>
+    // Each link's news, then the instruction for merges once, however many merged. The unrecorded ones come before it,
+    // since for a pull request that was only listed there are no runs to check and nothing to deploy.
+    public static string WakeText(IReadOnlyList<(PullRequestLink Link, PullRequestState State)> ended, IReadOnlyList<PullRequestLink> unrecorded,
+        IReadOnlyList<PullRequestLink> others) =>
         "Your question is settled: "
         + string.Join("; ", ended.Select(e => e.State == PullRequestState.Merged
             ? $"{e.Link.Label} ({e.Link.Url}) merged"
-            : $"{e.Link.Label} ({e.Link.Url}) was closed without merging, so find out why and carry on, or ask the user"))
+            : $"{e.Link.Label} ({e.Link.Url}) was closed without merging" + (others.Contains(e.Link) ? "" : ", so find out why and carry on, or ask the user")))
         + "."
-        + (ended.Any(e => e.State == PullRequestState.Merged)
+        + (ended.Select(e => e.Link).Where(others.Contains).ToArray() is { Length: > 0 } theirs
+            ? $" {Joined(theirs.Select(l => l.Label).ToArray())} {(theirs.Length == 1 ? "is" : "are")} another task's work, and its session sees to the runs and the deploy: "
+              + "carry on with whatever of yours waited for it, and nothing else."
+            : "")
+        + (unrecorded.Count > 0
+            ? $" No task records {Joined(unrecorded.Select(l => l.Label).ToArray())}. Put each one that is this task's own work on it with "
+              + "deskbar.cmd task pr <url> --session <your session id>, or its deploy cannot be reported; "
+              + "add --deploy for one you did not open whose merge comes before your deploy. "
+              + "One you only listed for the user is not yours: do not record it, and skip what follows for it."
+            : "")
+        + (ended.Any(e => e.State == PullRequestState.Merged && !others.Contains(e.Link))
             ? " Deskbar did not follow the runs on the merge commit, so check them, then carry on in the briefing's order: released, deployed, done."
               // Its base is not known here (Deskbar-reports #179, RepoWatch.Stacked.cs has the rule for the merges the watch sees).
               + " One merged into another branch than the repository's default has not shipped: it ships with the pull request that takes that branch there, so wait for that one."
@@ -444,8 +459,8 @@ public sealed record PullRequestFacts(PullRequestState State, Maybe<DateTimeOffs
 
 /// <summary>
 /// A question to settle: the task, the question as it was read, Deskbar's line for the thread, and every pull request the
-/// question links with the state that settled it (merged or closed), so the session can be told and the merged ones recorded.
+/// question links with the state that settled it (merged or closed), so the session can be told.
 /// Empty for a question taken back because the user cannot make the merge it asks for (AskedPullRequests.OthersMerge, task
-/// 4d890f8c): nothing ended, so nothing is recorded and the session is not woken.
+/// 4d890f8c): nothing ended, so the session is not woken.
 /// </summary>
 public sealed record Settlement(Guid TaskId, string Question, string Note, IReadOnlyList<(PullRequestLink Link, PullRequestState State)> Ended);

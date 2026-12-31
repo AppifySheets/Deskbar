@@ -406,9 +406,10 @@ public sealed class AskedPullRequestsTests
     // --- a settled question wakes its session (task ede8dbe8) -------------------------------------------------------------
 
     // The colleague's case: the question linked a pull request that was not recorded on the task, so the minute poll never
-    // watched it. Settling must record it and tell the session, or the session sits idle with its deploy check undone.
+    // watched it. Settling must tell the session, or the session sits idle with its deploy check undone. It does not
+    // record the pull request (Deskbar-reports #217): it says how to, since only the session knows whose work it is.
     [Fact]
-    public void A_merge_that_settles_a_question_records_the_pull_request_and_wakes_the_session()
+    public void A_merge_that_settles_a_question_wakes_the_session_and_says_how_to_record_the_pull_request()
     {
         var (board, id) = Waiting($"Merge [Deskbar #504]({Url504})");
         using var watch = new Watch(board);
@@ -420,8 +421,11 @@ public sealed class AskedPullRequestsTests
 
         var task = watch.Tasks.Board.Tasks.Single(t => t.Id == id);
         Assert.Equal(TaskStatus.InProgress, task.Status);
-        Assert.Equal([Key504], task.PullRequests.Select(p => p.Key));
+        Assert.Empty(task.PullRequests);
+        Assert.Empty(task.Issues);
         var nudge = Assert.Single(heard);
+        Assert.Contains("No task records Deskbar PR #504.", nudge.Text);
+        Assert.Contains("task pr <url>", nudge.Text);
         Assert.Equal(id, nudge.TaskId);
         Assert.Contains("Deskbar PR #504", nudge.Text);
         Assert.Contains("merged", nudge.Text);
@@ -431,10 +435,71 @@ public sealed class AskedPullRequestsTests
         Assert.Single(heard);
     }
 
-    // Task b7b41050, end to end: the merge came before the ask, so the question is settled on the first look, the pull
-    // request is recorded on the task (its deploy needs it) and the session hears it is merged.
+    // Deskbar-reports #217: a reminder task listed the open pull requests of other sessions, one of them its own here, and
+    // took every one no task recorded as its own once they merged. It keeps what it had, watches no new thread as an
+    // author, and is told only about the unrecorded one that it may not be its work.
     [Fact]
-    public void A_merge_asked_for_after_it_happened_settles_records_and_wakes()
+    public void Listed_pull_requests_are_not_taken_as_the_tasks_own_when_they_merge()
+    {
+        var (board, id) = WaitingWithOwn($"Merge these pull requests:\n\n- [Deskbar #504]({Url504})\n- [Deskbar #505]({Url505})", [], Url505);
+        using var watch = new Watch(board);
+        var heard = new List<WatchNudge>();
+        using var _ = watch.Tasks.WatchNudges.Subscribe(heard.Add);
+        watch.GitHub[Key504] = Merged(Asked.AddMinutes(2));
+        watch.GitHub[Key505] = Merged(Asked.AddMinutes(2));
+
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        var task = watch.Tasks.Board.Tasks.Single(t => t.Id == id);
+        Assert.Equal(TaskStatus.InProgress, task.Status);
+        Assert.Equal([Key505], task.PullRequests.Select(p => p.Key));
+        Assert.DoesNotContain(task.Issues, i => i.Link.Key == Key504);
+        Assert.Contains("No task records Deskbar PR #504.", Assert.Single(heard).Text);
+    }
+
+    // Another task's DEPLOY pull request is that task's work too, so this session is not invited to take it.
+    [Fact]
+    public void Another_tasks_deploy_pull_request_is_not_called_unrecorded()
+    {
+        var (asked, id) = Waiting($"Merge [Deskbar #504]({Url504})");
+        var owner = asked.Create("Deploys 504", Maybe<Guid>.None, Session("s2"), Asked.AddHours(-1), Guid.NewGuid()).Value;
+        var board = owner.Board.AddDeployPullRequest(owner.Task.Id, AskedPullRequests.In(Url504).Single(), Asked).Value;
+        using var watch = new Watch(board);
+        var heard = new List<WatchNudge>();
+        using var _ = watch.Tasks.WatchNudges.Subscribe(heard.Add);
+        watch.GitHub[Key504] = Merged(Asked.AddMinutes(2));
+
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+
+        var nudge = Assert.Single(heard, n => n.TaskId == id);
+        Assert.DoesNotContain("No task records", nudge.Text);
+        Assert.Contains("another task's work", nudge.Text);
+    }
+
+    // The session registers the pull request the wake named, as its own work or as its deploy: it heard of the merge
+    // already, so no later look may tell it again.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_merge_told_by_the_settlement_and_then_registered_is_remembered_as_told(bool deploy)
+    {
+        var (board, id) = Waiting($"Merge [Deskbar #504]({Url504})");
+        using var watch = new Watch(board);
+        watch.GitHub[Key504] = Merged(Asked.AddMinutes(2));
+        watch.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+        var link = AskedPullRequests.In(Url504).Single();
+
+        Assert.True((deploy ? watch.Tasks.AddDeployPullRequest(id, link) : watch.Tasks.AddPullRequest(id, link)).IsSuccess);
+
+        var task = watch.Tasks.Board.Tasks.Single(t => t.Id == id);
+        Assert.Equal(deploy ? [Key504] : [], task.DeployPullRequestsEnded);
+        Assert.Equal(PullRequestState.Merged, watch.Tasks.Watch.Seen[Key504]);
+    }
+
+    // Task b7b41050, end to end: the merge came before the ask, so the question is settled on the first look and the
+    // session hears it is merged.
+    [Fact]
+    public void A_merge_asked_for_after_it_happened_settles_and_wakes()
     {
         var (board, id) = Waiting($"Merge [Deskbar #504]({Url504}) (CI green). The section moved.");
         using var watch = new Watch(board);
@@ -446,7 +511,7 @@ public sealed class AskedPullRequestsTests
 
         var task = watch.Tasks.Board.Tasks.Single(t => t.Id == id);
         Assert.Equal(TaskStatus.InProgress, task.Status);
-        Assert.Equal([Key504], task.PullRequests.Select(p => p.Key));
+        Assert.Empty(task.PullRequests);
         Assert.Contains("Deskbar PR #504", Assert.Single(heard).Text);
     }
 
@@ -478,7 +543,7 @@ public sealed class AskedPullRequestsTests
     }
 
     // A merge-only question that also links a pull request closed without a merge long before the ask ("Merge #505, which
-    // replaces #504"): settled once #505 is in, and only #505 is told and recorded; #504 was history when it was asked.
+    // replaces #504"): settled once #505 is in, and only #505 is told; #504 was history when it was asked.
     [Fact]
     public void An_old_close_in_a_merge_only_question_is_not_told()
     {
@@ -493,7 +558,6 @@ public sealed class AskedPullRequestsTests
 
         var task = watch.Tasks.Board.Tasks.Single(t => t.Id == id);
         Assert.Equal(TaskStatus.InProgress, task.Status);
-        Assert.Equal([Key505], task.PullRequests.Select(p => p.Key));
         Assert.DoesNotContain("#504", Assert.Single(heard).Text);
     }
 
@@ -576,6 +640,10 @@ public sealed class AskedPullRequestsTests
 
         Assert.Empty(watch.Tasks.Board.Tasks.Single(t => t.Id == id).PullRequests);
         Assert.Equal(id, Assert.Single(heard).TaskId);
+        // The other task records it, so this session is told whose it is, not asked, and gets no runs to check.
+        Assert.DoesNotContain("No task records", heard[0].Text);
+        Assert.Contains("Deskbar PR #504 is another task's work", heard[0].Text);
+        Assert.DoesNotContain("released, deployed, done", heard[0].Text);
         Assert.False(watch.Tasks.Watch.Seen.ContainsKey(Key504));
     }
 
