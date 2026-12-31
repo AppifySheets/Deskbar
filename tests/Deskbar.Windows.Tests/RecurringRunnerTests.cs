@@ -129,11 +129,16 @@ public sealed class RecurringRunnerTests : IDisposable
     }
 
     // Deskbar task 91dbb922, Deskbar-reports #190: a finished run's session that never closed is ended and the run starts on
-    // time, with one folded line. Nothing starts before the end has answered, and a comment meanwhile starts no second run.
-    [Fact]
-    public void RunDue_ends_an_idle_last_run_and_then_starts()
+    // time. Nothing starts before the end has answered, and a comment meanwhile starts no second run. A run that had not
+    // finished leaves one folded line; a finished one leaves none (Deskbar-reports #216: the line reads as a failed run).
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RunDue_ends_an_idle_last_run_and_then_starts(bool finished)
     {
         var id = Hourly();
+        Assert.True(tasks.Join(id, new TaskSession("s1", Folder, now, Maybe<DateTimeOffset>.None)).IsSuccess);
+        if (finished) Assert.True(tasks.MarkDone(id).IsSuccess);
         idle.Add(id);
         var answer = new Subject<Result>();
         endAnswer = answer;
@@ -149,7 +154,9 @@ public sealed class RecurringRunnerTests : IDisposable
         answer.OnNext(Result.Success());
 
         Assert.Equal(id, Assert.Single(starts).Task);
-        Assert.True(Assert.Single(Task(id).Comments, c => c.ByDeskbar).Settled.HasValue);
+        var lines = Task(id).Comments.Where(c => c.ByDeskbar).ToList();
+        Assert.Equal(finished ? 0 : 1, lines.Count);
+        Assert.All(lines, line => Assert.True(line.Settled.HasValue));
         Assert.False(Task(id).Question.HasValue);
     }
 

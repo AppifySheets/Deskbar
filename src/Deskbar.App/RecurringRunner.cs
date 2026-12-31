@@ -16,7 +16,8 @@ namespace Deskbar.App;
 //                 or once `claude` has answered, leaves Claude's words in the thread and asks StartFailedQuestion; the
 //                 next occurrence tries again.
 //   TakeOver   -> Rescheduled, then `end` (ClaudeSessions.EndRun) for what is left of the last run, and only after it
-//                 answered the Start above, with a folded line saying so. A session that could not be ended is an alert.
+//                 answered the Start above, with a folded line saying so, unless that run had finished (TakeOver.Finished):
+//                 then it only left an idle session behind. A session that could not be ended is an alert.
 //   Skip       -> TaskService.Rescheduled (the next occurrence, worked out from now: no queue, no catch-up) and a trace
 //                 line saying why.
 //   Overrun    -> Rescheduled as Skip, and said out loud (Deskbar-reports #118): a folded Deskbar line on the thread naming
@@ -120,8 +121,8 @@ sealed class RecurringRunner(
             case RunDecision.Start(var id, var repeat):
                 Start(id, repeat, asked.Contains(id));
                 break;
-            case RunDecision.TakeOver(var id, var repeat, var due, var since):
-                TakeOver(id, repeat, due, since, asked.Contains(id));
+            case RunDecision.TakeOver(var id, var repeat, var due, var since) takeOver:
+                TakeOver(id, repeat, due, since, takeOver.Finished, asked.Contains(id));
                 break;
             case RunDecision.StartWaits(var id, var due, var line):
                 Rescheduled(id);
@@ -161,7 +162,8 @@ sealed class RecurringRunner(
 
     // Rescheduled first, so the sweeps meanwhile find nothing due; the start works NextRun out again. The task as the board
     // has it when the end answers decides: closed, or its repeat gone or changed meanwhile, starts what holds then.
-    void TakeOver(Guid id, TaskRepeat repeat, DateTimeOffset due, Maybe<DateTimeOffset> since, bool byUser)
+    // A run that finished (`finished`) leaves no note: "no longer working" would read as a run that failed (Deskbar-reports #216).
+    void TakeOver(Guid id, TaskRepeat repeat, DateTimeOffset due, Maybe<DateTimeOffset> since, bool finished, bool byUser)
     {
         if (tasks.Board.Tasks.FirstOrDefault(t => t.Id == id) is not { } task) return;
         Rescheduled(id);
@@ -174,8 +176,9 @@ sealed class RecurringRunner(
             ended.Match(
                 () =>
                 {
-                    tasks.FoldedNote(id, RecurringRuns.TakeOverNote(due, since, tasks.Now, tasks.Zone))
-                        .TapError(e => trace?.Invoke($"recurring: no comment on {id}: {e}"));
+                    if (!finished)
+                        tasks.FoldedNote(id, RecurringRuns.TakeOverNote(due, since, tasks.Now, tasks.Zone))
+                            .TapError(e => trace?.Invoke($"recurring: no comment on {id}: {e}"));
                     Start(id, now.Value, byUser);
                 },
                 why => Alert(id, RecurringRuns.NotEndedAlert(due, why, tasks.Now, tasks.Zone)));

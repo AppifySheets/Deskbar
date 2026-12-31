@@ -191,6 +191,66 @@ public sealed class RecurringRunsTests
         Assert.True(answered.MarkDone(id, Now.AddMinutes(5), Utc).Value.Tasks.Single().IsBetweenRuns);
     }
 
+    // Deskbar-reports #216: the case above, after that done. The run has finished though the task still waits on the user, so
+    // its session is not kept warm and the next run ends it without the "no longer working" line.
+    static (TaskBoard Board, Guid Id) FinishedUnderAnOldQuestion()
+    {
+        var (board, id) = Running(Now.AddHours(-3));
+        return (board.Ask(id, "which branch?", Now.AddHours(-2)).Value.EndedByUser(id, "s1", Now.AddHours(-1)).Value
+            .Join(id, new TaskSession("s2", Hourly.Folder, Now.AddHours(-1), Maybe<DateTimeOffset>.None), Now.AddHours(-1)).Value
+            .MarkDone(id, Now.AddMinutes(-55), Utc).Value, id);
+    }
+
+    static IReadOnlyList<KeepWarmCandidate> Warm(TaskBoard board, string? held = null) =>
+        KeepWarm.Candidates(board, held is null ? new Dictionary<string, DateTimeOffset>() : new Dictionary<string, DateTimeOffset> { [held] = Now });
+
+    static RunDecision.TakeOver TakenOver(TaskBoard board) =>
+        Assert.IsType<RunDecision.TakeOver>(Assert.Single(RecurringRuns.Plan(board, Now.AddHours(2), _ => RunPresence.Idle, _ => true)));
+
+    [Fact]
+    public void A_finished_run_under_an_older_question_is_not_kept_warm_and_is_taken_over_as_finished()
+    {
+        var (board, _) = FinishedUnderAnOldQuestion();
+        var task = board.Tasks.Single();
+
+        Assert.Equal(TaskStatus.WaitingOnYou, task.Status);
+        Assert.True(RecurringRuns.RunFinished(task));
+        Assert.Empty(Warm(board));
+        Assert.True(TakenOver(board).Finished);
+        // A watch it left behind is no work any more, as for a task between runs.
+        Assert.Equal(RunPresence.Idle, RecurringRuns.PresenceOf(task, true, false, waitsOnOwnJob: true, false, Now, Now));
+        // Work Deskbar holds for the session still keeps it warm.
+        Assert.False(Assert.Single(Warm(board, held: "s2")).Asked);
+    }
+
+    [Fact]
+    public void A_run_is_not_finished_before_its_done_nor_once_something_new_began()
+    {
+        var (board, id) = FinishedUnderAnOldQuestion();
+        // The next run joins: that one has not finished.
+        var next = board.Join(id, new TaskSession("s3", Hourly.Folder, Now, Maybe<DateTimeOffset>.None), Now).Value;
+        // The finished session asks something of its own.
+        var askedAgain = board.Ask(id, "and which tag?", Now).Value;
+        // The user writes: his words are for that session.
+        var replied = board.Comment(id, Maybe<string>.None, "main", Now, Guid.NewGuid()).Value;
+
+        Assert.All([next, askedAgain, replied], b =>
+        {
+            Assert.False(RecurringRuns.RunFinished(b.Tasks.Single()));
+            Assert.True(Assert.Single(Warm(b)).Asked);
+            Assert.False(TakenOver(b).Finished);
+        });
+    }
+
+    // Deskbar's own question about a run that could not start comes after the last run's done, and is not that run's either.
+    [Fact]
+    public void A_finished_run_is_not_kept_warm_for_a_start_that_failed()
+    {
+        var (board, id) = Running(Now.AddHours(-1));
+
+        Assert.Empty(Warm(board.MarkDone(id, Now.AddMinutes(-30), Utc).Value.Ask(id, RecurringRuns.StartFailedQuestion, Now).Value));
+    }
+
     // Review of the branch: the start message is nobody's reply, and an alert is no question to set aside.
     [Fact]
     public void A_scheduled_start_is_known_and_an_alert_is_never_set_aside()
