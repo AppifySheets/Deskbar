@@ -298,7 +298,8 @@ public static class UsageDigest
         {
             text.AppendLine("Top sessions:");
             text.AppendLine();
-            text.AppendLine("| Session | Woken by | Calls | First call wrote | Spent | Transcript |");
+            // A row is one session, named by its task, so the heading is the audit table's; the transcript tells two sessions of one task apart (report #219).
+            text.AppendLine("| Task | Woken by | Calls | First call wrote | Spent | Transcript |");
             text.AppendLine("|---|---|--:|--:|--:|---|");
             top.ToList().ForEach(row => text.AppendLine(
                 $"| {Cell(row.Label)} | {row.Cause} | {row.Calls} | {Tokens(row.FirstWritten)} ({Money(row.FirstDollars, row.FirstPoints)}) | {Money(row.Dollars, row.Points)} | `{Cell(row.Transcript)}` |"));
