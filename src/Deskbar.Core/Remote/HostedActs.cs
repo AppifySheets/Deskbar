@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Domain;
+using Deskbar.Core.Tasks;
 
 namespace Deskbar.Core.Remote;
 
@@ -63,6 +64,12 @@ public sealed record HostedActQueue(ValueList<PendingAct> Pending)
     // Whether an act of this kind for this session is already waiting: a second Stop pressed while the first waits for a
     // sleeping server need not queue a second stop.
     public bool Waits(string sessionId, string kind) => Pending.Any(p => p.Act.SessionId == sessionId && p.Act.Kind == kind);
+
+    // Whether a deploy check for this session is already waiting (Deskbar task f75b93a4). DeployWaits sends another every
+    // two hours until the wake ledger shows one arrived, and that entry comes only with the server's answer: a server asleep
+    // overnight would otherwise get one check for each try when it wakes. The one waiting says all the next would.
+    public bool DeployCheckWaits(string sessionId) =>
+        Pending.Any(p => p.Act.SessionId == sessionId && p.Reason == nameof(WakeReason.DeployCheck));
 
     // ---- a comment for a PC that stays away continues on this one (Deskbar task b7135fd2) ----
     //
