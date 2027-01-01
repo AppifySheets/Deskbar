@@ -144,6 +144,7 @@ public sealed class UsageDigestTests
         Assert.Contains("- 06:16 fast-burn: 18 points in 15 minutes", text);
         Assert.Contains("Burst 05:58 to 06:16: 28 calls by 6 sessions", text);
         Assert.Contains("| limit-resume | 4 | 12 | $13.44 (6.9 pt) | 87% |", text);
+        Assert.Contains("| Task | Woken by | Calls | First call wrote | Spent | Transcript |", text);
         Assert.Contains("| a7604100 \"Find what used 64%\" | limit-resume | 3 | 400K ($3.20 (1.7 pt)) | $3.36 (1.7 pt) | `C:\\Users\\x\\.claude\\projects\\p\\ls1.jsonl` |", text);
         Assert.Contains("Cold reloads (100K or more written in one call): 5,", text);
         Assert.Contains("Empty wakes (Deskbar's own, 7 calls or fewer, a point or more): 4, $13.44 (6.9 pt).", text);
