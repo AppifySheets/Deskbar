@@ -58,7 +58,9 @@ namespace Deskbar.Core.Tasks;
 // for the usage reset and lost to a restart, or skipped because the session had no waiter, would be a day late.
 //
 // A CHECK THAT DID NOT GET THERE IS TRIED AGAIN after RetryAfter, or at the next slot if that comes first. Trying costs no
-// tokens when nothing is woken, and while CommentWaker still holds the last one the new one is dropped (HeldOnce).
+// tokens when nothing is woken, and while CommentWaker still holds the last one, or it waits for a server that is away, the
+// new one is dropped (HeldOnce, HostedActQueue.DeployCheckWaits). One gap is accepted: a compaction before the resume writes
+// the same ledger entry, so when it works and the resume after it does not, the next check is the next slot's.
 //
 // DEPLOY RECIPES (Deskbar task 30a1e404, spec docs/superpowers/specs/2026-11-29-deploy-recipes-design.md, "The seam
 // with the round sessions"). A task with a LIVE recipe is left out: Deskbar reads the app's page and compares the commit

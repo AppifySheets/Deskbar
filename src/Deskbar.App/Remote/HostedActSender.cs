@@ -113,7 +113,10 @@ public sealed class HostedActSender : IDisposable
     public void Comment(Guid taskId, TaskSession session, string message, IReadOnlyCollection<Guid> comments,
         WakeReason reason = WakeReason.UserComment, Maybe<TimeSpan> turnAge = default, bool intoTurnOnly = false, bool stopsTurn = false)
     {
-        if (intoTurnOnly) IntoTurn(taskId, session, message, reason, turnAge);
+        // One deploy check at a time waits for a server that is away (HostedActQueue.DeployCheckWaits).
+        if (reason == WakeReason.DeployCheck && queue.DeployCheckWaits(session.Id))
+            trace($"hosted acts: a deploy check for {session.Id} not queued, one waits already");
+        else if (intoTurnOnly) IntoTurn(taskId, session, message, reason, turnAge);
         else Queue(taskId, session, HostedActKind.Comment, message, comments, reason, turnAge, stopsTurn);
     }
 

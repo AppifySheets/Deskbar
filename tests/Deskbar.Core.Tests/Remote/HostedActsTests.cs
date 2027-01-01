@@ -96,6 +96,18 @@ public sealed class HostedActsTests
         Assert.False(queue.Waits("session-2", HostedActKind.Stop));
     }
 
+    // Task f75b93a4: a deploy check is tried every two hours until one arrives, so a server asleep overnight must find one.
+    [Fact]
+    public void A_deploy_check_waiting_for_its_server_is_known_by_its_session()
+    {
+        var queue = HostedActQueue.Empty.With(Act() with { Reason = nameof(WakeReason.UserComment) });
+        Assert.False(queue.DeployCheckWaits("session-1"));
+
+        queue = queue.With(Act() with { Reason = nameof(WakeReason.DeployCheck) });
+        Assert.True(queue.DeployCheckWaits("session-1"));
+        Assert.False(queue.DeployCheckWaits("session-2"));
+    }
+
     [Fact]
     public void The_server_carries_an_act_out_once_and_answers_a_repeat_with_the_first_answer()
     {
