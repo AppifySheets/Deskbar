@@ -1041,6 +1041,36 @@ public sealed partial class CommentWakerTests : IDisposable
         Assert.Equal(0, waker.HeldCount);
     }
 
+    // Task f75b93a4: with a day between checks, one whose resume was refused must not count as made. It is neither parked in
+    // the inbox nor recorded in the wake ledger, so DeployWaits sends another after RetryAfter.
+    [Fact]
+    public void A_deploy_check_whose_resume_is_refused_is_not_parked_and_is_tried_again()
+    {
+        var id = ClaudeTask("aaaaaaaa-1");
+        var portal = new PullRequestLink("AppifySheets", "portal", 579);
+        Assert.True(tasks.AddPullRequest(id, portal).IsSuccess);
+        var none = new HashSet<string>();
+        tasks.Stalled(none, none);
+        Assert.True(tasks.Ask(id, "Redeploy the portal stack", Maybe<string>.From("aaaaaaaa-1"), deploy: true).IsSuccess);
+        tasks.Arrived(new RunningBuild("AppifySheets", "Deskbar", "2.6.104", "0123456789abcdef0123456789abcdef01234567"),
+            new Dictionary<string, PullRequestArrival> { [portal.Key] = new(PullRequestState.Merged, false) });
+        tasks.WakeEntries = () => wakes;
+        resumeAnswer = _ => Result.Failure("not now");
+        live.OnNext([]);
+        using var waker = Waker();
+
+        // Past the third slot, so the next one is hours away and only the retry can send the second check.
+        clock = At.AddMinutes(96);
+        tasks.Stalled(none, none);
+        Assert.Single(resumed);
+        Assert.Empty(wakes);
+        Assert.False(File.Exists(Path.Combine(folder, "aaaaaaaa-1.md")));
+
+        clock = At.AddMinutes(96 + 121);
+        tasks.Stalled(none, none);
+        Assert.Equal(2, resumed.Count);
+    }
+
     // 2026-11-29, 13:50: a deploy check at the cap went into the inbox of a session that did not run, its waiter retired,
     // and nothing ever resumed the session to read it; every later slot then found "only a lapsed inbox" and was skipped.
     // DeployWaits now holds the slot at the cap; this is the race where the cap filled between that poll and the delivery.

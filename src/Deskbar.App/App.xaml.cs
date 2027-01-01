@@ -2492,6 +2492,8 @@ public partial class App : Application
         var watchMemoryPath = Path.Combine(stateDir, Core.Tasks.WatchMemoryFile.FileName);
         tasks.RestoreWatchMemory(Core.Tasks.WatchMemoryFile.Read(watchMemoryPath, ClickTrace.On ? ClickTrace.Write : null));
         tasks.WatchMemoryChanged.Subscribe(pulls => saves.Write(watchMemoryPath, Core.Tasks.WatchMemoryFile.Serialize(pulls)));
+        // The deploy checks that went out, from the wake ledger (task f75b93a4): DeployWaits repeats none and retries the rest.
+        tasks.WakeEntries = () => wakes!.Entries;
         // SNOOZED TASKS COME BACK BY THEMSELVES (task 6da8d7eb, TaskBoard.WakeDue): once now, for a snooze that ran out
         // while Deskbar was not running, then every SnoozeSweep on the UI thread, where every task change runs. A snooze
         // ends up to that much late, which nobody snoozing for an hour notices; a sweep that finds nothing due saves and

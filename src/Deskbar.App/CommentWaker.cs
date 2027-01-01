@@ -580,7 +580,7 @@ sealed class CommentWaker : IDisposable
         // joins the queue (Deskbar task 2d78c194, PendingNudges), so a restart before it goes does not lose it.
         var watched = tasks.WatchNudges.Select(nudge => WatchDelivery(nudge, KeepsAcrossRestart(nudge) ? Guid.NewGuid() : Maybe<Guid>.None));
         // A QUESTION WAITING ON A DEPLOY (task 6a4104c0, DeployWaits) rides them too: on a schedule that backs off from 15
-        // minutes to 2 hours, the idle session of a task waiting on the user for a deploy is woken to check whether its
+        // minutes to once a day, the idle session of a task waiting on the user for a deploy is woken to check whether its
         // change runs yet (SessionBriefing.DeployCheck). Quiet like the watch's nudges, since it comes back on a schedule
         // and a line per check would fill the thread. Dropped when the question was answered or the deploy reported while
         // it waited behind another delivery.
@@ -594,8 +594,8 @@ sealed class CommentWaker : IDisposable
             // It comes back on a schedule: one held for a task is enough.
             HeldOnce = "deploy-check",
             // Review finding: a terminal or VS Code session whose waiter has lapsed only gets the inbox, nobody reads it
-            // until the user types there, and every slot would add one more identical check (up to 12 a day). Skipped
-            // instead; the next slot tries again, and the user sees the question meanwhile.
+            // until the user types there, and every slot would add one more identical check. Skipped
+            // instead; DeployWaits tries again after RetryAfter, and the user sees the question meanwhile.
             NotIntoLapsedInbox = true,
         });
         // A STRANDED COMMENT'S RETRY (task 777a8519, Strand below) rides them too, once its session can take it: every list
@@ -1402,7 +1402,7 @@ sealed class CommentWaker : IDisposable
             // limit sends it there (ToInbox), and DeployWaits holds the slot in both already, so this is mostly the race
             // where the cap filled between that poll and this delivery (Restrained's resume already under way is the other
             // road here). Parked, the check waited unread with its waiter retired, and every later slot was skipped by the
-            // case above (2026-11-29, 13:50 to 14:21). Skipped instead, the next slot checks again.
+            // case above (2026-11-29, 13:50 to 14:21). Skipped instead, it is tried again (DeployWaits.RetryAfter).
             case WakePlan.Inbox(var sessionId) when delivery.NotIntoLapsedInbox && !listed.Any(agent => agent.SessionId == sessionId && agent.HasProcess):
                 trace?.Invoke($"comment waker: {delivery.What} on {taskId} skipped, session {sessionId} does not run, so nothing would read its inbox");
                 break;
@@ -1973,8 +1973,15 @@ sealed class CommentWaker : IDisposable
     // A retry's words landing back in the inbox were recorded in the wake ledger when they first landed, so they are not
     // recorded again (review of the ledger's branch): twenty failed retries would otherwise be twenty entries, each one
     // handing the next typed turn to the comment.
+    // A DEPLOY CHECK IS NOT PARKED EITHER (NotIntoLapsedInbox; Deskbar task f75b93a4): its session did not take it, and in the
+    // inbox it would count as made in the wake ledger, so the next one would come up to a day later. DeployWaits tries again.
     void Strand(Guid taskId, string sessionId, string message, Delivery delivery)
     {
+        if (delivery.NotIntoLapsedInbox)
+        {
+            trace?.Invoke($"comment waker: {delivery.What} on {taskId} skipped, session {sessionId} could not be resumed with it");
+            return;
+        }
         Into(taskId, sessionId, message, delivery.Reason, recorded: delivery.Retrying is null, comment: CommentOf(delivery));
         if (!delivery.ByUser && delivery.Retrying is null) return;
         var parked = delivery.Retrying is { } retried

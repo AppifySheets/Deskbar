@@ -12,8 +12,6 @@ namespace Deskbar.Core.Tests.Tasks;
 public sealed class DeployWaitsTests
 {
     static readonly DateTimeOffset asked = new(2026, 11, 27, 15, 44, 0, TimeSpan.Zero);
-    // Deskbar started long before the ask, unless a test says otherwise.
-    static readonly DateTimeOffset started = asked.AddHours(-1);
     static readonly Guid id1 = Guid.Parse("11111111-0000-0000-0000-000000000001");
     static readonly PullRequestLink portal = new("AppifySheets", "portal", 579);
     const string Redeploy = "Mark stacks PR #309 ready and merge it, then Pull and redeploy the portal stack in Portainer.";
@@ -35,11 +33,13 @@ public sealed class DeployWaitsTests
 
     static readonly IReadOnlySet<string> nobodyBusy = new HashSet<string>();
 
-    static DeployWaitStep Step(TaskItem task, DateTimeOffset now, ImmutableDictionary<Guid, DateTimeOffset>? nudged = null,
-        IReadOnlySet<string>? busy = null, IReadOnlyDictionary<string, PullRequestArrival>? states = null, DateTimeOffset? since = null,
-        IReadOnlySet<string>? limitHeld = null, bool atCap = false) =>
-        DeployWaits.Step(new TaskBoard([task]), busy ?? nobodyBusy, states ?? merged, NotSelf, now, since ?? started,
-            nudged ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty, limitHeld, atCap);
+    static WakeEntry Check(DateTimeOffset at, WakeReason reason = WakeReason.DeployCheck) => new(at, "s1", id1, reason);
+
+    static DeployWaitStep Step(TaskItem task, DateTimeOffset now, ImmutableDictionary<Guid, DateTimeOffset>? tried = null,
+        IReadOnlySet<string>? busy = null, IReadOnlyDictionary<string, PullRequestArrival>? states = null,
+        IReadOnlySet<string>? limitHeld = null, bool atCap = false, DateTimeOffset? checkedAt = null) =>
+        DeployWaits.Step(new TaskBoard([task]), busy ?? nobodyBusy, states ?? merged, NotSelf, now,
+            checkedAt is { } at ? DeployWaits.CheckedAt([Check(at)]) : DeployWaits.CheckedAt([]), tried ?? ImmutableDictionary<Guid, DateTimeOffset>.Empty, limitHeld, atCap);
 
     // 2026-11-29, 13:50: two checks went out with 8 to 15 sessions running against a cap of 5, waited unread in the
     // inboxes of sessions nothing resumed, and the next slots were skipped. At the cap the slot is held, not spent.
@@ -48,10 +48,10 @@ public sealed class DeployWaitsTests
     {
         var during = Step(Waiting(), asked.AddMinutes(16), atCap: true);
         Assert.Empty(during.Nudge);
-        Assert.False(during.Nudged.ContainsKey(id1));
-        var after = Step(Waiting(), asked.AddMinutes(25), during.Nudged);
+        Assert.False(during.Tried.ContainsKey(id1));
+        var after = Step(Waiting(), asked.AddMinutes(25), during.Tried);
         Assert.Equal([id1], after.Nudge);
-        Assert.Equal(asked.AddMinutes(15), after.Nudged[id1]);
+        Assert.Equal(asked.AddMinutes(25), after.Tried[id1]);
     }
 
     // The same on a usage limit that has not reset: the check would only wait in the stopped session's inbox.
@@ -61,21 +61,41 @@ public sealed class DeployWaitsTests
         var held = new HashSet<string> { "s1" };
         var during = Step(Waiting(), asked.AddMinutes(16), limitHeld: held);
         Assert.Empty(during.Nudge);
-        Assert.Equal([id1], Step(Waiting(), asked.AddMinutes(40), during.Nudged).Nudge);
+        Assert.Equal([id1], Step(Waiting(), asked.AddMinutes(40), during.Tried).Nudge);
         // A held session of ANOTHER task holds nothing here.
         Assert.Equal([id1], Step(Waiting(), asked.AddMinutes(16), limitHeld: new HashSet<string> { "other" }).Nudge);
     }
 
     [Fact]
-    public void The_schedule_backs_off_from_15_minutes_to_every_2_hours()
+    public void The_schedule_backs_off_from_15_minutes_to_once_a_day()
     {
         Assert.Null(DeployWaits.LatestSlot(asked, asked.AddMinutes(14)));
         Assert.Equal(asked.AddMinutes(15), DeployWaits.LatestSlot(asked, asked.AddMinutes(15)));
         Assert.Equal(asked.AddMinutes(15), DeployWaits.LatestSlot(asked, asked.AddMinutes(44)));
         Assert.Equal(asked.AddMinutes(45), DeployWaits.LatestSlot(asked, asked.AddMinutes(45)));
-        Assert.Equal(asked.AddMinutes(105), DeployWaits.LatestSlot(asked, asked.AddMinutes(224)));
-        Assert.Equal(asked.AddMinutes(225), DeployWaits.LatestSlot(asked, asked.AddMinutes(225)));
-        Assert.Equal(asked.AddMinutes(105 + 120 * 40), DeployWaits.LatestSlot(asked, asked.AddMinutes(105 + 120 * 40 + 119)));
+        Assert.Equal(asked.AddMinutes(45), DeployWaits.LatestSlot(asked, asked.AddMinutes(94)));
+        Assert.Equal(asked.AddMinutes(95), DeployWaits.LatestSlot(asked, asked.AddMinutes(95)));
+        Assert.Equal(asked.AddMinutes(95), DeployWaits.LatestSlot(asked, asked.AddMinutes(95 + 359)));
+        var sameDay = asked.AddMinutes(95).AddHours(6);
+        Assert.Equal(sameDay, DeployWaits.LatestSlot(asked, sameDay));
+        Assert.Equal(sameDay, DeployWaits.LatestSlot(asked, sameDay.AddHours(23)));
+        Assert.Equal(sameDay.AddDays(1), DeployWaits.LatestSlot(asked, sameDay.AddDays(1)));
+        Assert.Equal(sameDay.AddDays(40), DeployWaits.LatestSlot(asked, sameDay.AddDays(40).AddHours(23)));
+    }
+
+    // Task f75b93a4: on 2026-12-31 one question standing for days was checked 12 times, each check a cold reload of the
+    // whole conversation. Polled every minute, a standing question is checked four times on its first day, then once a day.
+    [Fact]
+    public void A_question_standing_for_days_is_checked_once_a_day()
+    {
+        var checks = Enumerable.Range(0, 3 * 24 * 60)
+            .Aggregate((Tried: ImmutableDictionary<Guid, DateTimeOffset>.Empty, At: ImmutableList<int>.Empty), (so, minute) =>
+            {
+                // Each check reaches its session at once.
+                var step = Step(Waiting(), asked.AddMinutes(minute), so.Tried, checkedAt: so.At.IsEmpty ? null : asked.AddMinutes(so.At[^1]));
+                return (step.Tried, step.Nudge.Count > 0 ? so.At.Add(minute) : so.At);
+            }).At;
+        Assert.Equal([15, 45, 95, 95 + 360, 95 + 360 + 1440, 95 + 360 + 2880], checks);
     }
 
     // The iam.ge case: asked at 15:44, the user deployed, and the session is woken at 15:59 to look.
@@ -85,7 +105,7 @@ public sealed class DeployWaitsTests
         Assert.Empty(Step(Waiting(), asked.AddMinutes(14)).Nudge);
         var step = Step(Waiting(), asked.AddMinutes(15));
         Assert.Equal([id1], step.Nudge);
-        Assert.Equal(asked.AddMinutes(15), step.Nudged[id1]);
+        Assert.Equal(asked.AddMinutes(15), step.Tried[id1]);
     }
 
     // Task a193f19f: the iam.ge hand-over stood from 11-29 to 12-04 with no check, because its only pull request was
@@ -116,8 +136,8 @@ public sealed class DeployWaitsTests
     public void A_slot_is_nudged_once_and_the_next_comes_30_minutes_later()
     {
         var first = Step(Waiting(), asked.AddMinutes(15));
-        Assert.Empty(Step(Waiting(), asked.AddMinutes(30), first.Nudged).Nudge);
-        Assert.Equal([id1], Step(Waiting(), asked.AddMinutes(45), first.Nudged).Nudge);
+        Assert.Empty(Step(Waiting(), asked.AddMinutes(30), first.Tried).Nudge);
+        Assert.Equal([id1], Step(Waiting(), asked.AddMinutes(45), first.Tried).Nudge);
     }
 
     // A busy session is at work already; its slot is taken once it is quiet, not lost.
@@ -127,16 +147,42 @@ public sealed class DeployWaitsTests
         var busy = new HashSet<string> { "s1" };
         var during = Step(Waiting(), asked.AddMinutes(16), busy: busy);
         Assert.Empty(during.Nudge);
-        Assert.Equal([id1], Step(Waiting(), asked.AddMinutes(20), during.Nudged).Nudge);
+        Assert.Equal([id1], Step(Waiting(), asked.AddMinutes(20), during.Tried).Nudge);
     }
 
-    // A release restarts Deskbar; every task waiting on a deploy must not wake at once.
+    // A release restarts Deskbar several times a day and forgets the tries; the wake ledger keeps every check that went out
+    // from being made again. A slot that passed while Deskbar was off is still owed: with a day between checks, a computer
+    // off every night at that hour would otherwise never check.
     [Fact]
-    public void A_slot_from_before_Deskbar_started_is_not_nudged()
+    public void After_a_restart_a_check_made_is_not_repeated_and_a_missed_one_is_made_once()
     {
-        var since = asked.AddMinutes(20);
-        Assert.Empty(Step(Waiting(), asked.AddMinutes(21), since: since).Nudge);
-        Assert.Equal([id1], Step(Waiting(), asked.AddMinutes(45), since: since).Nudge);
+        var sameDay = asked.AddMinutes(95).AddHours(6);
+        Assert.Empty(Step(Waiting(), sameDay.AddHours(3), checkedAt: sameDay.AddMinutes(1)).Nudge);
+
+        var morning = sameDay.AddDays(1).AddHours(9);
+        Assert.Equal([id1], Step(Waiting(), morning, checkedAt: sameDay.AddMinutes(1)).Nudge);
+        Assert.Empty(Step(Waiting(), morning.AddHours(1), checkedAt: morning).Nudge);
+    }
+
+    // Review finding: a check skipped because the session had no waiter spent its slot, so the next came a day later.
+    [Fact]
+    public void A_check_that_did_not_reach_its_session_is_tried_again_after_two_hours()
+    {
+        var day = asked.AddMinutes(95).AddHours(6).AddDays(3);
+        var first = Step(Waiting(), day, checkedAt: day.AddDays(-1));
+        Assert.Equal([id1], first.Nudge);
+        Assert.Empty(Step(Waiting(), day.AddMinutes(119), first.Tried, checkedAt: day.AddDays(-1)).Nudge);
+        Assert.Equal([id1], Step(Waiting(), day.AddHours(2), first.Tried, checkedAt: day.AddDays(-1)).Nudge);
+        // One that got there is not.
+        Assert.Empty(Step(Waiting(), day.AddHours(2), first.Tried, checkedAt: day.AddMinutes(1)).Nudge);
+    }
+
+    // Only a deploy check counts: another wake of the same task did not look at the deploy.
+    [Fact]
+    public void The_last_check_is_the_latest_deploy_check_in_the_wake_ledger()
+    {
+        var at = DeployWaits.CheckedAt([Check(asked.AddHours(2)), Check(asked.AddHours(1)), Check(asked.AddHours(3), WakeReason.UserComment)]);
+        Assert.Equal(asked.AddHours(2), Assert.Single(at).Value);
     }
 
     // A task waiting on the user for something else (clinical questions, with an earlier pull request merged) is not woken.
@@ -177,7 +223,7 @@ public sealed class DeployWaitsTests
         Assert.Empty(Step(reported, asked.AddHours(1)).Nudge);
     }
 
-    // Resuming a dead session every two hours for good costs more than the check is worth.
+    // Resuming a dead session once a day for good costs more than the check is worth.
     [Fact]
     public void A_task_whose_session_has_ended_is_not_checked()
     {
@@ -190,9 +236,9 @@ public sealed class DeployWaitsTests
     public void A_session_off_the_list_for_a_poll_is_not_nudged_twice_for_one_slot()
     {
         var first = Step(Waiting(), asked.AddMinutes(15));
-        var gone = Step(Waiting(session: Ended("s1")), asked.AddMinutes(16), first.Nudged);
+        var gone = Step(Waiting(session: Ended("s1")), asked.AddMinutes(16), first.Tried);
         Assert.Empty(gone.Nudge);
-        Assert.Empty(Step(Waiting(), asked.AddMinutes(17), gone.Nudged).Nudge);
+        Assert.Empty(Step(Waiting(), asked.AddMinutes(17), gone.Tried).Nudge);
     }
 
     [Fact]
@@ -200,7 +246,7 @@ public sealed class DeployWaitsTests
     {
         var first = Step(Waiting(), asked.AddMinutes(15));
         var closed = Waiting() with { Status = TaskStatus.Closed, Question = Maybe<string>.None };
-        Assert.Empty(Step(closed, asked.AddMinutes(16), first.Nudged).Nudged);
+        Assert.Empty(Step(closed, asked.AddMinutes(16), first.Tried).Tried);
     }
 
     // The check is Deskbar's, not the user replying: read as a reply it would set aside the question it checks.
