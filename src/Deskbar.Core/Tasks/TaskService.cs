@@ -2844,12 +2844,13 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
     /// <summary>What the task's header says while a comment of the user's was not picked up (NotPickedUp), if one was.</summary>
     public Maybe<string> NotPickedUpWords(Guid id) => notPickedUp.TryGetValue(id, out var words) ? words : Maybe<string>.None;
 
-    // A QUESTION WAITING ON A DEPLOY IS CHECKED (task 6a4104c0, DeployWaits' header): the slot last nudged per task, and
-    // when this Deskbar's first poll ran (slots before it are not nudged, so a restart wakes nobody at once). In memory
-    // only: a restart forgets the slots, and the next one comes within two hours.
-    ImmutableDictionary<Guid, DateTimeOffset> deployChecked = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
-    DateTimeOffset? firstPoll;
+    // A QUESTION WAITING ON A DEPLOY IS CHECKED (task 6a4104c0, DeployWaits' header): when a check was last sent off per task,
+    // in memory only. Which checks reached their session is the wake ledger's to say, across restarts (WakeEntries).
+    ImmutableDictionary<Guid, DateTimeOffset> deployTried = ImmutableDictionary<Guid, DateTimeOffset>.Empty;
     readonly Subject<Guid> deployChecks = new();
+
+    /// <summary>The wake ledger's entries (WakeLog.Entries), set by the app once: DeployWaits reads the deploy checks that went out.</summary>
+    public Func<IReadOnlyList<WakeEntry>> WakeEntries { private get; set; } = () => [];
 
     /// <summary>
     /// The tasks waiting on the user for a deploy whose idle session is to be woken now to check it (DeployWaits), for the
@@ -3268,11 +3269,10 @@ public sealed class TaskService(ITaskStore store, Func<DateTimeOffset> now, Func
         toRegenerate.ToList().ForEach(regenerations.OnNext);
         // Last, the waiting tasks whose question waits on a deploy (task 6a4104c0): their idle session is woken on
         // DeployWaits' schedule to check whether it runs yet. Read from the board as saved above; changes nothing on it.
-        firstPoll ??= now();
         // Held at the cap and on a usage limit like the stalled ask above (DeployWaits' A SLOT IS HELD): a check now could
         // only wait unread in a session nothing resumes.
-        var checks = DeployWaits.Step(step.Board, busy, arrivals, NeedsNoDeployReport, now(), firstPoll.Value, deployChecked, limitHeld, holdDeployChecks ?? holdAsks);
-        deployChecked = checks.Nudged;
+        var checks = DeployWaits.Step(step.Board, busy, arrivals, NeedsNoDeployReport, now(), DeployWaits.CheckedAt(WakeEntries()), deployTried, limitHeld, holdDeployChecks ?? holdAsks);
+        deployTried = checks.Tried;
         checks.Nudge.ToList().ForEach(id =>
         {
             trace?.Invoke($"tasks: woke the session of {Line(step.Board, id)} to check the deploy its question waits on");

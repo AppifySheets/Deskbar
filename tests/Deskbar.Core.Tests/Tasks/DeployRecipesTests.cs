@@ -488,8 +488,8 @@ public sealed class DeployRecipesTests : IDisposable
 
         Assert.True(DeployWaits.WaitsOnDeploy(dropped, MergedFacts, _ => false));
         Assert.Equal(dropAt, DeployWaits.ScheduleFrom(dropped));
-        var step = DeployWaits.Step(new TaskBoard([dropped]), new HashSet<string>(), MergedFacts, _ => false, dropAt.AddMinutes(15), Now,
-            ImmutableDictionary<Guid, DateTimeOffset>.Empty);
+        var step = DeployWaits.Step(new TaskBoard([dropped]), new HashSet<string>(), MergedFacts, _ => false, dropAt.AddMinutes(15),
+            DeployWaits.CheckedAt([]), ImmutableDictionary<Guid, DateTimeOffset>.Empty);
         Assert.Equal([dropped.Id], step.Nudge);
 
         // A deploy reported since the drop ends it; one reported before does not count.

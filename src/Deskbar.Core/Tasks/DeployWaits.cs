@@ -20,7 +20,7 @@ namespace Deskbar.Core.Tasks;
 // halves are needed: the question alone would wake a task whose change is reported already, and the merged pull request
 // alone would wake a task waiting on the user for something else entirely (d8ec9aa7 waited hours on clinical questions
 // with its design pull request merged and no deploy reported). A session that has ended is left alone: resuming a dead
-// session every two hours for good costs more than the nudge is worth, and the user sees the question anyway.
+// session once a day for good costs more than the nudge is worth, and the user sees the question anyway.
 //
 // ONLY A HAND-OVER, AND NEVER AFTER "CANNOT TELL" (Deskbar-reports #157 and #185, task f177f7ca). Any question holding the
 // word "deploy" used to count, for sessions whose briefing did not know --deploy yet. But a merged pull request with no
@@ -34,14 +34,31 @@ namespace Deskbar.Core.Tasks;
 // compares the times), so that one is still checked.
 //
 // WHEN. On a schedule counted from when the question began to stand (RepliedTasks.AskedAt), backing off: 15 minutes after
-// the ask, then 30 minutes later, then 60, then every 2 hours. Most deploys land within the hour, so the first checks are
-// close together; a question left for days costs a short turn every two hours. The schedule is fixed by the ask, not by
-// the last change on the task, so a session that sets its status line while checking does not restart it. A new question
+// the ask, then 30 minutes later, then 50, then 6 hours, then once a day. The schedule is fixed by the ask, not by the
+// last change on the task, so a session that sets its status line while checking does not restart it. A new question
 // starts a new schedule.
 //
-// A SLOT MISSED WHILE BUSY is taken once the sessions are quiet again (each slot is nudged at most once, the latest due
-// one). A slot that passed before this Deskbar started is NOT taken: after a restart (a release restarts Deskbar several
-// times a day) every task waiting on a deploy would otherwise be woken at once. The next slot comes in two hours at most.
+// WHY ONCE A DAY IN THE END (task f75b93a4). The last gap was 2 hours until 2027-01-01. The prompt cache lives one hour,
+// so each of those checks wrote the whole conversation again, a little longer each time, and mostly to read "not yet": on
+// 2026-12-31 two tasks got 18 checks that wrote 1.9M of the day's 2.77M cold tokens, about 18 points of the five-hour
+// window. A cold check costs the same whatever the gap before it, so only fewer checks cost less. Most deploys land soon
+// after the ask, so the first three stay close together and inside the cache's hour: the third comes 50 minutes after the
+// second, KeepWarm.RoundAfter's figure, where the old 60 found the cache just gone. The one 6 hours later finds a deploy
+// made the same day. After that a deploy can go unseen for up to a day, unless another task reports one of the same
+// repository (DeployNotices) or the user writes on the task, both of which wake the session at once. A page that shows
+// its commit costs nothing to check, and the check itself asks for it (SessionBriefing.DeployCheck).
+//
+// A SLOT IS SPENT BY A CHECK THAT REACHED THE SESSION, and by nothing else (task f75b93a4). The wake ledger says when that
+// was: every road writes its entry once the message went out, on this PC or to a server, and the file outlives a restart
+// (WakeLedger). A slot later than the task's last deploy-check entry is due, however long ago it passed. So a slot missed
+// while the sessions were busy or Deskbar was not running is taken late, once, and a restart (a release restarts Deskbar
+// several times a day) repeats no check that was made. Before, the slot counted as spent when the check was handed to
+// CommentWaker, in memory only, and one from before the start was skipped: with 2 hours between checks that hardly
+// mattered, but with a day between them a computer off every night at the slot's hour would never check, and a check held
+// for the usage reset and lost to a restart, or skipped because the session had no waiter, would be a day late.
+//
+// A CHECK THAT DID NOT GET THERE IS TRIED AGAIN after RetryAfter, or at the next slot if that comes first. Trying costs no
+// tokens when nothing is woken, and while CommentWaker still holds the last one the new one is dropped (HeldOnce).
 //
 // DEPLOY RECIPES (Deskbar task 30a1e404, spec docs/superpowers/specs/2026-11-29-deploy-recipes-design.md, "The seam
 // with the round sessions"). A task with a LIVE recipe is left out: Deskbar reads the app's page and compares the commit
@@ -62,14 +79,23 @@ namespace Deskbar.Core.Tasks;
 // as a busy session's do, and the slot is taken on the first poll under the cap (or after the limit's reset). The stalled
 // ask has held itself back the same way since C3 (StalledTasks.Step's holdAsks).
 //
-// A PURE FUNCTION: the board, the busy sessions, GitHub's answers, the clock, when Deskbar started and which slot was
-// last nudged per task come in; the tasks to nudge now and the next memory go out. TaskService keeps that memory in
+// A PURE FUNCTION: the board, the busy sessions, GitHub's answers, the clock, when each task's last check went
+// out and when one was last tried come in; the tasks to nudge now and the next tries go out. TaskService keeps the tries in
 // memory only.
 public static class DeployWaits
 {
     /// <summary>The gaps between checks: the first after the ask, each next one after the last, the final one repeating.</summary>
     public static readonly IReadOnlyList<TimeSpan> Gaps =
-        [TimeSpan.FromMinutes(15), TimeSpan.FromMinutes(30), TimeSpan.FromMinutes(60), TimeSpan.FromHours(2)];
+        [TimeSpan.FromMinutes(15), TimeSpan.FromMinutes(30), KeepWarm.RoundAfter, TimeSpan.FromHours(6), TimeSpan.FromDays(1)];
+
+    /// <summary>How long after a check that did not reach its session another is tried for the same slot.</summary>
+    public static readonly TimeSpan RetryAfter = TimeSpan.FromHours(2);
+
+    /// <summary>When each task's last deploy check reached a session, from the wake ledger's entries.</summary>
+    public static IReadOnlyDictionary<Guid, DateTimeOffset> CheckedAt(IEnumerable<WakeEntry> wakes) =>
+        wakes.Where(w => w.Reason == WakeReason.DeployCheck && w.TaskId.HasValue)
+            .GroupBy(w => w.TaskId.Value)
+            .ToDictionary(g => g.Key, g => g.Max(w => w.At));
 
     /// <summary>
     /// The latest check slot of a question asked at <paramref name="askedAt"/> that is due by <paramref name="now"/>, or
@@ -77,7 +103,7 @@ public static class DeployWaits
     /// </summary>
     public static DateTimeOffset? LatestSlot(DateTimeOffset askedAt, DateTimeOffset now)
     {
-        // The slots before the repeating gap, walked one by one (three of them), then the repeating gap by arithmetic, so
+        // The slots before the repeating gap, walked one by one (four of them), then the repeating gap by arithmetic, so
         // a question left for weeks costs no loop.
         var slot = askedAt;
         DateTimeOffset? latest = null;
@@ -121,8 +147,8 @@ public static class DeployWaits
         DeployRecipes.DroppedUnreported(task).GetValueOrDefault(RepliedTasks.AskedAt(task));
 
     /// <param name="busy">Every session Claude Code lists busy now: a task with one of them is not woken this poll.</param>
-    /// <param name="started">When this Deskbar started: a slot before it is not nudged (see the header).</param>
-    /// <param name="nudged">The slot last nudged per task (the previous step's <see cref="DeployWaitStep.Nudged"/>).</param>
+    /// <param name="checkedAt">When each task's last check reached its session (<see cref="CheckedAt"/>).</param>
+    /// <param name="tried">When a check was last sent off per task (the previous step's <see cref="DeployWaitStep.Tried"/>).</param>
     /// <param name="limitHeld">
     /// Sessions stopped on a usage limit that has not reset (ClaudeSessions.LimitHeldSessions): a task with a live one of
     /// them keeps its slot for after the reset (see A SLOT IS HELD). Left out, none is.
@@ -130,7 +156,7 @@ public static class DeployWaits
     /// <param name="atCap">The cap on running task sessions is reached: no task is checked and no slot is spent this poll.</param>
     public static DeployWaitStep Step(TaskBoard board, IReadOnlySet<string> busy,
         IReadOnlyDictionary<string, PullRequestArrival> pullRequests, Func<PullRequestLink, bool> selfChecked,
-        DateTimeOffset now, DateTimeOffset started, ImmutableDictionary<Guid, DateTimeOffset> nudged,
+        DateTimeOffset now, IReadOnlyDictionary<Guid, DateTimeOffset> checkedAt, ImmutableDictionary<Guid, DateTimeOffset> tried,
         IReadOnlySet<string>? limitHeld = null, bool atCap = false)
     {
         var held = limitHeld ?? new HashSet<string>();
@@ -140,21 +166,23 @@ public static class DeployWaits
             .Where(_ => !atCap)
             .Where(t => !t.Sessions.Any(s => s.IsLive && (busy.Contains(s.Id) || held.Contains(s.Id))))
             .Select(t => (Task: t, Slot: LatestSlot(ScheduleFrom(t), now)))
-            .Where(x => x.Slot is { } slot && slot >= started && (!nudged.TryGetValue(x.Task.Id, out var last) || slot > last))
-            .Select(x => (x.Task.Id, Slot: x.Slot!.Value))
+            .Where(x => x.Slot is { } slot
+                && (!checkedAt.TryGetValue(x.Task.Id, out var reached) || slot > reached)
+                && (!tried.TryGetValue(x.Task.Id, out var last) || slot > last || now - last >= RetryAfter))
+            .Select(x => x.Task.Id)
             .ToArray();
         // Every OPEN task keeps its memory, waiting or not (review finding): a task drops out of WaitsOnDeploy for a poll
         // whenever its session leaves Claude Code's list (a stop-then-resume delivery of this very check, a VS Code reload,
-        // a snooze), and forgetting its slot then would nudge the same slot again once the session is back. A new question
-        // on the same task gets new slots, all later than the old ones, so the memory needs no reset; only closed or
+        // a snooze), and forgetting its try then would send a check still on its way again once the session is back. A new question
+        // on the same task gets new slots, all later than the old try, so the memory needs no reset; only closed or
         // deleted tasks are dropped, so the map does not grow.
         var keep = board.Tasks.Where(t => t.IsOpen).Select(t => t.Id).ToHashSet();
-        var next = nudged
-            .RemoveRange(nudged.Keys.Where(id => !keep.Contains(id)).ToArray())
-            .SetItems(due.Select(x => KeyValuePair.Create(x.Id, x.Slot)));
-        return new DeployWaitStep(due.Select(x => x.Id).ToArray(), next);
+        var next = tried
+            .RemoveRange(tried.Keys.Where(id => !keep.Contains(id)).ToArray())
+            .SetItems(due.Select(id => KeyValuePair.Create(id, now)));
+        return new DeployWaitStep(due, next);
     }
 }
 
-/// <summary>One poll's answer (DeployWaits.Step): the tasks whose session to wake now, and the slot last nudged per task.</summary>
-public sealed record DeployWaitStep(IReadOnlyList<Guid> Nudge, ImmutableDictionary<Guid, DateTimeOffset> Nudged);
+/// <summary>One poll's answer (DeployWaits.Step): the tasks whose session to wake now, and when a check was last sent off per task.</summary>
+public sealed record DeployWaitStep(IReadOnlyList<Guid> Nudge, ImmutableDictionary<Guid, DateTimeOffset> Tried);
