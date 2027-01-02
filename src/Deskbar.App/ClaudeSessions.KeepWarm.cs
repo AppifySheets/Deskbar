@@ -31,7 +31,8 @@ namespace Deskbar.App;
 //      what it wrote, and a session resumed for the round is stopped (`claude stop`), so a round never holds a process.
 //      Not stopped when real work began in it meanwhile: a prompt that is not a round's, a wake of Deskbar's own, or a
 //      message that arrived in its inbox during the round (a comment then reaches it through CommentWaker's retry).
-//   4. A REPLY THAT NEVER COMES within KeepWarm.ReplyWithin ends the round the same way, traced.
+//   4. A REPLY THAT NEVER COMES within KeepWarm.ReplyWithin ends the round the same way, traced. A session reached through
+//      its inbox goes on retrying the call after that, and is stopped once its cache has expired (StopWhenCold).
 //
 // A ROUND NEVER COMPACTS. Both roads above bypass the compacting wakes on purpose: the inbox road writes to the inbox
 // itself (CommentInbox.Deliver), not through CommentWaker, whose compactFirst seam would turn it into a stop, a compaction
@@ -466,6 +467,11 @@ public sealed partial class ClaudeSessions
             if (inbox?.TakeKeepWarm(call.SessionId) == true)
                 trace?.Invoke($"claude sessions: keep-warm message to {call.SessionId} taken back unread");
             keepWarm?.End();
+            // Timed out (step 4), not replied: the waiter may have handed the message over, and the turn still retries. Not
+            // while a Deskbar window is open on the session, which a stop would close (as for a Restart, StartRound).
+            if (scheduler.Now - call.IssuedAt >= KeepWarm.ReplyWithin)
+                StopWhenCold(call.SessionId, () => TranscriptOf(new TaskSession(call.SessionId, call.Folder, call.IssuedAt, Maybe<DateTimeOffset>.None)),
+                    () => WindowOpenOn(call.TaskId) || (inbox?.Waiting(call.SessionId) ?? false));
             return;
         }
         var realTurn = tasks.TurnsStarted.TryGetValue(replier, out var turn) && turn > call.IssuedAt;
@@ -486,6 +492,30 @@ public sealed partial class ClaudeSessions
                 // Ended only now, so the list leaves the session out until it has really gone (KeepWarmView).
                 if (keepWarm?.InFlight.Map(c => c.IssuedAt == call.IssuedAt).GetValueOrDefault(false) ?? false) keepWarm!.End();
             });
+    }
+
+    // A ROUND LEFT RETRYING IS STOPPED WHEN ITS CACHE EXPIRES (Deskbar task d58aa7c7; the why and the measurements at
+    // KeepWarm.UnansweredUntil). The transcript is read now, for when that is, and again then: a retry that got through
+    // meanwhile, or any real work, leaves the session alone, and so does `spare` (words waiting in its inbox, which the
+    // turn's end hands over). Nothing resumes the session after the stop until real work comes: a round never reads as a
+    // turn cut off (ClaudeTranscript.LastEntry). A background command of the session's own is not lost to the stop, since
+    // a session that runs one is listed busy and got no round (KeepWarm.RoadOf).
+    // Used for this PC's own rounds (FinishRound) and for the ones it carries out for the paired client, on the server
+    // where the session runs (HostedSessionActs.KeepWarmEnd). Called on `scheduler`.
+    void StopWhenCold(string sessionId, Func<Maybe<string>> transcript, Func<bool> spare)
+    {
+        // With the session's short id, whose lookup reads files too (JobShortOf).
+        var read = OffThread(() => Task.FromResult((Until: transcript().Bind(path => KeepWarm.UnansweredUntil(ReadBack(path))), Short: JobShortOf(sessionId))));
+        read.Where(first => first.Until.HasValue)
+            .SelectMany(first => Observable.Timer(first.Until.Value, scheduler))
+            .SelectMany(_ => read)
+            .Where(then => then.Until.HasValue && then.Until.Value <= scheduler.Now && !spare())
+            .Do(_ => trace?.Invoke($"claude sessions: keep-warm of {sessionId} still has no answer and its cache has expired; it is stopped"))
+            .SelectMany(then => StopNow(then.Short))
+            .TakeUntil(stopping)
+            .Subscribe(
+                stopped => stopped.TapError(e => trace?.Invoke($"claude sessions: keep-warm stop of {sessionId} failed: {e}")),
+                error => trace?.Invoke($"claude sessions: keep-warm stop of {sessionId} threw: {error.Message}"));
     }
 
     // --- across a restart (review of the branch; KeepWarmSaved in Core has the reasons) ------------------------------

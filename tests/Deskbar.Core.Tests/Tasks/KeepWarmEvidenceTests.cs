@@ -163,4 +163,34 @@ public class KeepWarmEvidenceTests
         Assert.Equal(T.AddMinutes(51), plan.Value.NextAt);
         Assert.Contains("cut off", blocked.Error);
     }
+
+    // Deskbar task d58aa7c7: the office network reset every connection for 17 minutes, and Claude Code went on retrying a
+    // round until the cache was gone. What its transcript holds meanwhile: the round's prompt, then only request lines.
+    static string Request(DateTimeOffset at) => "{\"type\":\"api-request\",\"timestamp\":\"" + Stamp(at) + "\",\"params\":{\"model\":\"claude-opus-5-5\"}}";
+
+    [Fact]
+    public void A_round_still_retrying_is_unanswered_until_its_cache_expires()
+    {
+        string[] retrying = [Prompt(T), Reply(T), Prompt(T.AddMinutes(50), Round), Request(T.AddMinutes(50)), Request(T.AddMinutes(51))];
+
+        Assert.Equal(T.AddHours(1), KeepWarm.UnansweredUntil(retrying).Value);
+    }
+
+    [Fact]
+    public void A_round_with_an_answer_an_error_or_another_prompt_after_it_is_not_unanswered()
+    {
+        string[] round = [Prompt(T), Reply(T), Prompt(T.AddMinutes(50), Round), Request(T.AddMinutes(50))];
+
+        Assert.True(KeepWarm.UnansweredUntil([.. round, Reply(T.AddMinutes(59), "OK")]).HasNoValue);
+        Assert.True(KeepWarm.UnansweredUntil([.. round, LimitError(T.AddMinutes(59))]).HasNoValue);
+        Assert.True(KeepWarm.UnansweredUntil([.. round, Prompt(T.AddMinutes(59), "next")]).HasNoValue);
+        // No round at the end, or no call to date the cache by: nothing to stop.
+        Assert.True(KeepWarm.UnansweredUntil([Prompt(T), Reply(T), Prompt(T.AddMinutes(50), "next")]).HasNoValue);
+        Assert.True(KeepWarm.UnansweredUntil([Prompt(T.AddMinutes(50), Round), Request(T.AddMinutes(50))]).HasNoValue);
+    }
+
+    // The keeper must not resume it to carry on: that would pay for the very reload the stop saved.
+    [Fact]
+    public void A_session_stopped_in_an_unanswered_round_does_not_read_as_cut_off() =>
+        Assert.False(ClaudeTranscript.WasCutOff([Prompt(T), Reply(T), Prompt(T.AddMinutes(50), Round), Request(T.AddMinutes(50))]));
 }
