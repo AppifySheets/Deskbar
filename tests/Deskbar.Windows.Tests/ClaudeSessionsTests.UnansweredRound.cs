@@ -73,6 +73,25 @@ public partial class ClaudeSessionsTests
         Assert.Empty(rig.Cli.Stops);
     }
 
+    // A ticked comment stops and resumes the session right before the expiry: the comment is only in the resume's prompt,
+    // not in the inbox and not yet in the transcript, so a stop would lose it.
+    [Fact]
+    public async Task An_unanswered_hosted_round_a_comment_just_resumed_is_left_alone()
+    {
+        using var rig = new Rig();
+        var run = await UnansweredRound(rig);
+        await End(rig, run);
+
+        rig.Run(TimeSpan.FromMinutes(4.5));
+        var sent = await Finish(rig, run.Acts.Carry(CommentFor(run.SessionId, "The user's words") with { StopsTurn = true }));
+        Assert.True(sent.IsSuccess);
+        Assert.Contains("The user's words", Prompt(Assert.Single(rig.Cli.Resumes)));
+        var stops = rig.Cli.Stops.Count;
+        rig.Run(TimeSpan.FromMinutes(30));
+
+        Assert.Equal(stops, rig.Cli.Stops.Count);
+    }
+
     // A comment waits for the turn's end: the session has work to do, cold or not.
     [Fact]
     public async Task An_unanswered_hosted_round_with_a_comment_waiting_is_left_alone()

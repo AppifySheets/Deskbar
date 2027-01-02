@@ -217,6 +217,8 @@ public class KeepWarmEvidenceTests
         Assert.True(KeepWarm.UnansweredUntil([.. round, Reply(T.AddMinutes(59), "OK")]).HasNoValue);
         Assert.True(KeepWarm.UnansweredUntil([.. round, LimitError(T.AddMinutes(59))]).HasNoValue);
         Assert.True(KeepWarm.UnansweredUntil([.. round, Prompt(T.AddMinutes(59), "next")]).HasNoValue);
+        // Typed into the session while the round retries: only queued so far.
+        Assert.True(KeepWarm.UnansweredUntil([.. round, "{\"type\":\"queue-operation\",\"operation\":\"enqueue\",\"content\":\"my answer\"}"]).HasNoValue);
         // No round at the end, or no call to date the cache by: nothing to stop.
         Assert.True(KeepWarm.UnansweredUntil([Prompt(T), Reply(T), Prompt(T.AddMinutes(50), "next")]).HasNoValue);
         Assert.True(KeepWarm.UnansweredUntil([Prompt(T.AddMinutes(50), Round), Request(T.AddMinutes(50))]).HasNoValue);
