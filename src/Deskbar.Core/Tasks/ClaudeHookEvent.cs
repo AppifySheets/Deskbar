@@ -113,9 +113,9 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
     public Maybe<string> ToolCommand { get; init; }
 
     /// <summary>
-    /// A PostToolUse hook's tool_response as text: every string inside it, one per line (Bash's is an object with stdout
-    /// and stderr; a failed call's is the error text itself, and PowerShell's shape is not documented, so every string
-    /// counts). "" when there is none. Where `gh pr create` prints the new pull request's link.
+    /// What a PostToolUse hook's tool_response says the command printed (PrintedStrings): stdout and stderr of a Bash or
+    /// PowerShell call, the error text of a failed one, and every string, one per line, of any other shape. "" when there
+    /// is none. Where `gh pr create` prints the new pull request's link.
     /// </summary>
     public string ToolOutput { get; init; } = "";
 
@@ -253,7 +253,7 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
                             && skillInput.ValueKind == JsonValueKind.Object
                     ? Text(skillInput, "skill")
                     : Maybe<string>.None,
-                ToolOutput = root.TryGetProperty("tool_response", out var response) ? string.Join("\n", Strings(response)) : "",
+                ToolOutput = root.TryGetProperty("tool_response", out var response) ? string.Join("\n", PrintedStrings(response)) : "",
                 ToolName = Text(root, "tool_name"),
                 ToolCall = RefusedCalls.KeyOf(root),
                 DialogQuestion = Text(root, "tool_name") == Tasks.DialogQuestion.Tool && root.TryGetProperty("tool_input", out var asked)
@@ -289,6 +289,17 @@ public sealed record ClaudeHookEvent(string Event, string SessionId, string Fold
             return Result.Failure<ClaudeHookEvent>($"the hook's JSON does not parse: {e.Message}");
         }
     }
+
+    // A tool response's strings, and of a shell's only what the command printed (Deskbar-reports #220). Claude Code puts its
+    // own fields beside stdout and stderr: gitOperation, which calls the LAST pull request link in the output "created" even
+    // when a later command printed it and it is another task's, and bashEditDiff, the lines of every file the command
+    // changed, links in them included. Read as output, both put strangers' pull requests on the task. Every object a Bash or
+    // PowerShell call answered with has both stdout and stderr (this machine's transcripts, 2027-01-02).
+    static IEnumerable<string> PrintedStrings(JsonElement response) =>
+        response.ValueKind == JsonValueKind.Object
+        && response.TryGetProperty("stdout", out var stdout) && response.TryGetProperty("stderr", out var stderr)
+            ? Strings(stdout).Concat(Strings(stderr))
+            : Strings(response);
 
     // Every string value inside an element, depth first: a string is itself, an object or array is its members'.
     static IEnumerable<string> Strings(JsonElement element) => element.ValueKind switch

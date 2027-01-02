@@ -329,6 +329,9 @@ public sealed class TaskIssuesTests
         const string output = "Creating issue in octo-org/briefs\n\nhttps://github.com/octo-org/briefs/issues/3\n";
         Assert.Equal([Issue3], TaskIssues.Created("gh issue create --repo octo-org/briefs --title x --body-file b.md", output));
         Assert.Equal([Issue3], TaskIssues.Created("cd x && gh issue create -t x", output));
+        // Deskbar-reports #220: an issue another command of the same call mentions was not filed by it.
+        Assert.Equal([Issue3], TaskIssues.Created("gh issue create -t x; gh issue comment 9 -b y; gh issue list --json url",
+            output + "\nhttps://github.com/octo-org/briefs/issues/9#issuecomment-1\n  \"url\": \"https://github.com/octo-org/briefs/issues/8\",\n"));
         Assert.Empty(TaskIssues.Created("gh issue view 3", output));
         Assert.Empty(TaskIssues.Created("echo gh issue create", output));
         Assert.Empty(TaskIssues.Created(Maybe<string>.None, output));
