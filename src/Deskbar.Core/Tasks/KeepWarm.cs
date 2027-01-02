@@ -311,12 +311,18 @@ public static class KeepWarm
     /// whole cache, so ending the turn with the round (ReplyWithin) would have thrown that away.
     /// </para>
     /// An assistant entry after the prompt is an answer, or an API error that ended the turn; a user entry is real work.
+    /// So is anything queued after it: words typed into the session during a turn stand in the transcript as a queue
+    /// "enqueue" line alone until Claude takes them, which a retrying turn never does, and a stop would lose them. The
+    /// round's own enqueue line comes before its prompt.
     /// </summary>
     public static Maybe<DateTimeOffset> UnansweredUntil(IReadOnlyList<string> lines) =>
         lines.Select((line, index) => (Line: line, Index: index)).LastOrDefault(item => IsRoundPrompt(item.Line)) is { Line: not null } round
+        && !lines.Skip(round.Index + 1).Any(Enqueued.IsMatch)
         && !ClaudeTranscript.AnyEntry(lines.Skip(round.Index + 1))
             ? ResumeCompaction.LastCall(lines).Map(call => call.At + ResumeCompaction.CacheLifeOf(lines))
             : Maybe<DateTimeOffset>.None;
+
+    static readonly System.Text.RegularExpressions.Regex Enqueued = new(@"""operation""\s*:\s*""enqueue""", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     static readonly System.Text.RegularExpressions.Regex UserEntry = new(@"""type""\s*:\s*""user""", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 

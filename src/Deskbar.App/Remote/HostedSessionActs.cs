@@ -267,8 +267,12 @@ public sealed class HostedSessionActs(ClaudeSessions sessions, CommentInbox inbo
             stopped.TapError(e => trace($"hosted acts: keep-warm stop of {id} failed: {e}"));
         }
         // Handed over and not answered: Claude Code may go on retrying it past the cache's expiry (Deskbar task d58aa7c7). A
-        // resumed round needs none of this, it is stopped right above.
-        if (!round.Resumed && !tookBack && reply.HasNoValue) sessions.StopHostedWhenCold(id, request.Folder, () => inbox.Waiting(id));
+        // resumed round needs none of this, it is stopped right above. Spared while an act of this server's stops, compacts or
+        // resumes the session, or did moments ago: a comment taken into a resume's prompt is in neither the inbox nor the
+        // transcript yet, and a stop then would lose it (review of the branch).
+        if (!round.Resumed && !tookBack && reply.HasNoValue)
+            sessions.StopHostedWhenCold(id, request.Folder, () => inbox.Waiting(id) || ResumedLately(id)
+                || beginning.ContainsKey(id) || stopping.Contains(id) || compacting.Contains(id) || escapes.ContainsKey(id));
         trace($"hosted acts: keep-warm of {id} ended ({(tookBack ? "taken back unread" : reply.HasValue ? $"wrote {reply.Value.Written}" : "no reply found")}"
             + $"{(round.Resumed ? realWork ? ", left running for real work" : ", stopped again" : "")})");
         return new HostedActOutcome(HostedActRoad.RoundEnded, reply.GetValueOrDefault());
