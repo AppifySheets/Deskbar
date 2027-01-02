@@ -119,7 +119,7 @@ public sealed class TaskSortTests
         var (first, second) = (sections[0], sections[1]);
         var view = new InboxView(true, [Line(q1, first, 1), Line(q2, first, 30), Line(m1, second, 2), Line(m2, second, 50)]);
 
-        var sorted = TaskSorts.Sorted(view, TaskSort.LongestFirst, _ => null);
+        var sorted = TaskSorts.Sorted(view, TaskSort.LongestFirst, _ => null, _ => false);
 
         Assert.Equal([q2, q1, m2, m1], sorted.Lines.Select(l => l.Id));
     }
@@ -134,7 +134,7 @@ public sealed class TaskSortTests
             Line(b, section, 5, group: deskbar), Line(c, section, 9, group: iam)]);
         var costs = new Dictionary<Guid, decimal?> { [a] = 1m, [aChild] = 99m, [b] = 7m, [c] = 100m };
 
-        var sorted = TaskSorts.Sorted(view, TaskSort.CostliestFirst, id => costs[id]);
+        var sorted = TaskSorts.Sorted(view, TaskSort.CostliestFirst, id => costs[id], _ => false);
 
         // Deskbar's run sorts on its own (b before a's block); iam.ge's dearer line stays in its own run, after it.
         Assert.Equal([b, a, aChild, c], sorted.Lines.Select(l => l.Id));

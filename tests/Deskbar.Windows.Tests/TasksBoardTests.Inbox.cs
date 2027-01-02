@@ -3156,6 +3156,29 @@ public partial class TasksBoardTests
         Assert.Empty(Notes());
         t.Controller.Filter(TaskFilter.OpenAndClosed);
         Assert.Equal([expected], Notes());
+
+        // The oldest closed one is past the cap, and going to it (from Stats, a link) still lists it, under Closed.
+        var oldest = t.Tasks.Board.Tasks.Single(x => x.Title == "Invoice 1").Id;
+        Assert.DoesNotContain(oldest, DrawnInboxLines(t));
+        t.Controller.ShowTask(oldest);
+        Assert.Contains(oldest, t.Window.InboxShown!.Lines.Select(l => l.Id));
+    });
+
+    // A sort orders the open and the closed lines apart: a task closed just now stays under the open ones.
+    [Fact]
+    public void A_sort_keeps_closed_tasks_after_the_open_ones() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var open = t.Tasks.AddNote("Invoice for May", t.Gepha).Value.Id;
+        var closed = t.Tasks.AddNote("Invoice for April", t.Gepha).Value.Id;
+        t.Tasks.Close(closed);
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Controller.SortBy(TaskSort.RecentFirst);
+
+        t.Controller.Filter(TaskFilter.OpenAndClosed);
+
+        Assert.Equal([open, closed], DrawnInboxLines(t));
     });
 
     // The Open and closed chip in the Inbox: one flat list with the closed task in it, whichever tab was on show.

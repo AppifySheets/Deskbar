@@ -2324,7 +2324,12 @@ public sealed partial class TasksBoard : IDisposable
             // A closed task the search lists by its "Closed" tick is on the list already (Deskbar task 43592bc5): switching to
             // the Closed filter would take the open matches away around it.
             var listedBySearch = task.Status == TaskStatus.Closed && SearchesClosed && search.Admits(task);
-            if (!listedBySearch && !TaskViews.Lists(filter, task)) filter = TaskViews.FilterListing(task);
+            // Unless it is older than the closed ones drawn beside open tasks (TaskViews.ClosedBesideOpen): with no line on the
+            // list nothing would open, so then it is the Closed filter, which lists them all (review finding).
+            var pastTheCap = task.Status == TaskStatus.Closed && (listedBySearch || filter == TaskFilter.OpenAndClosed)
+                && !TaskViews.LatestClosed(TaskViews.Grouped(new TaskBoard(tasks.Board.Tasks.Where(search.Admits).ToArray()), TaskFilter.Closed, Resolve(where)))
+                    .Groups.Any(g => g.Tasks.Any(t => t.Id == id));
+            if (pastTheCap || (!listedBySearch && !TaskViews.Lists(filter, task))) filter = TaskViews.FilterListing(task);
             if (!Resolve(where).Admits(task)) where = TaskWorkspaceFilter.All;
             if (!assigneeFilter.Admits(task)) assigneeFilter = TaskAssigneeFilter.All;
             if (goals is not null && !goalFilter.Admits(task, goals.Board)) goalFilter = TaskGoalFilter.All;
@@ -2927,13 +2932,17 @@ public sealed partial class TasksBoard : IDisposable
         // The parts count under the "Waiting for merge" chip too (task 4d890f8c), as it counts under the switch: every
         // number says what it would show under the other filters in force.
         var mergeSearched = WaitingForMergeOnly.Narrow(searched, waitingForMerge, MarkWaitsForMerge);
-        int ClaudeCount(ClaudeSessionFilter part) => TaskViews.Count(ClaudeWorking.Narrow(mergeSearched, part, Busy), filter, shown, assigneeFilter);
+        // Under the search's "Closed" tick the closed matches are on the list too, so every such number takes them in (Deskbar
+        // task 43592bc5; a closed task can still have a live session).
+        int Listed(TaskBoard part) => TaskViews.Count(part, filter, shown, assigneeFilter)
+            + (SearchesClosed ? TaskViews.Count(part, TaskFilter.Closed, shown, assigneeFilter) : 0);
+        int ClaudeCount(ClaudeSessionFilter part) => Listed(ClaudeWorking.Narrow(mergeSearched, part, Busy));
         // The chip says how many tasks it shows: those the Claude switch admits that wait for a merge, under the status,
         // workspace and assignee filters, so the number is the Claude tab's "Waiting for merge" count under the same filters.
         // Counted without the kept selected task, as the switch's parts are: a line that stays only because it is selected
         // is not one the switch shows (review finding).
-        int WaitingForMergeCount() => TaskViews.Count(
-            WaitingForMergeOnly.Narrow(ClaudeWorking.Narrow(searched, claudeFilter, Busy), true, MarkWaitsForMerge), filter, shown, assigneeFilter);
+        int WaitingForMergeCount() => Listed(
+            WaitingForMergeOnly.Narrow(ClaudeWorking.Narrow(searched, claudeFilter, Busy), true, MarkWaitsForMerge));
         // A machine chip's number (task 5602b339): the tasks running there under the switch, the merge chip and the status,
         // workspace and assignee filters, without the kept selected task, as the switch's parts are counted.
         IReadOnlyList<MachineChip> MachineChips()
@@ -2942,7 +2951,7 @@ public sealed partial class TasksBoard : IDisposable
             if (paired.Count == 0) return [];
             var underOthers = WaitingForMergeOnly.Narrow(ClaudeWorking.Narrow(searched, claudeFilter, Busy), waitingForMerge, MarkWaitsForMerge);
             return new[] { Machine.ThisPc }.Concat(paired.Select(Machine.Of))
-                .Select(m => new MachineChip(m, MachineName(m), TaskViews.Count(HostFilter.Narrow(underOthers, Maybe.From(m)), filter, shown, assigneeFilter),
+                .Select(m => new MachineChip(m, MachineName(m), Listed(HostFilter.Narrow(underOthers, Maybe.From(m))),
                     hostFilter.Map(on => on == m).GetValueOrDefault(false)))
                 .ToArray();
         }

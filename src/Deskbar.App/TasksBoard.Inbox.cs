@@ -418,7 +418,8 @@ public sealed partial class TasksBoard
         // after the workspace runs are made, so a sort never mixes two workspaces' captions. The List sorted its own groups
         // by age (View); the Inbox's time is the line's, how long it has been in its state.
         var costs = tasks.Board.Tasks.ToDictionary(t => t.Id, TaskSorts.DollarsOf);
-        inbox = TaskSorts.Sorted(inbox, PanelState.Sort, id => costs.GetValueOrDefault(id));
+        var closedIds = tasks.Board.Tasks.Where(t => t.Status == TaskStatus.Closed).Select(t => t.Id).ToHashSet();
+        inbox = TaskSorts.Sorted(inbox, PanelState.Sort, id => costs.GetValueOrDefault(id), closedIds.Contains);
         return view with
         {
             Inbox = inbox,

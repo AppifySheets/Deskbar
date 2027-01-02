@@ -100,13 +100,16 @@ public static class TaskSorts
     /// workspace group (InboxLine.Group, set while the Inbox groups by workspace) is one caption's, and is sorted on its
     /// own, by the line's time (InboxLine.Since) or by its task's cost (<paramref name="dollarsOf"/>, null for none). A
     /// line drawn under its parent (InboxLine.Nested) moves with the parent. Your order gives the view back as it is.
+    /// The <paramref name="closed"/> tasks' lines are sorted on their own too.
     /// </summary>
-    public static InboxView Sorted(InboxView view, TaskSort sort, Func<Guid, decimal?> dollarsOf) =>
+    // CLOSED LINES ARE A RUN OF THEIR OWN (Deskbar task 43592bc5): a search or the Open and closed filter lists everything in
+    // one section, so without this "most recent first" put a task closed just now above the open ones.
+    public static InboxView Sorted(InboxView view, TaskSort sort, Func<Guid, decimal?> dollarsOf, Func<Guid, bool> closed) =>
         sort == TaskSort.Own
             ? view
             : view with
             {
-                Lines = Runs(view.Lines, l => (l.Section, l.Group))
+                Lines = Runs(view.Lines, l => (l.Section, l.Group, closed(l.Id)))
                     .SelectMany(run => Blocks(run, l => l.Nested, l => l.Since, l => dollarsOf(l.Id), sort))
                     .ToArray(),
             };
