@@ -46,6 +46,38 @@ public sealed class TaskPullRequestsTests : IDisposable
     public void A_gh_pr_create_yields_the_link_it_printed(string command) =>
         Assert.Equal([Pr(523)], TaskPullRequests.Created(command, $"Creating pull request for b into main\n\n{Url523}\n"));
 
+    // Deskbar-reports #220: the same Bash call ran other commands after `gh pr create`, and every pull request they mentioned
+    // went on the task. The shapes are the ones in this machine's transcripts: `gh issue view --json body` (the report's
+    // own), `deskbar.cmd task show` cut down by grep, a `gh pr list` table, a comment's link, and a sentence.
+    [Theory]
+    [InlineData("{\"body\":\"Merge [Deskbar PR #999](https://github.com/AppifySheets/Deskbar/pull/999)\",\"state\":\"OPEN\"}")]
+    [InlineData("  \"pullRequests\": [\n    \"https://github.com/AppifySheets/Deskbar/pull/999\"\n  ]")]
+    [InlineData("https://github.com/AppifySheets/Deskbar/pull/999 MERGED another task's title")]
+    [InlineData("https://github.com/AppifySheets/Deskbar/pull/999#issuecomment-1")]
+    [InlineData("See https://github.com/AppifySheets/Deskbar/pull/999")]
+    public void A_pull_request_another_command_of_the_call_mentions_is_not_created(string other)
+    {
+        Assert.Equal([Pr(523)], TaskPullRequests.Created("gh pr create --fill; other", $"{Url523}\n{other}\n"));
+        Assert.Equal([Pr(523)], TaskPullRequests.Created("other; gh pr create --fill", $"{other}\r\n{Url523}\r\n"));
+    }
+
+    // One call may open several, each on a line of its own or echoed together from variables, and a shell function or a
+    // loop opens more than the command names, so the count of `gh pr create` in it is no limit.
+    [Theory]
+    [InlineData("https://github.com/AppifySheets/Deskbar/pull/523\nhttps://github.com/AppifySheets/Deskbar/pull/524\n")]
+    [InlineData("https://github.com/AppifySheets/Deskbar/pull/523 https://github.com/AppifySheets/Deskbar/pull/524\r\n")]
+    public void Several_opened_in_one_call_are_all_created(string output) =>
+        Assert.Equal([Pr(523), Pr(524)], TaskPullRequests.Created("o(){ gh pr create -R $1 --fill; }; o a; o b", output));
+
+    // Review finding: a captured link the session prints only among other text is still the created one, while it is alone.
+    [Theory]
+    [InlineData("U=$(gh pr create --fill); echo \"PR: $U\"", "PR: https://github.com/AppifySheets/Deskbar/pull/523", 1)]
+    [InlineData("U=$(cd x && gh pr create --fill); gh pr comment $U -b y", "https://github.com/AppifySheets/Deskbar/pull/523#issuecomment-1", 1)]
+    [InlineData("U=$(gh pr create --fill); echo \"PR: $U\"; x", "PR: https://github.com/AppifySheets/Deskbar/pull/523\nsee https://github.com/AppifySheets/Deskbar/pull/999", 0)]
+    [InlineData("gh pr create --fill >/dev/null; x", "see https://github.com/AppifySheets/Deskbar/pull/999", 0)]
+    public void A_captured_link_counts_while_it_is_the_only_one(string command, string output, int created) =>
+        Assert.Equal(created == 1 ? [Pr(523)] : [], TaskPullRequests.Created(command, output));
+
     // Any other command, even one whose output has a pull request link, adds nothing: the hook's filter is best effort.
     [Theory]
     [InlineData("gh pr view 523 --json url")]
@@ -262,6 +294,34 @@ public sealed class TaskPullRequestsTests : IDisposable
 
         Assert.Equal("gh pr create --fill", hook.ToolCommand.Value);
         Assert.Contains(Url523, hook.ToolOutput);
+    }
+
+    // Deskbar-reports #220: Claude Code adds its own reading of the output, gitOperation, which calls the LAST pull request
+    // link it finds "created" even when that is another task's that a later command printed. Only what the commands
+    // printed counts, or that link would pass for one `gh pr create` printed. bashEditDiff, the lines of the files the
+    // command changed, is no output either.
+    [Fact]
+    public void Claude_Codes_own_fields_beside_the_output_are_no_output()
+    {
+        const string other = "https://github.com/AppifySheets/Deskbar/pull/999";
+        var json = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            session_id = "s1",
+            hook_event_name = "PostToolUse",
+            tool_name = "Bash",
+            tool_input = new { command = "gh pr create --fill; gh issue view 9 --json body" },
+            tool_response = new
+            {
+                stdout = $"{Url523}\n{{\"body\":\"{other}\"}}",
+                stderr = "",
+                gitOperation = new { pr = new { number = 999, url = other, action = "created" } },
+                bashEditDiff = new { files = new[] { new { hunks = new[] { new { lines = new[] { " https://github.com/AppifySheets/Deskbar/pull/998" } } } } } },
+            },
+        });
+
+        var hook = ClaudeHookEvent.Parse(json, "claude-vscode", "1").Value;
+
+        Assert.Equal([Pr(523)], TaskPullRequests.Created(hook.ToolCommand, hook.ToolOutput));
     }
 
     // A failed call's tool_response is the error text itself, a string.

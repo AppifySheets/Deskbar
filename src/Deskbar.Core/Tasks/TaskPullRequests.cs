@@ -10,8 +10,8 @@ namespace Deskbar.Core.Tasks;
 // HOW A PULL REQUEST GETS ON A TASK. Two ways, both through TaskBoard.AddPullRequest onto the session's own task:
 //   * by itself: Deskbar's PostToolUse hook (ClaudeHooks in the app) runs when a session's Bash or PowerShell command
 //     matches `gh pr create*`, which is how sessions here open pull requests. `gh pr create` prints the new pull
-//     request's URL, and Created reads it out of the tool's output. The hook's `if` filter keeps it from running on
-//     every other command; that filter is best effort (Claude Code runs the hook anyway when it cannot split a command),
+//     request's URL on a line of its own, and Created reads it out of the tool's output. The hook's `if` filter keeps it
+//     from running on every other command; that filter is best effort (Claude Code runs the hook anyway when it cannot split a command),
 //     so Created checks the command again and ignores anything else.
 //   * by hand: `task pr <url> --session <id>`, for a pull request opened some other way (the GitHub web page, `gh api`,
 //     a script), or one opened before this existed.
@@ -48,13 +48,46 @@ public static class TaskPullRequests
         @"^\s*(?:(?<word>[A-Za-z][A-Za-z0-9_.-]*)\s+(?:pr|pull)\s*(?=[#\d])|(?<pr>pr|pull)(?![A-Za-z])\s*|(?<word>[A-Za-z][A-Za-z0-9_.-]*)\s*(?=#)|(?<word>[A-Za-z][A-Za-z0-9_.-]*)\s+)?#?(?<number>\d{1,7})\s*$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
+    // WHICH LINKS IN THE OUTPUT ARE THE CREATED ONES (Deskbar-reports #220). The hook gets one output for the whole Bash
+    // call, and sessions put more than one command in it: a call that ran `gh pr create` and then `gh issue view --json
+    // body` put the pull request that issue's text links, another task's, on this task. So only a line with nothing on it
+    // but plain links counts: `gh pr create` and `gh issue create` print the new link on a line of its own, and a session
+    // that opens several echoes them together ("$P1 $P2"). JSON, a table row, a sentence or a comment's link
+    // (#issuecomment-1) is another command's. Measured on 2027-01-02 in this machine's transcripts: every one of 577 calls
+    // whose `gh pr create` link was printed has it on such a line, and so has every one of the 22 for `gh issue create`.
+    // Two things this does not do. It does not count: a loop or a shell function runs one `gh pr create` in the text many
+    // times. And a bare link another command prints (`gh pr view 9 --json url --jq .url`) still counts, since nothing in
+    // the output tells it from a created one.
+    static readonly Regex OnlyLinks = new(@"^\s*(?:https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:pull|issues)/\d+(?:\s+|$))+$",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    // CAPTURED, THEN PRINTED AMONG OTHER TEXT (review finding): `U=$(gh pr create --fill); echo "PR: $U"`, or the same and
+    // then `gh pr comment "$U"`, leaves no line of its own for the link. Only for a command that captures like this, and only
+    // when the whole output names one thread, that one counts. Several captured and echoed inside a sentence are still missed:
+    // nothing tells them from strangers' links, and `task pr` adds them by hand.
+    static readonly Regex Captured = new(@"\$\([^()]*\bgh\s+(?:pr|issue)\s+create\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
     /// <summary>
-    /// The pull requests a session's command created: the GitHub pull request links in the tool's output when the
-    /// command runs `gh pr create`, none otherwise. A failed `gh pr create` that says "a pull request for branch ...
-    /// already exists: &lt;url&gt;" names the branch's pull request, which is this task's all the same.
+    /// The links of a command that creates a pull request or an issue which are the created ones: those <paramref name="read"/>
+    /// finds on the output's lines of nothing but links, else the only one in the output of a command that captured it
+    /// (see above). TaskIssues.Created reads its issues through this too.
+    /// </summary>
+    public static IReadOnlyList<T> CreatedLinks<T>(string command, string output, Func<string, IReadOnlyList<T>> read)
+    {
+        var alone = read(string.Join('\n', output.Split('\n').Where(line => OnlyLinks.IsMatch(line))));
+        if (alone.Count > 0 || !Captured.IsMatch(command)) return alone;
+        var any = read(output);
+        return any.Count == 1 ? any : [];
+    }
+
+    /// <summary>
+    /// The pull requests a session's command created: the GitHub pull request links standing alone in the tool's output
+    /// (CreatedLinks) when the command runs `gh pr create`, none otherwise. A failed `gh pr create` that says "a pull
+    /// request for branch ... already exists:" and the link on the next line names the branch's pull request, which is this
+    /// task's all the same.
     /// </summary>
     public static IReadOnlyList<PullRequestLink> Created(Maybe<string> command, string output) =>
-        command.HasValue && CreateCommand.IsMatch(command.Value) ? AskedPullRequests.In(output) : [];
+        command.HasValue && CreateCommand.IsMatch(command.Value) ? CreatedLinks(command.Value, output, AskedPullRequests.In) : [];
 
     /// <summary>
     /// The pull requests a session's `gh pr edit` printed (the URL, which gh prints on success; a failed PostToolUse never

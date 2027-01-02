@@ -194,11 +194,12 @@ public static class TaskIssues
                 .ToArray();
 
     /// <summary>
-    /// The issues a session's command filed: the issue links in the tool's output when the command runs `gh issue create`
-    /// (which prints the new issue's link), none otherwise.
+    /// The issues a session's command filed: the issue links standing alone in the tool's output when the command runs
+    /// `gh issue create` (which prints the new issue's link on a line of its own), none otherwise. A link among other text
+    /// is another command's of the same call (TaskPullRequests.CreatedLinks, Deskbar-reports #220).
     /// </summary>
     public static IReadOnlyList<IssueLink> Created(Maybe<string> command, string output) =>
-        command.HasValue && CreateCommand.IsMatch(command.Value) ? In(output) : [];
+        command.HasValue && CreateCommand.IsMatch(command.Value) ? TaskPullRequests.CreatedLinks(command.Value, output, In) : [];
 
     // `gh pr comment` and `gh issue comment` as commands of their own anywhere in the line (PR comment watch, spec "The flow"
     // step 3), the same rule as CreateCommand: `echo gh pr comment` or a word inside another command's argument is no comment.
