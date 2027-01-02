@@ -25,7 +25,7 @@ Workspace bookmarks are in the list as well: programs and apps under "*workspace
 
 ## Settings
 
-Change the chord on Settings' **Shortcuts** tab. It can never be the switcher's. These two chords are the only ones Deskbar registers. Windows' own search is still `Win+S`.
+Change the chord on Settings' **Shortcuts** tab. It can never be the switcher's. Besides these two, Deskbar registers only the four that [jump between tiles](tiling.md#jumping-between-tiles), while a workspace is tiled. Windows' own search is still `Win+S`.
 
 ## From a script
 

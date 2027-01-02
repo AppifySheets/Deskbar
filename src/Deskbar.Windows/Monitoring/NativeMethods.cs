@@ -249,6 +249,7 @@ public static class NativeMethods
     [DllImport("user32.dll")] public static extern bool SetWindowPlacement(nint hwnd, ref WINDOWPLACEMENT placement);
 
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT point);
+    [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
     // The window under a point (physical pixels), for the tile options pill's hover (FloatingBar.TileOptions.cs).
     [DllImport("user32.dll")] public static extern nint WindowFromPoint(POINT point);
     [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }

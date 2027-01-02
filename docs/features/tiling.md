@@ -30,6 +30,14 @@ The button for where the window is now is lit. The pill goes once the pointer le
 
 The layout you make is kept, across restarts too.
 
+### Jumping between tiles
+
+Press `Win+Ctrl+Shift` with an arrow to go to the window on that side of the one you are in. At the edge of a screen it goes on to the next screen. The mouse pointer lands in the middle of the window, so the mouse starts where you are looking.
+
+When several tiles are stacked beside a tall one, the jump goes to the one you used last, so Right and then Left brings you back. From a floating window it goes to the tiles around it, and from a maximized one to the next screen.
+
+Deskbar registers these four shortcuts only while at least one workspace is tiled.
+
 ### When a window closes
 
 Normally the tiles beside a closed window grow into its room. Once you have resized tiles on a screen by dragging, they stay the size you gave them instead: the closed window's space stays open, and the next window opens into it. To fill the space yourself, drag a neighbouring tile's edge across it. **Reset to grid** fills it too. **Even out tiles** leaves an open space open, but from then on tiles grow into a closed window's room again.
@@ -68,7 +76,11 @@ To put a floating window back in the tiles, drag it with the mouse. While you dr
 
 The gap between tiled windows is on Settings' Windows page. It takes effect when you press Apply.
 
+The four jump shortcuts are on its **Shortcuts** page, one box per direction. The default avoids `Win+Ctrl+Alt` with the arrows because PowerToys' FancyZones can take those to grow a window over several zones.
+
 ## From a script
+
+`deskbar.cmd tile-jump left` (or `right`, `up`, `down`) does what the jump shortcut does, and answers the window it went to.
 
 `deskbar.cmd split-last <hwnd> on` does what **Split <app> windows last** does, for the app owning that window. `deskbar.cmd pin-tile <hwnd> on` does what **Pin here** does, and `off` does what **Unpin** does (`lock-tile` is the old name and still works). `deskbar.cmd float <hwnd> on` does what **Float this window** and Undo do, and `off` tiles the window again. The window handle comes from `deskbar.cmd windows`.
 

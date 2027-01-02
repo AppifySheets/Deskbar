@@ -77,10 +77,15 @@ This file holds the full text moved out of [CLAUDE.md](../../CLAUDE.md) on 2026-
   Settings' Windows tab were both deleted once the bar covered their jobs. Left-click the
   tray opens Settings; right-click gives Settings, Check for updates (#110) and Exit, plus an
   update item while one is available.
+- **The tile jumps, `Win+Ctrl+Shift+arrows`** (2027-01-02, Petre: "i think jumping to those tiled windows could be
+  earier first, before starting to move the mouse"): four more global chords, registered only while a workspace is
+  tiled so nobody else pays for them. Not `Win+Ctrl+Alt+arrows`: FancyZones takes those in a keyboard hook when it
+  overrides Windows Snap by relative position, so they would register and never arrive. `Core/Domain/TileShortcuts.cs`
+  has the check, `Tiler.Jump.cs` the rules for which window is next.
 - **Two global hotkeys, each earned**: quick find's `Win+Alt+Space` (2.3.0, Petre: "i want a quick
   find for opening running apps"; spec `docs/superpowers/specs/2026-11-04-quick-find-design.md`) and
-  the switcher's below. The two can never be set to one chord. Do not add a third without the same
-  case being made.
+  the switcher's below. The two can never be set to one chord. Do not add another without the same
+  case being made, as the tile jumps above were.
 - **The switcher's hotkey**: `Win+Ctrl+Tab` (configurable on Settings → Shortcuts),
   walking workspaces most-recently-used first, committing on modifier release. It was
   chosen by trying every `*+Tab` chord against `RegisterHotKey`: the only one with both

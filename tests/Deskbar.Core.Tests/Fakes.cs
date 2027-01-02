@@ -405,6 +405,9 @@ public sealed class FakeTileSurface : ITileSurface
         return Result.Success();
     }
 
+    public List<(int X, int Y)> PointerMoves { get; } = [];
+    public void MovePointer(int x, int y) => PointerMoves.Add((x, y));
+
     // RoundCorners throws once for these and then forgets them, the way a DWM call on a dying window can.
     public HashSet<WindowHandle> ThrowOnRound { get; } = [];
 

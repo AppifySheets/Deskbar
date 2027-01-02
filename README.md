@@ -311,7 +311,8 @@ the tile you hold, so the tiles across the crossing keep their size. The layout 
 across restarts too. A new window fills an empty screen when there is one, and otherwise goes to the
 screen of the window you used last, never to one you keep clear from its strip's menu (**Keep new windows off this screen**). Tick
 **Split Code windows last** on a VS Code icon's menu and a new window leaves your three latest VS Code
-windows alone while any other tile can give it room.
+windows alone while any other tile can give it room. `Win+Ctrl+Shift` with an arrow goes to the window on
+that side, across screens too, and puts the mouse pointer in its middle.
 
 More in [Tiling](docs/features/tiling.md).
 

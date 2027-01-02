@@ -107,6 +107,9 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
     // Allow / Deny from a task's page: the permission questions on show and their slots (PermissionDesk), which
     // `claude-permission` registers into. Left null, the verb answers nothing and every question stays in the terminal.
     PermissionDesk? permissions = null,
+    // `tile-jump <direction>` (RemoteControl.Windows.cs), the twin of the four tile shortcuts (Tiler.Jump.cs): activates the
+    // tile beside the active one and answers it, or none when nothing lies that way. Left null, `tile-jump` refuses.
+    Func<Tiling.TileDirection, Result<Maybe<WindowHandle>>>? jumpToTile = null,
     // `report` (RemoteControl.Report.cs, task c28ed674): opens "Report a problem…" with the text filled in and sends it,
     // answering the report's id. The window and the network are the app's business; left null, `report` refuses.
     Func<string, Result<string>>? fileReport = null,
@@ -282,6 +285,7 @@ public sealed partial class RemoteControl(WorkspaceManager manager, Func<bool, R
         ("jump", [var workspace]) => Jump(workspace),
         ("tile", [var workspace]) => SetRowTiled(workspace, true),
         ("untile", [var workspace]) => SetRowTiled(workspace, false),
+        ("tile-jump", [var direction]) => TileJump(direction),
         ("even", [var workspace]) => EvenOutRow(workspace),
         ("reset-grid", [var workspace]) => ResetGridRow(workspace),
         // Only the literal words on and off match; anything else falls through to the "Wrong arguments" reply with the usage line.

@@ -200,6 +200,11 @@ public partial class ManageWindow : Window
         // unusable. Assigning Text raises TextChanged, which validates it for free.
         SwitcherShortcutBox.Text = manager.SwitcherShortcut;
         QuickFindShortcutBox.Text = manager.QuickFindShortcut;
+        var tiles = manager.TileShortcuts;
+        TileLeftShortcutBox.Text = tiles.Left;
+        TileRightShortcutBox.Text = tiles.Right;
+        TileUpShortcutBox.Text = tiles.Up;
+        TileDownShortcutBox.Text = tiles.Down;
     }
 
     // --- Shortcuts tab ------------------------------------------------------------------
@@ -253,6 +258,32 @@ public partial class ManageWindow : Window
 
     void OnResetQuickFindShortcut(object s, RoutedEventArgs e) =>
         Report(manager.SetQuickFindShortcut(AppState.DefaultQuickFindShortcut).Map(() => true)).Tap(Reload);
+
+    // The tile jumps' four boxes, read together: each is validated as it is typed, and the line under them names the first
+    // one that is no chord. The manager checks them against each other and the other shortcuts on Apply.
+    TileShortcuts TypedTileShortcuts => new()
+    {
+        Left = TileLeftShortcutBox.Text,
+        Right = TileRightShortcutBox.Text,
+        Up = TileUpShortcutBox.Text,
+        Down = TileDownShortcutBox.Text,
+    };
+
+    void OnTileShortcutTyped(object s, RoutedEventArgs e)
+    {
+        var typed = TypedTileShortcuts;
+        var wrong = TileShortcuts.Directions
+            .Select(d => Chord.Parse(typed.Of(d)).Match(_ => (string?)null, error => $"{d}: {error}"))
+            .FirstOrDefault(error => error is not null);
+        TileShortcutStatus.Text = wrong ?? "Press one on a tiled workspace to go to the window on that side.";
+        TileShortcutStatus.Foreground = wrong is null ? SystemColors.GrayTextBrush : Brushes.Firebrick;
+    }
+
+    void OnApplyTileShortcuts(object s, RoutedEventArgs e) =>
+        Report(manager.SetTileShortcuts(TypedTileShortcuts).Map(() => true)).Tap(Reload);
+
+    void OnResetTileShortcuts(object s, RoutedEventArgs e) =>
+        Report(manager.SetTileShortcuts(TileShortcuts.Default).Map(() => true)).Tap(Reload);
 
     // --- tracked time (#53) -----------------------------------------------------------------
 
