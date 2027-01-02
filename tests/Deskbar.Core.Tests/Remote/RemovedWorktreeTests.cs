@@ -97,6 +97,11 @@ public sealed class RemovedWorktreeTests : IDisposable
         Assert.Equal("HEAD", Git(folder, "rev-parse", "--abbrev-ref", "HEAD"));
     }
 
+    // Deskbar task 09fe9147: a task's own folder may stand on any branch, so its name without the task's id says which.
+    [Fact]
+    public async Task A_tasks_own_worktree_on_another_branch_comes_back_at_that_branch() =>
+        Assert.Equal("origin/feat/x", (await MakeAgain(Worktree("remote-feat+x-a9475f99"))).Value);
+
     [Fact]
     public async Task Origin_out_of_reach_does_not_keep_it_from_coming_back()
     {

@@ -1288,8 +1288,10 @@ public sealed class RemoteHosting : IDisposable
             if (!book.WantsStart(start.TaskId)) return Maybe<DateTimeOffset>.None;
             var refusal = Refusal(start, running);
             var now = DateTimeOffset.Now;
+            // Kept over a start that was refused before it had a folder, so the next one still knows it.
+            var previous = book.Of(start.TaskId).Map(s => s.Folder.Length > 0 ? s.Folder : s.PreviousFolder).GetValueOrDefault();
             book = book.With(new HostedSession(start.TaskId, refusal.HasValue ? HostedState.Refused : HostedState.Starting,
-                null, null, "", start.Title, refusal.GetValueOrDefault(), now) { Fresh = start.Folder.Fresh, Resumed = start.Resume is not null });
+                null, null, "", start.Title, refusal.GetValueOrDefault(), now) { Fresh = start.Folder.Fresh, Resumed = start.Resume is not null, PreviousFolder = previous });
             Save();
             return refusal.HasValue ? Maybe<DateTimeOffset>.None : now;
         }
@@ -1332,7 +1334,12 @@ public sealed class RemoteHosting : IDisposable
                 .ConfigureAwait(false);
             // The folder goes on the record before the lock is let go, so the next start's "in use" check sees it
             // (review finding 4).
-            if (folder.IsSuccess && !Attempt(start.TaskId, attempt, s => s with { Folder = folder.Value }))
+            // A start that Prepare put in a folder of the task's own, because the branch's shared worktree had moved to another
+            // branch, is recorded as fresh too, so that folder is removed with its record (RemoveFresh).
+            if (folder.IsSuccess && !Attempt(start.TaskId, attempt, s => s with
+                {
+                    Folder = folder.Value, Fresh = s.Fresh || HostedClones.IsFreshFolder(folder.Value, start.TaskId),
+                }))
                 return Result.Failure<Ran>("The start was given up while its folder was being prepared.");
         }
         finally
@@ -1510,8 +1517,31 @@ public sealed class RemoteHosting : IDisposable
             (branch, folder, remote) = (actual.Value, HostedClones.FreshFolder(clone, actual.Value, taskId), $"refs/remotes/origin/{actual.Value}");
         }
 
+        // THE BRANCH'S SHARED WORKTREE HAS MOVED TO ANOTHER BRANCH (Deskbar task 09fe9147): an earlier session started in
+        // remote-<branch> and made a branch of its own there, as sessions do. Every later start on the first branch was then
+        // refused ("is not on branch ... any more") until someone removed the folder by hand, although it was clean and its
+        // work merged. That folder is left as it is, since the earlier session may still be resumed in it by a comment, and
+        // this task gets a folder of its own, detached at origin's copy of the branch, as a fresh start does.
+        //
+        // Two cases keep a task with the work its own earlier session left (review of this change). Once it has a folder of
+        // its own it goes back there, whatever became of the shared one since. And when it was this task's session that moved
+        // the shared folder, and no other task's record names that folder, it is the task's own in all but name: it is used
+        // again by the same rule (ReuseFresh), which keeps unpushed work as it stands.
+        var ownFolder = plan.Detached;
+        if (!ownFolder)
+        {
+            var own = HostedClones.FreshFolder(clone, branch, taskId);
+            if (Directory.Exists(own)) (folder, ownFolder) = (own, true);
+            else if ((await BranchOf(folder).ConfigureAwait(false)).TryGetValue(out var now) && now != branch)
+            {
+                var shared = folder;
+                (folder, ownFolder) = (LeftByOnly(taskId, shared) ? shared : own, true);
+                trace($"remote hosting: {shared} is on branch {now}, not {branch}; {taskId} starts in {folder}");
+            }
+        }
+
         if (Directory.Exists(folder))
-            return plan.Detached
+            return ownFolder
                 ? await ReuseFresh(folder, remote, taskId).ConfigureAwait(false)
                 : await Reuse(folder, branch, remote, taskId).ConfigureAwait(false);
 
@@ -1522,10 +1552,11 @@ public sealed class RemoteHosting : IDisposable
         // checkout, cannot be checked out twice: the worktree then stands detached at origin's copy of it, and the session
         // makes its own branch to push, as task sessions do (remote sessions step 3, review of PR C, finding 4).
         // A fresh start from the client's main checkout (plan.Detached, task 12bb31f2) always stands detached, in its own
-        // folder (HostedClones.ForFreshStart): it begins from origin's default branch and never takes the branch itself.
+        // folder (HostedClones.ForFreshStart): it begins from origin's default branch and never takes the branch itself. So
+        // does a start whose shared worktree moved to another branch (ownFolder, above).
         var local = $"refs/heads/{branch}";
         var list = await git.Run(clone, "worktree", "list", "--porcelain").ConfigureAwait(false);
-        if (plan.Detached || (list.IsSuccess && list.Value.Split('\n').Any(line => line.Trim() == $"branch {local}")))
+        if (ownFolder || (list.IsSuccess && list.Value.Split('\n').Any(line => line.Trim() == $"branch {local}")))
         {
             Directory.CreateDirectory(Path.GetDirectoryName(folder)!);
             var detached = await git.Run(clone, FetchTimeout, "worktree", "add", "--detach", folder, remote).ConfigureAwait(false);
@@ -1541,6 +1572,23 @@ public sealed class RemoteHosting : IDisposable
         var added = await git.Run(clone, FetchTimeout, "worktree", "add", "--track", "-B", branch, folder, remote).ConfigureAwait(false);
         return added.IsSuccess ? folder : Result.Failure<string>($"git worktree add for {branch} failed: {added.Error}");
     }
+
+    // Whether the task's session before this start ran in the folder and no other task's record names it.
+    bool LeftByOnly(Guid taskId, string folder)
+    {
+        lock (gate)
+            return book.Of(taskId).Map(s => s.PreviousFolder is { } before && paths.Same(before, folder)).GetValueOrDefault(false)
+                && !book.Sessions.Any(s => s.TaskId != taskId
+                    && (paths.Same(s.Folder, folder) || s.PreviousFolder is { } before && paths.Same(before, folder)));
+    }
+
+    // The branch a worktree folder is on; none when it is detached, missing, or no worktree at all. The .git check comes
+    // first: in a leftover plain folder git would answer for the clone around it (as Reuse explains).
+    async Task<Maybe<string>> BranchOf(string folder) =>
+        File.Exists(Path.Combine(folder, ".git"))
+        && await git.Run(folder, "symbolic-ref", "--short", "HEAD").ConfigureAwait(false) is { IsSuccess: true } head
+            ? head.Value.Trim()
+            : Maybe<string>.None;
 
     // ORIGIN'S DEFAULT BRANCH AS ORIGIN SAYS IT NOW, for a fresh start sent on a branch origin lacks (Prepare, task 527bea21).
     // `git remote set-head origin --auto` asks origin over the network and stores the answer as origin/HEAD, so it also
@@ -1571,7 +1619,8 @@ public sealed class RemoteHosting : IDisposable
         if (inUse) return Result.Failure<string>($"{folder} is in use by another hosted session.");
         if (!File.Exists(Path.Combine(folder, ".git")))
             return Result.Failure<string>($"{folder} is there but is not a git worktree; remove it on this PC first.");
-        // On the branch, or detached (the worktree Prepare makes for a branch checked out elsewhere in the clone).
+        // On the branch, or detached (the worktree Prepare makes for a branch checked out elsewhere in the clone). Prepare
+        // sends a folder on another branch elsewhere before it gets here, so the refusal below is only a guard.
         var head = await git.Run(folder, "symbolic-ref", "--short", "HEAD").ConfigureAwait(false);
         var detached = head.IsFailure
             && (await git.Run(folder, "rev-parse", "--abbrev-ref", "HEAD").ConfigureAwait(false)) is { IsSuccess: true } abbrev

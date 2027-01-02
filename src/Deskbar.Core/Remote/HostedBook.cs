@@ -22,6 +22,10 @@ public sealed record HostedSession(
     // before it, so no older folder is ever removed.
     public bool Fresh { get; init; }
 
+    // Deskbar task 09fe9147: the folder the task's record before this start named, so a start finds the work its own earlier
+    // session left in a shared worktree (RemoteHosting.Prepare). Null for a first start and in a book written before it.
+    public string? PreviousFolder { get; init; }
+
     // Deskbar task e88e67d0 (report #93): the start resumes a session moved here (StartHosted.Resume). While its new
     // process comes up, `claude agents` lists the resumed session's row with no process, so for ResumeGrace after the
     // start the book does not read that row as ended (Seen). False in a book written before it: no grace, as before.
