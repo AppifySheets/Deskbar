@@ -161,6 +161,7 @@ public partial class App : Application
     // the bar's strip notices), so the bar gets this relay at its construction and the panel's Shown is fed into it once
     // the panel exists.
     readonly System.Reactive.Subjects.BehaviorSubject<bool> tasksPanelShown = new(false);
+    ValueList<TileJump> boundTileJumps = []; // the tile jumps registered right now, none while nothing is tiled
     Chord boundQuickFind;             // the chord quick find's hotkey is currently registered on
     FloatingBar? floatingBar; // Task 11: created lazily on first show
     // The window list along the top of every screen (ScreenStrips, spec 2026-11-19-screen-strips-design.md): built with
@@ -402,6 +403,8 @@ public partial class App : Application
             .ContinueWith(_ => Dispatcher.InvokeAsync(() =>
             {
                 tiler?.Refresh();
+                // Pro can decide whether anything is tiled at all. Null until the bar is up, which binds them itself.
+                RebindTileJumpsIfChanged();
                 floatingBar?.PaintProReminder();
                 manageWindow?.PaintPro();
             }).Task, TaskScheduler.Default)
@@ -2739,6 +2742,8 @@ public partial class App : Application
             setTileLocked: (window, on) => tiler?.SetTileLocked(window, on) ?? Result.Failure("Tiling is not running."),
             // `float`, the icon menu's "Float this window" and the arrival label's Undo (Tiler.Float.cs), read the same way.
             setFloating: (window, on) => tiler?.SetFloating(window, on) ?? Result.Failure("Tiling is not running."),
+            // `tile-jump <direction>`, the tile shortcuts' twin.
+            jumpToTile: JumpToTile,
             // `tasks-window show|hide`, the twin of the bar's "All tasks" and the panel's ×: shows or hides the tasks
             // panel (TasksBoard.Show, Hide). Read when the command arrives: the panel is built later, with quick find,
             // and is missing in compatibility mode.
@@ -5119,7 +5124,10 @@ public partial class App : Application
             ReleaseTilingAfterRestore(tasksBoard.RestoreWindows() + tasksBoard.RestoreAssistantWindows());
 
             hotkeys = new HotkeyService(direction => switcher.Step(direction), boundSwitcher,
-                () => quickFind.Show(), boundQuickFind);
+                () => quickFind.Show(), boundQuickFind,
+                // A key pressed where nothing is tiled, or with nothing that way, does nothing and says so only in the trace.
+                direction => JumpToTile(direction).TapError(error => ClickTrace.Write($"tile jump {direction}: {error}")),
+                boundTileJumps = WantedTileJumps());
 
             // Petre: "i want it configurable". Rebinding is driven off StateChanged rather
             // than off a callback from the Shortcuts tab, so ANY route that changes the
@@ -5128,6 +5136,10 @@ public partial class App : Application
             // a no-op on the many pulses that have nothing to do with shortcuts.
             manager.StateChanged.Subscribe(_ => RebindSwitcherIfChanged());
             manager.StateChanged.Subscribe(_ => RebindQuickFindIfChanged());
+            // Posted, unlike the two above. They change only from Settings, on this thread; this one follows the
+            // workspaces, and StateChanged comes on a thread of Windows' own when a desktop is closed in Task View. A
+            // hotkey is freed only by the thread that took it. It also keeps the message box out of the change itself.
+            manager.StateChanged.Subscribe(_ => Dispatcher.InvokeAsync(RebindTileJumpsIfChanged));
             // At most one failure per chord, each naming its chord, since the whole point is that
             // the reader can go and change it on Settings -> Shortcuts.
             if (hotkeys.Failures.Count > 0)
@@ -5788,6 +5800,41 @@ public partial class App : Application
         hotkeys!.BindQuickFind(boundQuickFind)
             .TapError(err => MessageBox.Show(err, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning));
     }
+
+    // And for the tile jumps, whose chords are also let go when the last tiled workspace is untiled and taken again when
+    // one is tiled (HotkeyService.BindTileJumps). A ValueList compares by contents, so every other pulse is a no-op.
+    void RebindTileJumpsIfChanged()
+    {
+        if (hotkeys is null) return;
+        var wanted = WantedTileJumps();
+        if (wanted.Equals(boundTileJumps)) return;
+        boundTileJumps = wanted;
+        hotkeys.BindTileJumps(wanted)
+            .TapError(err => MessageBox.Show(err, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning));
+    }
+
+    // Allowed, as the Tiler itself is asked (StartTiling), so a copy without Pro has the keys while tiling is free.
+    ValueList<TileJump> WantedTileJumps() =>
+        manager!.State.Workspaces.Any(w => Core.Tiling.TilingGate.Acts(w, Core.Tiling.TilingGate.Allowed(Entitlement.Current.IsPro)))
+            ? manager.TileJumps
+            : [];
+
+    // The tile shortcuts and `tile-jump` (Tiler.Jump.cs picks the window): activate it the way a click on its icon does,
+    // then put the pointer in its middle, so the mouse starts from the window being looked at.
+    //
+    // Petre runs mousemaster, which centres the pointer after Alt+Tab. The two agree: the same point, and this is a single
+    // move made only for this jump. Nothing here watches the foreground, so an Alt+Tab is left to mousemaster alone.
+    Result<Maybe<WindowHandle>> JumpToTile(Core.Tiling.TileDirection direction) =>
+        tiler is null || tileSurface is null
+            ? Result.Failure<Maybe<WindowHandle>>("Tiling is not running.")
+            : tiler.TileBeside(direction).Bind(found => found.Match(
+                window => manager!.JumpTo(window, tileActivator)
+                    .Tap(() => tileSurface.VisibleFrameOf(window)
+                        .Tap(frame => tileSurface.MovePointer(frame.Left + frame.Width / 2, frame.Top + frame.Height / 2)))
+                    .Map(() => found),
+                () => Result.Success(found)));
+
+    readonly WindowActivator tileActivator = new();
 
     void ExitApp()
     {

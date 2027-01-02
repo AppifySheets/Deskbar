@@ -565,6 +565,9 @@ public static class ControlUsage
             new("jump", "<workspace>", "Go to a workspace, or back where you came from if you are on it"),
             new("tile", "<workspace>", "Tile windows: a grid per screen, kept tidy as windows come and go"),
             new("untile", "<workspace>", "Stop tiling; windows stay where they are"),
+            new("tile-jump", "left|right|up|down",
+                "Go to the tile beside the active one on the workspace in front, as the tile shortcuts do; JSON {hwnd}, null\n"
+                + "      when nothing lies that way"),
             new("even", "<workspace>", "Even out tiles: equal splits, your shape kept"),
             new("reset-grid", "<workspace>", "Back to the automatic grid"),
             new("keep-space", "<workspace> on|off", "Always keep the space when a tiled window closes, for the next window; off keeps it only on screens resized by hand"),

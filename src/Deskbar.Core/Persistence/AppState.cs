@@ -798,6 +798,10 @@ public sealed record AppState(
     // Command Palette by default; anyone running that changes it on Manage > Shortcuts.
     public const string DefaultQuickFindShortcut = "Win+Alt+Space";
 
+    // The four chords that jump between tiles (Tiler.Jump.cs). TileShortcuts has why these keys; read through
+    // WorkspaceManager.TileShortcuts, which falls back per chord. Same init-property/no-migration pattern.
+    public TileShortcuts TileShortcuts { get; init; } = TileShortcuts.Default;
+
 
     // Petre, on the update check (#71): "an opt-out setting -- this would be the app's only
     // phone-home behaviour."

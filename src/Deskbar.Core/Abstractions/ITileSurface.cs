@@ -104,6 +104,10 @@ public interface ITileSurface
     // Where the mouse pointer is, in physical pixels like every rectangle here. None if Windows will not say.
     Maybe<(int X, int Y)> Pointer();
 
+    // Puts the mouse pointer there, once, after a jump to a tile (Tiler.Jump.cs). Does nothing while a mouse button is
+    // down: that is a drag, and moving the pointer would drag the window or the selection along.
+    void MovePointer(int x, int y);
+
     // Shows translucent rectangles over the screen where a dragged tile, and the tile it would swap with, will
     // land. Never activated, never hit by a click, never on the bar. An empty list hides them.
     void Preview(IReadOnlyList<TilePreview> tiles);

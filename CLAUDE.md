@@ -115,9 +115,9 @@ Each has its reasoning in [decisions](docs/claude/decisions.md) or the code comm
   windows, a virtual desktop cannot lose one. Windows-only by design.
 - **The floating bar is the main surface**, always on. Tray: left-click opens Settings; right-click
   gives Settings, Check for updates, Exit, plus an update item while one is available.
-- **Two global hotkeys, each earned**: quick find `Win+Alt+Space` and the switcher
-  `Win+Ctrl+Tab` (most recent first, commits on modifier release). Never one chord for both, no
-  third without the same case. A keyboard direct jump, if it returns, binds a NAMED chord to a
+- **Global hotkeys, each earned**: quick find `Win+Alt+Space`, the switcher `Win+Ctrl+Tab` (most
+  recent first, commits on modifier release) and, only while a workspace is tiled, the four tile
+  jumps `Win+Ctrl+Shift+arrows`. Never one chord for two of them, no more without the same case. A keyboard direct jump, if it returns, binds a NAMED chord to a
   workspace id (`Workspace.Shortcut`, `Chord`), never to a list position.
 - **No launching, no restore prompt** ("no, bad, don't want this"). The roster stays. The only
   launches are at a caller's request through `ProgramStarter`: `deskbar.cmd start` and "Restart

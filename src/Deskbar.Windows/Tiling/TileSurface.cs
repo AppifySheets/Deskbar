@@ -105,6 +105,13 @@ public sealed class TileSurface : ITileSurface, IDisposable
     public Maybe<(int X, int Y)> Pointer() =>
         GetCursorPos(out var point) ? (point.X, point.Y) : Maybe<(int X, int Y)>.None;
 
+    // Physical pixels for the same reason as Pointer. A refusal (the secure desktop is up) leaves the pointer where it
+    // is, which is all there is to do about it.
+    public void MovePointer(int x, int y)
+    {
+        if (!ButtonsDown()) SetCursorPos(x, y);
+    }
+
     public void Preview(IReadOnlyList<TilePreview> tiles)
     {
         if (disposed) return;

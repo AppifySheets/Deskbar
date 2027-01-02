@@ -1348,6 +1348,7 @@ public sealed partial class WorkspaceManager(
         Chord.Parse(shortcut)
             .Ensure(chord => !Collides(chord, Chord.Parse(QuickFindShortcut).Value),
                 chord => $"{chord} is quick find's shortcut. Give one of them another chord first.")
+            .Ensure(chord => !TileChords.Any(tile => Collides(chord, tile)), TakenByTiles)
             .Tap(chord => Persist(State with { SwitcherShortcut = chord.ToString() }));
 
     // Quick find's chord (docs/superpowers/specs/2026-11-04-quick-find-design.md, "The shortcut"), with the same
@@ -1361,7 +1362,50 @@ public sealed partial class WorkspaceManager(
         Chord.Parse(shortcut)
             .Ensure(chord => !Collides(chord, Chord.Parse(SwitcherShortcut).Value),
                 chord => $"{chord} is the workspace switcher's shortcut. Give one of them another chord first.")
+            .Ensure(chord => !TileChords.Contains(chord), TakenByTiles)
             .Tap(chord => Persist(State with { QuickFindShortcut = chord.ToString() }));
+
+    // The chords that jump between tiles (Tiler.Jump.cs), each falling back to its own default when what is stored is
+    // not a chord, or when a hand-edited state.json holds none at all.
+    public TileShortcuts TileShortcuts =>
+        (State.TileShortcuts ?? TileShortcuts.Default).Each((direction, text) =>
+            Chord.Parse(text).Match(chord => chord.ToString(), _ => TileShortcuts.Default.Of(direction)));
+
+    // All four at once, because they are checked against each other: swapping two of them one at a time would be refused
+    // halfway. Nothing is stored unless all four are usable.
+    public Result SetTileShortcuts(TileShortcuts shortcuts) =>
+        CheckTileShortcuts(shortcuts).Tap(() => Persist(State with
+        {
+            TileShortcuts = shortcuts.Each((_, text) => Chord.Parse(text).Value.ToString()),
+        }));
+
+    // Whether SetTileShortcuts would take these, and why not; Settings asks as they are typed.
+    public Result CheckTileShortcuts(TileShortcuts shortcuts) =>
+        TileShortcuts.Directions
+            .Select(direction => Chord.Parse(shortcuts.Of(direction))
+                .MapError(error => $"{direction}: {error}")
+                .Ensure(chord => !Collides(chord, Chord.Parse(SwitcherShortcut).Value),
+                    chord => $"{chord} is the workspace switcher's shortcut. Give one of them another chord first.")
+                .Ensure(chord => chord != Chord.Parse(QuickFindShortcut).Value,
+                    chord => $"{chord} is quick find's shortcut. Give one of them another chord first."))
+            .Combine("\n")
+            .Map(chords => chords.ToList())
+            .Ensure(chords => chords.Distinct().Count() == chords.Count, "Two directions have the same shortcut.");
+
+    // The jumps to register with Windows. One whose chord is already the switcher's or quick find's is left out: a user
+    // can have put either on one of these keys before the jumps existed, and their own choice stands. Registering it
+    // would fail and blame another app at every start; Settings says what it really clashes with (CheckTileShortcuts).
+    public ValueList<TileJump> TileJumps =>
+        TileShortcuts.Directions
+            .Zip(TileChords, (direction, chord) => new TileJump(direction, chord))
+            .Where(jump => !Collides(jump.Chord, Chord.Parse(SwitcherShortcut).Value)
+                && jump.Chord != Chord.Parse(QuickFindShortcut).Value)
+            .ToValueList();
+
+    IReadOnlyList<Chord> TileChords =>
+        TileShortcuts.Directions.Select(direction => Chord.Parse(TileShortcuts.Of(direction)).Value).ToList();
+
+    static string TakenByTiles(Chord chord) => $"{chord} jumps between tiles. Give one of them another chord first.";
 
     // Whether a chord would land on the switcher's registrations. RegisterHotKey is exclusive per chord, so two
     // features bound to one would leave whichever registers second silently dead. The switcher registers its

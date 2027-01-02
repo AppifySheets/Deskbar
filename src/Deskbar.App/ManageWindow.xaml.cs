@@ -200,6 +200,11 @@ public partial class ManageWindow : Window
         // unusable. Assigning Text raises TextChanged, which validates it for free.
         SwitcherShortcutBox.Text = manager.SwitcherShortcut;
         QuickFindShortcutBox.Text = manager.QuickFindShortcut;
+        var tiles = manager.TileShortcuts;
+        TileLeftShortcutBox.Text = tiles.Left;
+        TileRightShortcutBox.Text = tiles.Right;
+        TileUpShortcutBox.Text = tiles.Up;
+        TileDownShortcutBox.Text = tiles.Down;
     }
 
     // --- Shortcuts tab ------------------------------------------------------------------
@@ -253,6 +258,29 @@ public partial class ManageWindow : Window
 
     void OnResetQuickFindShortcut(object s, RoutedEventArgs e) =>
         Report(manager.SetQuickFindShortcut(AppState.DefaultQuickFindShortcut).Map(() => true)).Tap(Reload);
+
+    // The tile jumps' four boxes, read together: checked as they are typed against each other and the other shortcuts, by the
+    // same rule Apply uses, and the line under them says what is wrong.
+    TileShortcuts TypedTileShortcuts => new()
+    {
+        Left = TileLeftShortcutBox.Text,
+        Right = TileRightShortcutBox.Text,
+        Up = TileUpShortcutBox.Text,
+        Down = TileDownShortcutBox.Text,
+    };
+
+    void OnTileShortcutTyped(object s, RoutedEventArgs e)
+    {
+        var check = manager.CheckTileShortcuts(TypedTileShortcuts);
+        TileShortcutStatus.Text = check.IsSuccess ? "Press one on a tiled workspace to go to the window on that side." : check.Error;
+        TileShortcutStatus.Foreground = check.IsSuccess ? SystemColors.GrayTextBrush : Brushes.Firebrick;
+    }
+
+    void OnApplyTileShortcuts(object s, RoutedEventArgs e) =>
+        Report(manager.SetTileShortcuts(TypedTileShortcuts).Map(() => true)).Tap(Reload);
+
+    void OnResetTileShortcuts(object s, RoutedEventArgs e) =>
+        Report(manager.SetTileShortcuts(TileShortcuts.Default).Map(() => true)).Tap(Reload);
 
     // --- tracked time (#53) -----------------------------------------------------------------
 

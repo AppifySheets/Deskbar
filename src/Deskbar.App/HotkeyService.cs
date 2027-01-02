@@ -1,12 +1,13 @@
 using System.Windows.Interop;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Domain;
+using Deskbar.Core.Tiling;
 using Deskbar.Windows.Monitoring;
 
 namespace Deskbar.App;
 
-// The app's global hotkeys, which are now exactly ONE chord and its Shift variant: the
-// Alt+Tab-style workspace switcher.
+// The app's global hotkeys: the Alt+Tab-style workspace switcher and its Shift variant, quick find, and, only while a
+// workspace is tiled, the four tile jumps. The story below is from when the switcher was the only one.
 //
 // Petre: "i don't think we need ctrl+alt and those, ctrl+tab is good enough". It was: this
 // class used to register eleven chords -- Ctrl+Alt+Left/Right to cycle and Ctrl+Alt+1..9 to
@@ -34,6 +35,9 @@ public sealed class HotkeyService : IDisposable
     // the app holds. One press opens the box; it has no reverse half, so no Shift registration.
     const int IdQuickFind = 5;
 
+    // Ids 6 to 9 are the tile jumps (Tiler.Jump.cs), one per TileShortcuts.Directions in that order.
+    const int IdTileFirst = 6;
+
     readonly HwndSource source;
     readonly List<int> registeredIds = [];
     readonly List<string> failures = [];
@@ -46,9 +50,13 @@ public sealed class HotkeyService : IDisposable
 
     readonly Action<int> stepRecent;
     readonly Action showQuickFind;
+    readonly Action<TileDirection> jumpToTile;
 
-    public HotkeyService(Action<int> stepRecent, Chord switcher, Action showQuickFind, Chord quickFind)
+    // `tileJumps` is empty while no workspace is tiled (BindTileJumps).
+    public HotkeyService(Action<int> stepRecent, Chord switcher, Action showQuickFind, Chord quickFind,
+        Action<TileDirection> jumpToTile, IReadOnlyList<TileJump> tileJumps)
     {
+        this.jumpToTile = jumpToTile;
         this.stepRecent = stepRecent;
         this.showQuickFind = showQuickFind;
 
@@ -65,7 +73,35 @@ public sealed class HotkeyService : IDisposable
         // constant, and rebindable below without a restart.
         BindSwitcher(switcher).TapError(failures.Add);
         BindQuickFind(quickFind).TapError(failures.Add);
+        BindTileJumps(tileJumps).TapError(failures.Add);
     }
+
+    // Binds the four tile jumps, releasing the old ones first. An empty list only releases them: a chord is taken
+    // from every other app on the machine, and a user who tiles nothing should not pay that for keys that would do
+    // nothing. Each direction stands on its own, so one chord taken elsewhere leaves the other three working.
+    //
+    // On the thread that made this service, always: Windows frees a hotkey only for the thread that registered it, so a
+    // release from any other fails and the chord stays taken (App.RebindTileJumpsIfChanged posts here).
+    public Result BindTileJumps(IReadOnlyList<TileJump> jumps)
+    {
+        TileShortcuts.Directions.ToList().ForEach(direction => Unregister(IdOf(direction)));
+        return Result.Combine("\n", jumps
+            .Select(jump => Result.SuccessIf(
+                Register(IdOf(jump.Direction), jump.Chord.Modifiers, jump.Chord.VirtualKey),
+                $"{jump.Chord} is already taken by another app, so it will not jump to the tile {Where(jump.Direction)}."))
+            .ToArray());
+    }
+
+    static int IdOf(TileDirection direction) => IdTileFirst + TileShortcuts.Directions.ToList().IndexOf(direction);
+
+    static string Where(TileDirection direction) =>
+        direction switch
+        {
+            TileDirection.Left => "on the left",
+            TileDirection.Right => "on the right",
+            TileDirection.Up => "above",
+            _ => "below",
+        };
 
     // Rebinds quick find to a new chord, releasing the old one first. A Result for the same reason as
     // BindSwitcher: a rebind has Petre waiting on Manage > Shortcuts.
@@ -127,6 +163,7 @@ public sealed class HotkeyService : IDisposable
         if (id == IdRecentNext) stepRecent(+1);
         else if (id == IdRecentPrev) stepRecent(-1);
         else if (id == IdQuickFind) showQuickFind();
+        else if (id - IdTileFirst is var tile and >= 0 && tile < TileShortcuts.Directions.Count) jumpToTile(TileShortcuts.Directions[tile]);
         else return nint.Zero; // not one of ours: leave `handled` false
 
         handled = true;

@@ -15,7 +15,7 @@ Settings lists its pages down the left, like Windows' own Settings, and opens on
 - Windows holds what Deskbar does to other programs' windows.
 - Under Tasks: Claude Code teaches Claude Code about Deskbar and sets how task sessions behave; Usage sets how many may run at once and what holds them back; GitHub holds the team intake and task issues; Voice notes holds the microphone beside the task boxes.
 - Servers holds the PCs that run Claude sessions for this one, when this PC may take a session itself, where each repo's sessions run, and this PC's own side as a server. See [Claude sessions on another PC](#claude-sessions-on-another-pc).
-- Shortcuts rebinds the switcher's chord and quick find's.
+- Shortcuts rebinds the switcher's chord, quick find's and the four that jump between tiles.
 - Time reports how long you have spent in each workspace today, this week (since Monday) and over the last thirty days, by group and by workspace, sortable. Only input counts, keyboard or mouse. Two minutes without either is idle, so a workspace left on screen overnight accrues nothing, and a machine that slept is not credited for the gap. Time is counted in fifteen-second slices.
 - Deskbar Pro says whether this copy has Deskbar Pro. Without it, the tab has **Get Pro** with the price in your currency (in the GitHub copy, **Open Deskbar in the Store**) and **Check again**, which asks the Store at once, for Pro bought on another PC. With or without Pro, **Report a problem…** is there too, because priority support is what Pro adds.
 

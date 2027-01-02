@@ -202,6 +202,21 @@ public sealed partial class RemoteControl
     Result SetFloating(WindowHandle window, bool on) =>
         setFloating is null ? Result.Failure("Tiling is not running.") : setFloating(window, on);
 
+    // The four tile shortcuts' twin (Tiler.Jump.cs). Nothing that way is an answer, not a refusal: hwnd is null then. Only
+    // the four words count, so a number, which Enum.TryParse would take, gets the usage line.
+    ControlReply TileJump(string direction) =>
+        TileShortcuts.Directions.TryFirst(d => d.ToString().Equals(direction, StringComparison.OrdinalIgnoreCase)).Match(
+            to => TileJump(to),
+            () => ControlReply.Fail(ControlUsage.LineFor("tile-jump")));
+
+    ControlReply TileJump(Tiling.TileDirection direction)
+    {
+        var found = jumpToTile is null
+            ? Result.Failure<Maybe<WindowHandle>>("Tiling is not running.")
+            : jumpToTile(direction);
+        return Reply(found, () => new { hwnd = found.Value.Map(w => $"0x{w.Value:X}").GetValueOrDefault() });
+    }
+
     // Names no window, so there is no window to describe: the reply echoes the rule that was made.
     ControlReply RenamePattern(string pattern, string name) =>
         Reply(manager.RenameByPattern(pattern, name), () => new { pattern, name });

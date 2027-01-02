@@ -32,7 +32,7 @@
                General       starting with Windows, updates
                The bar       its boxes, the bottom strip, the sliders, and the reset button for them
                Windows       what Deskbar does to other programs' windows: the focus ring, taskbar flashing, the tile gap
-               Shortcuts     the two global hotkeys
+               Shortcuts     the global hotkeys
                (Tasks)       a caption: the pages below are about the task sessions Deskbar runs
                Projects      the projects the Inbox folds tasks under (ManageWindow.Projects.cs)
                Claude Code   teaching Claude Code, task sessions and the boxes that hang off that one
@@ -392,7 +392,7 @@
             <TabItem Header="Shortcuts">
                 <DockPanel Margin="16,0,8,8">
                     <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,12"
-                               Text="Deskbar registers these two shortcuts with Windows, so while it runs no other app can use them. The defaults avoid chords other tools already use."/>
+                               Text="Deskbar registers these shortcuts with Windows, so no other app can use them meanwhile. The defaults avoid chords other tools already use."/>
                     <StackPanel>
                         <TextBlock Text="Switch workspaces, Alt+Tab style" FontWeight="Bold"/>
                         <TextBlock TextWrapping="Wrap" Opacity="0.75" Margin="0,2,0,8"
@@ -419,6 +419,37 @@
                             <Button Content="Reset to default" Margin="8,0,0,0" Padding="12,2" Click="OnResetQuickFindShortcut"/>
                         </StackPanel>
                         <TextBlock x:Name="QuickFindShortcutStatus" TextWrapping="Wrap" Margin="0,6,0,0"/>
+
+                        <!-- The tile jumps (Tiler.Jump.cs): four chords applied together, because they are checked
+                             against each other (WorkspaceManager.SetTileShortcuts). -->
+                        <TextBlock Text="Jump between tiles" FontWeight="Bold" Margin="0,20,0,0"/>
+                        <TextBlock TextWrapping="Wrap" Opacity="0.75" Margin="0,2,0,8"
+                                   Text="On a tiled workspace, goes to the window beside the active one, on to the next screen at an edge, and puts the mouse pointer in its middle. The default is Win+Ctrl+Shift with the arrows. Registered only while a workspace is tiled."/>
+                        <Grid HorizontalAlignment="Left">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto"/>
+                                <ColumnDefinition Width="220"/>
+                            </Grid.ColumnDefinitions>
+                            <Grid.RowDefinitions>
+                                <RowDefinition/>
+                                <RowDefinition/>
+                                <RowDefinition/>
+                                <RowDefinition/>
+                            </Grid.RowDefinitions>
+                            <TextBlock Text="Left" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <TextBox x:Name="TileLeftShortcutBox" Grid.Column="1" Margin="0,0,0,4" TextChanged="OnTileShortcutTyped"/>
+                            <TextBlock Text="Right" Grid.Row="1" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <TextBox x:Name="TileRightShortcutBox" Grid.Row="1" Grid.Column="1" Margin="0,0,0,4" TextChanged="OnTileShortcutTyped"/>
+                            <TextBlock Text="Up" Grid.Row="2" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <TextBox x:Name="TileUpShortcutBox" Grid.Row="2" Grid.Column="1" Margin="0,0,0,4" TextChanged="OnTileShortcutTyped"/>
+                            <TextBlock Text="Down" Grid.Row="3" VerticalAlignment="Center" Margin="0,0,12,0"/>
+                            <TextBox x:Name="TileDownShortcutBox" Grid.Row="3" Grid.Column="1" Margin="0,0,0,4" TextChanged="OnTileShortcutTyped"/>
+                        </Grid>
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                            <Button Content="Apply" Padding="12,2" Click="OnApplyTileShortcuts"/>
+                            <Button Content="Reset to default" Margin="8,0,0,0" Padding="12,2" Click="OnResetTileShortcuts"/>
+                        </StackPanel>
+                        <TextBlock x:Name="TileShortcutStatus" TextWrapping="Wrap" Margin="0,6,0,0"/>
 
                         <TextBlock TextWrapping="Wrap" Opacity="0.75" Margin="0,20,0,0"
                                    Text="These are the only keyboard shortcuts Deskbar registers. Everything else is on the floating bar: click a row label to switch to that workspace, click an icon to jump to a window, drag an icon to another row to move it."/>
