@@ -3131,6 +3131,33 @@ public partial class TasksBoardTests
         Assert.Equal([open], DrawnInboxLines(t));
     });
 
+    // Only the latest closed tasks are drawn (TaskViews.ClosedBesideOpen), and the Inbox says so for the tick and for the
+    // chip: neither list has section captions, which is where the note first sat, unseen.
+    [Fact]
+    public void The_inbox_says_how_many_closed_tasks_it_leaves_out() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        t.Tasks.AddNote("Invoice, open", t.Gepha);
+        Enumerable.Range(1, TaskViews.ClosedBesideOpen + 3).ToList()
+            .ForEach(n => t.Tasks.Close(t.Tasks.AddNote($"Invoice {n}", t.Gepha).Value.Id));
+        t.Controller.Show();
+        ChooseInbox(t);
+        string[] Notes() => t.Window.Rows.Children.OfType<TextBlock>()
+            .Where(x => AutomationProperties.GetAutomationId(x) == "task-closed-note").Select(x => x.Text).ToArray();
+        var expected = $"Showing the latest {TaskViews.ClosedBesideOpen} of {TaskViews.ClosedBesideOpen + 3} closed";
+        Assert.Empty(Notes());
+
+        t.Window.SearchBox.Text = "invoice";
+        Assert.Empty(Notes());
+        Click(t.Window.SearchInClosedBox);
+        Assert.Equal([expected], Notes());
+
+        t.Window.SearchBox.Text = "";
+        Assert.Empty(Notes());
+        t.Controller.Filter(TaskFilter.OpenAndClosed);
+        Assert.Equal([expected], Notes());
+    });
+
     // The Open and closed chip in the Inbox: one flat list with the closed task in it, whichever tab was on show.
     [Fact]
     public void Open_and_closed_lists_both_in_the_inbox() => StaThread.Run(() =>

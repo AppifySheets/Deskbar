@@ -225,6 +225,8 @@ public partial class TasksWindow
           + $"{string.Join(',', view.Machines)}|"
           // The people chips (Deskbar task 8de0db06): a name learned or a count changes with no line on show moving.
           + $"{string.Join(',', view.People)}|"
+          // How many closed tasks the list leaves out (Deskbar task 43592bc5): deleting one of those moves no line on show.
+          + $"{view.ClosedNote}|"
           // The hiding filters' chips and the cards' "of N" (task e11a8854): a total can move with no line on show moving.
           + $"{string.Join(',', view.HidingFilters.Select(c => c.Label))}|{string.Join(',', (view.InboxTotals ?? new Dictionary<InboxTab, int>()).Select(t => t.Value))}|"
           // The held subtasks with no line (task 75f36dbb): the Claude card's chip can change with no line on show moving.
@@ -308,6 +310,10 @@ public partial class TasksWindow
         var rails = new RailRecorder(Rows.Children);
         // A workspace caption right under its group's caption draws no hairline: the group's caption already parts it.
         var afterGroupCaption = false;
+        // HOW MANY CLOSED TASKS THE LIST LEAVES OUT (Deskbar task 43592bc5), above its first line: a search and the Open and
+        // closed filter draw one flat list with no section captions, so the note is a line of its own. At the top, because
+        // the closed tasks come last and a note under 200 of them would not be read.
+        if (view.ClosedNote.Length > 0 && lines.Length > 0) Rows.Children.Add(ClosedNoteLine(view.ClosedNote));
         foreach (var (line, index) in lines.Select((l, i) => (l, i)))
         {
             if (inbox.Tabbed && InboxWorkspaceGroups.GroupCaptionAt(lines, index, groupOf, folded, IsProject) is { HasValue: true, Value: var groupRun })
@@ -357,9 +363,7 @@ public partial class TasksWindow
                 captions.Add(InboxTabs.CaptionOf(section.Section).Caption);
                 Rows.Children.Add(InboxWorkspaceGroups.SectionFoldKey(section.Section) is { HasValue: true, Value: var key }
                     ? FoldingSectionCaption(section, key, foldedSection, Rows.Children.Count > 0)
-                    : SectionCaption(section.Section, section.Count, Rows.Children.Count > 0, underWorkspace,
-                        // How many closed tasks a list of both leaves out (Deskbar task 43592bc5).
-                        section.Section == InboxSection.Matches ? view.ClosedNote : ""));
+                    : SectionCaption(section.Section, section.Count, Rows.Children.Count > 0, underWorkspace));
             }
             if (foldedSection) continue;
             var row = Drawn(line);
@@ -983,11 +987,9 @@ public partial class TasksWindow
     // workspace's block rather than the tab, so it is indented to sit under the workspace's name, a size smaller, and
     // without the plain words: "a pull request waits for you" repeated in every workspace would only add noise, and the
     // top-level caption of an ungrouped list still carries them.
-    static UIElement SectionCaption(InboxSection section, int count, bool afterAnother, bool underWorkspace = false, string note = "")
+    static UIElement SectionCaption(InboxSection section, int count, bool afterAnother, bool underWorkspace = false)
     {
-        var (caption, own) = InboxTabs.CaptionOf(section);
-        // The caption's own words, or a note about this list in their place.
-        var words = note.Length > 0 ? note : own;
+        var (caption, words) = InboxTabs.CaptionOf(section);
         var left = underWorkspace ? 24 : 10;
         // Tighter since task 74062a9a ("make it a bit more compact", pick B of docs/superpowers/mockups/
         // 2026-12-13-compact-task-list.html): a caption sits closer to the lines it heads. It was 8/6 above and 4 below under a
@@ -1015,6 +1017,15 @@ public partial class TasksWindow
         line.Margin = new Thickness(left, 4, 10, bottom);
         dashed.Children.Add(line);
         return dashed;
+    }
+
+    // "Showing the latest 200 of 230 closed": tagged as a caption, so the keys and clicks that skip captions skip it.
+    static UIElement ClosedNoteLine(string note)
+    {
+        var line = Text($"Showing {note}", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(10, 6, 10, 3));
+        line.Tag = "task-group";
+        AutomationProperties.SetAutomationId(line, "task-closed-note");
+        return line;
     }
 
     // The caption of a section that folds by itself, With others (Deskbar task f61c239a; InboxWorkspaceGroups.WithOthersKey
