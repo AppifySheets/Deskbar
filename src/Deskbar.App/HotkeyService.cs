@@ -52,9 +52,9 @@ public sealed class HotkeyService : IDisposable
     readonly Action showQuickFind;
     readonly Action<TileDirection> jumpToTile;
 
-    // `tileJumps` is null while no workspace is tiled (BindTileJumps).
+    // `tileJumps` is empty while no workspace is tiled (BindTileJumps).
     public HotkeyService(Action<int> stepRecent, Chord switcher, Action showQuickFind, Chord quickFind,
-        Action<TileDirection> jumpToTile, TileShortcuts? tileJumps)
+        Action<TileDirection> jumpToTile, IReadOnlyList<TileJump> tileJumps)
     {
         this.jumpToTile = jumpToTile;
         this.stepRecent = stepRecent;
@@ -76,20 +76,23 @@ public sealed class HotkeyService : IDisposable
         BindTileJumps(tileJumps).TapError(failures.Add);
     }
 
-    // Binds the four tile jumps, releasing the old ones first. Null releases them and binds nothing: a chord is taken
+    // Binds the four tile jumps, releasing the old ones first. An empty list only releases them: a chord is taken
     // from every other app on the machine, and a user who tiles nothing should not pay that for keys that would do
     // nothing. Each direction stands on its own, so one chord taken elsewhere leaves the other three working.
-    public Result BindTileJumps(TileShortcuts? shortcuts)
+    //
+    // On the thread that made this service, always: Windows frees a hotkey only for the thread that registered it, so a
+    // release from any other fails and the chord stays taken (App.RebindTileJumpsIfChanged posts here).
+    public Result BindTileJumps(IReadOnlyList<TileJump> jumps)
     {
-        var ids = TileShortcuts.Directions.Select((direction, i) => (Direction: direction, Id: IdTileFirst + i)).ToList();
-        ids.ForEach(t => Unregister(t.Id));
-        if (shortcuts is null) return Result.Success();
-        return Result.Combine("\n", ids
-            .Select(t => Chord.Parse(shortcuts.Of(t.Direction)).Bind(chord => Result.SuccessIf(
-                Register(t.Id, chord.Modifiers, chord.VirtualKey),
-                $"{chord} is already taken by another app, so it will not jump to the tile {Where(t.Direction)}.")))
+        TileShortcuts.Directions.ToList().ForEach(direction => Unregister(IdOf(direction)));
+        return Result.Combine("\n", jumps
+            .Select(jump => Result.SuccessIf(
+                Register(IdOf(jump.Direction), jump.Chord.Modifiers, jump.Chord.VirtualKey),
+                $"{jump.Chord} is already taken by another app, so it will not jump to the tile {Where(jump.Direction)}."))
             .ToArray());
     }
+
+    static int IdOf(TileDirection direction) => IdTileFirst + TileShortcuts.Directions.ToList().IndexOf(direction);
 
     static string Where(TileDirection direction) =>
         direction switch

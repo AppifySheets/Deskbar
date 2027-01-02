@@ -259,8 +259,8 @@ public partial class ManageWindow : Window
     void OnResetQuickFindShortcut(object s, RoutedEventArgs e) =>
         Report(manager.SetQuickFindShortcut(AppState.DefaultQuickFindShortcut).Map(() => true)).Tap(Reload);
 
-    // The tile jumps' four boxes, read together: each is validated as it is typed, and the line under them names the first
-    // one that is no chord. The manager checks them against each other and the other shortcuts on Apply.
+    // The tile jumps' four boxes, read together: checked as they are typed against each other and the other shortcuts, by the
+    // same rule Apply uses, and the line under them says what is wrong.
     TileShortcuts TypedTileShortcuts => new()
     {
         Left = TileLeftShortcutBox.Text,
@@ -271,12 +271,9 @@ public partial class ManageWindow : Window
 
     void OnTileShortcutTyped(object s, RoutedEventArgs e)
     {
-        var typed = TypedTileShortcuts;
-        var wrong = TileShortcuts.Directions
-            .Select(d => Chord.Parse(typed.Of(d)).Match(_ => (string?)null, error => $"{d}: {error}"))
-            .FirstOrDefault(error => error is not null);
-        TileShortcutStatus.Text = wrong ?? "Press one on a tiled workspace to go to the window on that side.";
-        TileShortcutStatus.Foreground = wrong is null ? SystemColors.GrayTextBrush : Brushes.Firebrick;
+        var check = manager.CheckTileShortcuts(TypedTileShortcuts);
+        TileShortcutStatus.Text = check.IsSuccess ? "Press one on a tiled workspace to go to the window on that side." : check.Error;
+        TileShortcutStatus.Foreground = check.IsSuccess ? SystemColors.GrayTextBrush : Brushes.Firebrick;
     }
 
     void OnApplyTileShortcuts(object s, RoutedEventArgs e) =>

@@ -17,7 +17,7 @@ namespace Deskbar.Core.Tiling;
 //                       ones to go to. With none that way, the tile beneath it, so the grid can always be reached.
 //   no window           (the desktop or the bar has the focus) the tile used last, whatever the direction.
 //
-// Where it can land: every tile of the workspace, and, on a screen with no tiles, the maximized window showing there. A
+// Where it can land: every tile of the workspace, and, on a screen with no tiles, its maximized window (the one used last, of several). A
 // maximized window on a screen that has tiles is left out: activating any tile brings all of them up over it
 // (RaiseTogether), so it is not what that screen shows once you have jumped.
 public sealed partial class Tiler

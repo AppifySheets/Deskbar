@@ -161,7 +161,7 @@ public partial class App : Application
     // the bar's strip notices), so the bar gets this relay at its construction and the panel's Shown is fed into it once
     // the panel exists.
     readonly System.Reactive.Subjects.BehaviorSubject<bool> tasksPanelShown = new(false);
-    TileShortcuts? boundTileJumps;    // the chords the tile jumps are registered on, null while nothing is tiled
+    ValueList<TileJump> boundTileJumps = []; // the tile jumps registered right now, none while nothing is tiled
     Chord boundQuickFind;             // the chord quick find's hotkey is currently registered on
     FloatingBar? floatingBar; // Task 11: created lazily on first show
     // The window list along the top of every screen (ScreenStrips, spec 2026-11-19-screen-strips-design.md): built with
@@ -404,7 +404,7 @@ public partial class App : Application
             {
                 tiler?.Refresh();
                 // Pro can decide whether anything is tiled at all. Null until the bar is up, which binds them itself.
-                if (hotkeys is not null) RebindTileJumpsIfChanged();
+                RebindTileJumpsIfChanged();
                 floatingBar?.PaintProReminder();
                 manageWindow?.PaintPro();
             }).Task, TaskScheduler.Default)
@@ -5136,7 +5136,10 @@ public partial class App : Application
             // a no-op on the many pulses that have nothing to do with shortcuts.
             manager.StateChanged.Subscribe(_ => RebindSwitcherIfChanged());
             manager.StateChanged.Subscribe(_ => RebindQuickFindIfChanged());
-            manager.StateChanged.Subscribe(_ => RebindTileJumpsIfChanged());
+            // Posted, unlike the two above. They change only from Settings, on this thread; this one follows the
+            // workspaces, and StateChanged comes on a thread of Windows' own when a desktop is closed in Task View. A
+            // hotkey is freed only by the thread that took it. It also keeps the message box out of the change itself.
+            manager.StateChanged.Subscribe(_ => Dispatcher.InvokeAsync(RebindTileJumpsIfChanged));
             // At most one failure per chord, each naming its chord, since the whole point is that
             // the reader can go and change it on Settings -> Shortcuts.
             if (hotkeys.Failures.Count > 0)
@@ -5799,18 +5802,22 @@ public partial class App : Application
     }
 
     // And for the tile jumps, whose chords are also let go when the last tiled workspace is untiled and taken again when
-    // one is tiled (HotkeyService.BindTileJumps). Records compare by contents, so every other pulse is a no-op.
+    // one is tiled (HotkeyService.BindTileJumps). A ValueList compares by contents, so every other pulse is a no-op.
     void RebindTileJumpsIfChanged()
     {
+        if (hotkeys is null) return;
         var wanted = WantedTileJumps();
-        if (wanted == boundTileJumps) return;
+        if (wanted.Equals(boundTileJumps)) return;
         boundTileJumps = wanted;
-        hotkeys!.BindTileJumps(wanted)
+        hotkeys.BindTileJumps(wanted)
             .TapError(err => MessageBox.Show(err, "Deskbar", MessageBoxButton.OK, MessageBoxImage.Warning));
     }
 
-    TileShortcuts? WantedTileJumps() =>
-        manager!.State.Workspaces.Any(w => Core.Tiling.TilingGate.Acts(w, Entitlement.Current.IsPro)) ? manager.TileShortcuts : null;
+    // Allowed, as the Tiler itself is asked (StartTiling), so a copy without Pro has the keys while tiling is free.
+    ValueList<TileJump> WantedTileJumps() =>
+        manager!.State.Workspaces.Any(w => Core.Tiling.TilingGate.Acts(w, Core.Tiling.TilingGate.Allowed(Entitlement.Current.IsPro)))
+            ? manager.TileJumps
+            : [];
 
     // The tile shortcuts and `tile-jump` (Tiler.Jump.cs picks the window): activate it the way a click on its icon does,
     // then put the pointer in its middle, so the mouse starts from the window being looked at.

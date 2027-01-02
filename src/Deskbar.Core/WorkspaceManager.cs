@@ -1374,6 +1374,13 @@ public sealed partial class WorkspaceManager(
     // All four at once, because they are checked against each other: swapping two of them one at a time would be refused
     // halfway. Nothing is stored unless all four are usable.
     public Result SetTileShortcuts(TileShortcuts shortcuts) =>
+        CheckTileShortcuts(shortcuts).Tap(() => Persist(State with
+        {
+            TileShortcuts = shortcuts.Each((_, text) => Chord.Parse(text).Value.ToString()),
+        }));
+
+    // Whether SetTileShortcuts would take these, and why not; Settings asks as they are typed.
+    public Result CheckTileShortcuts(TileShortcuts shortcuts) =>
         TileShortcuts.Directions
             .Select(direction => Chord.Parse(shortcuts.Of(direction))
                 .MapError(error => $"{direction}: {error}")
@@ -1383,11 +1390,17 @@ public sealed partial class WorkspaceManager(
                     chord => $"{chord} is quick find's shortcut. Give one of them another chord first."))
             .Combine("\n")
             .Map(chords => chords.ToList())
-            .Ensure(chords => chords.Distinct().Count() == chords.Count, "Two directions have the same shortcut.")
-            .Tap(_ => Persist(State with
-            {
-                TileShortcuts = shortcuts.Each((_, text) => Chord.Parse(text).Value.ToString()),
-            }));
+            .Ensure(chords => chords.Distinct().Count() == chords.Count, "Two directions have the same shortcut.");
+
+    // The jumps to register with Windows. One whose chord is already the switcher's or quick find's is left out: a user
+    // can have put either on one of these keys before the jumps existed, and their own choice stands. Registering it
+    // would fail and blame another app at every start; Settings says what it really clashes with (CheckTileShortcuts).
+    public ValueList<TileJump> TileJumps =>
+        TileShortcuts.Directions
+            .Zip(TileChords, (direction, chord) => new TileJump(direction, chord))
+            .Where(jump => !Collides(jump.Chord, Chord.Parse(SwitcherShortcut).Value)
+                && jump.Chord != Chord.Parse(QuickFindShortcut).Value)
+            .ToValueList();
 
     IReadOnlyList<Chord> TileChords =>
         TileShortcuts.Directions.Select(direction => Chord.Parse(TileShortcuts.Of(direction)).Value).ToList();

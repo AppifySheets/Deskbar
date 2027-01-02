@@ -32,7 +32,7 @@
                General       starting with Windows, updates
                The bar       its boxes, the bottom strip, the sliders, and the reset button for them
                Windows       what Deskbar does to other programs' windows: the focus ring, taskbar flashing, the tile gap
-               Shortcuts     the two global hotkeys
+               Shortcuts     the global hotkeys
                (Tasks)       a caption: the pages below are about the task sessions Deskbar runs
                Projects      the projects the Inbox folds tasks under (ManageWindow.Projects.cs)
                Claude Code   teaching Claude Code, task sessions and the boxes that hang off that one
@@ -392,7 +392,7 @@
             <TabItem Header="Shortcuts">
                 <DockPanel Margin="16,0,8,8">
                     <TextBlock DockPanel.Dock="Top" TextWrapping="Wrap" Margin="0,0,0,12"
-                               Text="Deskbar registers these shortcuts with Windows, so while it runs no other app can use them. The defaults avoid chords other tools already use."/>
+                               Text="Deskbar registers these shortcuts with Windows, so no other app can use them meanwhile. The defaults avoid chords other tools already use."/>
                     <StackPanel>
                         <TextBlock Text="Switch workspaces, Alt+Tab style" FontWeight="Bold"/>
                         <TextBlock TextWrapping="Wrap" Opacity="0.75" Margin="0,2,0,8"

@@ -2,6 +2,9 @@ using Deskbar.Core.Tiling;
 
 namespace Deskbar.Core.Domain;
 
+// One jump as it is registered: a direction and its parsed chord.
+public readonly record struct TileJump(TileDirection Direction, Chord Chord);
+
 // The four chords that jump to the tile beside the active one (Tiler.Jump.cs), as text, for the reason the switcher's
 // is text (AppState.SwitcherShortcut): readable in state.json, and parsed by Chord where it is used. Four chords rather
 // than one set of modifiers, so a direction can be put on any key, not only on its arrow.

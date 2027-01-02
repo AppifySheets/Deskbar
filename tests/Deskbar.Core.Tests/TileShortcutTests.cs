@@ -55,6 +55,30 @@ public class TileShortcutTests
         Assert.True(manager.SetQuickFindShortcut("Win+Ctrl+Shift+Up").IsFailure);
     }
 
+    // Set before the jumps existed, so nothing refused it then: the user's own chord stands, the other three work.
+    [Theory]
+    [InlineData("Win+Ctrl+Up", "Win+Alt+Space", TileDirection.Up)]
+    [InlineData("Win+Ctrl+Tab", "Win+Ctrl+Shift+Left", TileDirection.Left)]
+    public void A_jump_on_a_chord_the_user_already_gave_away_is_not_registered(string switcher, string quickFind, TileDirection without)
+    {
+        var store = new FakeStore { Stored = Persistence.AppState.Empty with { SwitcherShortcut = switcher, QuickFindShortcut = quickFind } };
+        var manager = new WorkspaceManager(new FakeDesktops(), new FakeMonitor(), new FakeTitles(), store);
+        Assert.True(manager.Start().IsSuccess);
+
+        Assert.Equal(TileShortcuts.Directions.Where(d => d != without), manager.TileJumps.Select(j => j.Direction));
+        Assert.True(manager.CheckTileShortcuts(manager.TileShortcuts).IsFailure);
+    }
+
+    [Fact]
+    public void A_state_file_with_no_tile_shortcuts_in_it_gets_the_defaults()
+    {
+        var store = new FakeStore { Stored = Persistence.AppState.Empty with { TileShortcuts = null! } };
+        var manager = new WorkspaceManager(new FakeDesktops(), new FakeMonitor(), new FakeTitles(), store);
+        Assert.True(manager.Start().IsSuccess);
+
+        Assert.Equal(TileShortcuts.Default, manager.TileShortcuts);
+    }
+
     [Fact]
     public void Tile_jump_answers_the_window_it_went_to()
     {
