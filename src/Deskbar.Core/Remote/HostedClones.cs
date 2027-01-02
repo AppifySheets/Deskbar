@@ -86,12 +86,21 @@ public static class HostedClones
 
     // The fresh start's folder: the shared worktree's name and the task id's first eight characters, as Deskbar shows ids.
     public static string FreshFolder(string clone, string branch, Guid taskId) =>
-        WorktreeFolder(clone, branch) + "-" + taskId.ToString("N")[..8];
+        WorktreeFolder(clone, branch) + OwnSuffix(taskId);
+
+    // Whether a folder is the task's own (FreshFolder), by its name.
+    public static bool IsFreshFolder(string folder, Guid taskId) =>
+        Path.GetFileName(folder) is var name && name.StartsWith(FolderPrefix, StringComparison.Ordinal) && name.EndsWith(OwnSuffix(taskId), StringComparison.Ordinal);
+
+    static string OwnSuffix(Guid taskId) => "-" + taskId.ToString("N")[..8];
+
+    // What every worktree folder the server makes starts with.
+    public const string FolderPrefix = "remote-";
 
     // Where a branch's worktree goes inside a clone: beside the worktrees Claude sessions make themselves, under a name
     // that says it is the server's (remote-...) and is a valid folder name for any branch name SafeBranch lets through.
     public static string WorktreeFolder(string clone, string branch) =>
-        Path.Combine(clone, ".claude", "worktrees", "remote-" + branch.Replace('/', '+'));
+        Path.Combine(clone, ".claude", "worktrees", FolderPrefix + branch.Replace('/', '+'));
 
     // A path under the root: relative, no drive, no "..", no "." segment, no character Windows refuses in a file name.
     // Split on both separators and checked against WINDOWS' rules on every OS: the relative path comes from the client, a

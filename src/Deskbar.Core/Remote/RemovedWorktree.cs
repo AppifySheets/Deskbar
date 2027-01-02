@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using CSharpFunctionalExtensions;
 using Deskbar.Core.Tasks;
 
@@ -13,16 +14,14 @@ namespace Deskbar.Core.Remote;
 // takes a worktree that holds no work of its own. So the folder is made again, at the same path, when a comment needs it.
 //
 // WHERE IT STANDS. Detached, as the server's other task worktrees do: at origin's copy of the branch the folder is named
-// for (HostedClones.WorktreeFolder, "remote-<branch>") when origin has it, else at origin's default branch. No branch is
+// for (HostedClones.WorktreeFolder, "remote-<branch>", or FreshFolder, the same with the task's short id) when origin has it, else at origin's default branch. No branch is
 // moved or made here, so a local branch with commits of its own is never touched; the session is told what happened
 // (SessionBriefing.WorktreeMadeAgain) and checks out the branch it wants.
 //
 // Only a folder of the shape <clone>\.claude\worktrees\<name> whose clone is still there is made: anything else that is
 // gone (a clone deleted by hand) is not Deskbar's to invent. The caller holds the repo's lock.
-public static class RemovedWorktree
+public static partial class RemovedWorktree
 {
-    const string HostedPrefix = "remote-";
-
     /// <summary>The clone a worktree folder belongs to, by its path alone (it need not exist); none for any other folder.</summary>
     public static Maybe<string> CloneOf(string folder) =>
         folder.Length > 0
@@ -57,10 +56,23 @@ public static class RemovedWorktree
     }
 
     // The branch a "remote-<branch>" folder was made for, while origin still has it. A task's own folder carries the task's
-    // short id as well ("remote-main-a9475f99"), which names no branch, so it falls to the default branch.
-    static async Task<Maybe<string>> NamedBranch(IGit git, string clone, string name) =>
-        name.StartsWith(HostedPrefix, StringComparison.Ordinal)
-        && HostedClones.SafeBranch(name[HostedPrefix.Length..].Replace('+', '/')) is { IsSuccess: true } branch
+    // short id as well ("remote-main-a9475f99"), so when the whole name is no branch it is read again without the id: such
+    // a folder may stand on any branch, not only the default one (RemoteHosting.Prepare, Deskbar task 09fe9147).
+    static async Task<Maybe<string>> NamedBranch(IGit git, string clone, string name)
+    {
+        if (!name.StartsWith(HostedClones.FolderPrefix, StringComparison.Ordinal)) return Maybe<string>.None;
+        var whole = name[HostedClones.FolderPrefix.Length..].Replace('+', '/');
+        var named = await OnOrigin(git, clone, whole).ConfigureAwait(false);
+        return named.HasValue || !TaskSuffix().IsMatch(whole)
+            ? named
+            : await OnOrigin(git, clone, TaskSuffix().Replace(whole, "")).ConfigureAwait(false);
+    }
+
+    [GeneratedRegex("-[0-9a-f]{8}$")]
+    private static partial Regex TaskSuffix();
+
+    static async Task<Maybe<string>> OnOrigin(IGit git, string clone, string name) =>
+        HostedClones.SafeBranch(name) is { IsSuccess: true } branch
         && (await git.Run(clone, "rev-parse", "--verify", "--quiet", $"refs/remotes/origin/{branch.Value}").ConfigureAwait(false)).IsSuccess
             ? branch.Value
             : Maybe<string>.None;
