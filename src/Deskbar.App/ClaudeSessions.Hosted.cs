@@ -47,6 +47,13 @@ public sealed partial class ClaudeSessions
         HostedTail(sessionId, folder).Bind(tail => ResumeCompaction.FirstCallAfter(tail, since));
 
     /// <summary>
+    /// A round on a hosted session ended with no answer: the session is stopped once its cache has expired, if Claude Code
+    /// still retries the round then (StopWhenCold), unless <paramref name="spare"/> says so. Called on the UI thread.
+    /// </summary>
+    public void StopHostedWhenCold(string sessionId, string folder, Func<bool> spare) =>
+        StopWhenCold(sessionId, () => HostedPath(sessionId, folder), spare);
+
+    /// <summary>
     /// This PC's machine-busy state for the paired client (part B, the busy pause decided on the server): how long its busy
     /// spell has lasted, why, and whether it is still measuring. Read on the pool by RemoteHosting: `load` and the settings are
     /// immutable values swapped whole on the UI thread, so a read sees one or the other, never half of one.

@@ -300,6 +300,26 @@ public static class KeepWarm
                 : (state.Kept.Add(line), false))
             .Kept;
 
+    /// <summary>
+    /// A ROUND CLAUDE CODE IS STILL TRYING TO SEND (Deskbar task d58aa7c7): when the prompt cache the round was to keep
+    /// expires. None when the transcript does not end in an unanswered round, or nothing says when its cache expires.
+    /// <para>
+    /// WHY. Measured on 2027-01-01: from 18:11 to about 18:27 UTC the office network of the server reset every outgoing
+    /// connection (ECONNRESET within 7 ms, too fast for any answer from Anthropic; Tailscale's own requests too). Claude Code
+    /// retries for many minutes, so two rounds sent ten minutes before their caches expired were answered 7 minutes after,
+    /// and wrote 198K and 239K tokens for an "OK". The same had happened on 12-26 (147K and 158K). Past the expiry an answer
+    /// can only cost a reload, so the session is stopped then (ClaudeSessions.StopWhenCold); its next real wake compacts it
+    /// first. NOT EARLIER: a third session's retry that evening got through 59 minutes after its last call and read its
+    /// whole cache, so ending the turn with the round (ReplyWithin) would have thrown that away.
+    /// </para>
+    /// An assistant entry after the prompt is an answer, or an API error that ended the turn; a user entry is real work.
+    /// </summary>
+    public static Maybe<DateTimeOffset> UnansweredUntil(IReadOnlyList<string> lines) =>
+        lines.Select((line, index) => (Line: line, Index: index)).LastOrDefault(item => IsRoundPrompt(item.Line)) is { Line: not null } round
+        && !ClaudeTranscript.AnyEntry(lines.Skip(round.Index + 1))
+            ? ResumeCompaction.LastCall(lines).Map(call => call.At + ResumeCompaction.CacheLifeOf(lines))
+            : Maybe<DateTimeOffset>.None;
+
     static readonly System.Text.RegularExpressions.Regex UserEntry = new(@"""type""\s*:\s*""user""", System.Text.RegularExpressions.RegexOptions.CultureInvariant);
 
     internal static bool IsRoundPrompt(string line) =>

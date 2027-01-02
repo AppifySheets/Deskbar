@@ -281,6 +281,10 @@ public static class ClaudeTranscript
             .Where(e => e is not null)
             .LastOrDefault();
 
+    // Whether any of these lines is a user or assistant entry as LastEntry reads them, rounds included: what
+    // KeepWarm.UnansweredUntil asks of the lines after a round's prompt.
+    internal static bool AnyEntry(IEnumerable<string> jsonLines) => jsonLines.Any(line => Entry(line) is not null);
+
     // What matters about one line: whether it is a user or assistant entry and, if so, whether it ends a turn, and whether
     // it is Claude Code's own report of an API error (Error, see LastTurnError).
     // Id: the entry's "uuid", for LastTurnId and the stopped turns (null when the entry has none).
