@@ -418,7 +418,8 @@ public sealed partial class TasksBoard
         // after the workspace runs are made, so a sort never mixes two workspaces' captions. The List sorted its own groups
         // by age (View); the Inbox's time is the line's, how long it has been in its state.
         var costs = tasks.Board.Tasks.ToDictionary(t => t.Id, TaskSorts.DollarsOf);
-        inbox = TaskSorts.Sorted(inbox, PanelState.Sort, id => costs.GetValueOrDefault(id));
+        var closedIds = tasks.Board.Tasks.Where(t => t.Status == TaskStatus.Closed).Select(t => t.Id).ToHashSet();
+        inbox = TaskSorts.Sorted(inbox, PanelState.Sort, id => costs.GetValueOrDefault(id), closedIds.Contains);
         return view with
         {
             Inbox = inbox,
@@ -484,6 +485,9 @@ public sealed partial class TasksBoard
     // session", "Only Waiting on you", "Only Sparrow", "Only assigned to me", "Only goal: Ship 2.7".
     string HidingLabel(InboxFilter shown) => shown switch
     {
+        // It adds tasks rather than hiding any, so it reads after "Showing" (TasksWindow.HidingRow): the chip is still how he
+        // sees, with the sheet folded, that the list is not the usual one, and how he turns it off.
+        InboxFilter.Status when filter == TaskFilter.OpenAndClosed => "open and closed tasks",
         InboxFilter.Status => FilterName(filter),
         InboxFilter.Claude => claudeFilter switch
         {

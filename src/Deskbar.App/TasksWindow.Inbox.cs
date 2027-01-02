@@ -225,6 +225,8 @@ public partial class TasksWindow
           + $"{string.Join(',', view.Machines)}|"
           // The people chips (Deskbar task 8de0db06): a name learned or a count changes with no line on show moving.
           + $"{string.Join(',', view.People)}|"
+          // How many closed tasks the list leaves out (Deskbar task 43592bc5): deleting one of those moves no line on show.
+          + $"{view.ClosedNote}|"
           // The hiding filters' chips and the cards' "of N" (task e11a8854): a total can move with no line on show moving.
           + $"{string.Join(',', view.HidingFilters.Select(c => c.Label))}|{string.Join(',', (view.InboxTotals ?? new Dictionary<InboxTab, int>()).Select(t => t.Value))}|"
           // The held subtasks with no line (task 75f36dbb): the Claude card's chip can change with no line on show moving.
@@ -308,6 +310,10 @@ public partial class TasksWindow
         var rails = new RailRecorder(Rows.Children);
         // A workspace caption right under its group's caption draws no hairline: the group's caption already parts it.
         var afterGroupCaption = false;
+        // HOW MANY CLOSED TASKS THE LIST LEAVES OUT (Deskbar task 43592bc5), above its first line: a search and the Open and
+        // closed filter draw one flat list with no section captions, so the note is a line of its own. At the top, because
+        // the closed tasks come last and a note under 200 of them would not be read.
+        if (view.ClosedNote.Length > 0 && lines.Length > 0) Rows.Children.Add(ClosedNoteLine(view.ClosedNote));
         foreach (var (line, index) in lines.Select((l, i) => (l, i)))
         {
             if (inbox.Tabbed && InboxWorkspaceGroups.GroupCaptionAt(lines, index, groupOf, folded, IsProject) is { HasValue: true, Value: var groupRun })
@@ -1013,6 +1019,15 @@ public partial class TasksWindow
         return dashed;
     }
 
+    // "Showing the latest 200 of 230 closed": tagged as a caption, so the keys and clicks that skip captions skip it.
+    static UIElement ClosedNoteLine(string note)
+    {
+        var line = Text($"Showing {note}", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(10, 6, 10, 3));
+        line.Tag = "task-group";
+        AutomationProperties.SetAutomationId(line, "task-closed-note");
+        return line;
+    }
+
     // The caption of a section that folds by itself, With others (Deskbar task f61c239a; InboxWorkspaceGroups.WithOthersKey
     // has the why): the plain caption's words behind a chevron, in a button that folds the section's lines away in every
     // tab. The count stays while folded, so a colleague's new question still shows in it. The same parts as
@@ -1266,7 +1281,8 @@ public partial class TasksWindow
     UIElement HidingRow(TasksView view, InboxView inbox)
     {
         var row = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-        var only = Text("Only", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(0, 0, 6, 0));
+        // "Showing open and closed tasks": that status filter leaves nothing out (Deskbar task 43592bc5), so "Only" would be wrong.
+        var only = Text(view.Filters.Any(f => f.On && f.Filter == TaskFilter.OpenAndClosed) ? "Showing" : "Only", 12, InboxLook.Ink3, FontWeights.Normal, new Thickness(0, 0, 6, 0));
         row.Children.Add(only);
         view.HidingFilters.ToList().ForEach(chip =>
         {

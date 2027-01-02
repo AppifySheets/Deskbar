@@ -161,10 +161,12 @@
                              (TasksWindow.BuildSearchClear) from the same flat button as the toolbar's ×, and shown only
                              while the box has text. Its column is Auto, so with the button collapsed the box keeps the
                              whole row. The third column holds the "Text" tick (task b1db5946, TasksWindow.BuildSearchInText):
-                             unticked, the words are looked for in titles only; ticked, in every text of a task. -->
+                             unticked, the words are looked for in titles only; ticked, in every text of a task. The fourth
+                             holds the "Closed" tick (Deskbar task 43592bc5, BuildSearchInClosed): ticked, closed tasks too. -->
                         <Grid x:Name="SearchField">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>

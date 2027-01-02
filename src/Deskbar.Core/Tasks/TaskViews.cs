@@ -44,7 +44,11 @@ namespace Deskbar.Core.Tasks;
 // first to come back on top. Appended last, so no earlier value moves.
 // WAITING ON OTHERS (Deskbar-reports #137, TaskStatus.WaitingOnOthers): out of view like a snoozed task, so the Open view leaves it
 // out and only its own filter lists it, in one group, the latest first. Appended last, as Snoozed was.
-public enum TaskFilter { Open, WaitingOnYou, Done, InProgress, Backlog, Closed, Snoozed, WaitingOnOthers }
+// OPEN AND CLOSED (Deskbar task 43592bc5, Petre: "give me a filter, that will give me closed tasks alongside the open
+// ones"): every task whatever its status, in Everywhere's order: the open groups, Waiting on others, Snoozed, then Closed.
+// The out-of-view ones are in it because they are open too, and a filter that adds closed tasks must not drop those.
+// Appended last, as the others were.
+public enum TaskFilter { Open, WaitingOnYou, Done, InProgress, Backlog, Closed, Snoozed, WaitingOnOthers, OpenAndClosed }
 
 /// <summary>
 /// The window's workspace filter: every task (<see cref="All"/>), or only the tasks on one workspace, or only the tasks
@@ -230,6 +234,7 @@ public static class TaskViews
             // then the quadrants without the tasks Claude is at work on. A status filter narrows them all alike; Claude
             // working never holds a question or a Done task, so under those two filters it is empty and left out.
             TaskFilter.Open => Pinned(board, where, _ => true, busy, hollow),
+            TaskFilter.OpenAndClosed => EveryPart.SelectMany(part => Grouped(board, part, where, busy, hollow)),
             // A kept task (Admit.Keep, the Inbox's pinned ones) shows under any status chip as well.
             _ => Pinned(board, where, t => StatusesOf(filter).Contains(t.Status) || where.Keeps(t), busy, hollow),
         })
@@ -243,9 +248,29 @@ public static class TaskViews
     /// </summary>
     // Its Done tasks in the List's order, full discs before rings (task a1debf34, hollow as Grouped takes it).
     public static IReadOnlyList<TaskGroup> Everywhere(TaskBoard board, Func<TaskItem, bool>? hollow = null) =>
-        new[] { TaskFilter.Open, TaskFilter.WaitingOnOthers, TaskFilter.Snoozed, TaskFilter.Closed }
-            .SelectMany(filter => Grouped(board, filter, TaskWorkspaceFilter.All, hollow: hollow))
-            .ToArray();
+        Grouped(board, TaskFilter.OpenAndClosed, TaskWorkspaceFilter.All, hollow: hollow);
+
+    // The filters that together hold every task once, in the order Everywhere and Open and closed list them.
+    static readonly IReadOnlyList<TaskFilter> EveryPart =
+        [TaskFilter.Open, TaskFilter.WaitingOnOthers, TaskFilter.Snoozed, TaskFilter.Closed];
+
+    /// <summary>
+    /// How many closed tasks the panel lists beside open ones, under the Open and closed filter or a search with the
+    /// "Closed" tick on.
+    /// </summary>
+    // A CAP, BECAUSE NOTHING IS VIRTUALIZED (Deskbar task 43592bc5): the panel draws every line it is given, and a board in
+    // daily use holds over two thousand closed tasks, so without it each keystroke of a search would build them all. The
+    // panel says when some are left out (TasksView.ClosedNote), and more words bring an older one into the latest ones.
+    // The Closed filter itself is not capped: there the whole history is what was asked for.
+    public const int ClosedBesideOpen = 200;
+
+    /// <summary>
+    /// The groups with the Closed one cut to its first <paramref name="most"/> tasks, the latest closed, and how many it
+    /// held before the cut (0 with no Closed group). The other groups are untouched.
+    /// </summary>
+    public static (IReadOnlyList<TaskGroup> Groups, int Closed) LatestClosed(IReadOnlyList<TaskGroup> groups, int most = ClosedBesideOpen) =>
+        (groups.Select(g => g.Kind == TaskGroupKind.Closed ? g with { Tasks = g.Tasks.Take(most).ToArray() } : g).ToArray(),
+            groups.Where(g => g.Kind == TaskGroupKind.Closed).Sum(g => g.Tasks.Count));
 
     /// <summary>
     /// The Matrix (Ruling 28): Covey's four cells, I to IV, always all four. Each lists its quadrant's open tasks in
@@ -331,8 +356,10 @@ public static class TaskViews
         Quadrants.Select(q => new TaskGroup(q.Kind, board.Group(q.Quadrant).Where(t => where.Admits(t) && where.Shows(t) && !AtWork(t) && shows(t)).ToArray()));
 
     /// <summary>How many tasks a filter shows, for its chip: a snoozed task counts under Snoozed and nowhere else.</summary>
+    // Open and closed is the sum of its parts, so a snoozed task counts in it once.
     public static int Count(TaskBoard board, TaskFilter filter, TaskWorkspaceFilter where, TaskAssigneeFilter? who = null) =>
-        board.Tasks.Count(t => StatusesOf(filter).Contains(t.Status) && (filter == TaskFilter.Snoozed) == t.IsSnoozed
+        filter == TaskFilter.OpenAndClosed ? EveryPart.Sum(part => Count(board, part, where, who))
+        : board.Tasks.Count(t => StatusesOf(filter).Contains(t.Status) && (filter == TaskFilter.Snoozed) == t.IsSnoozed
             // A task out of view for its finished-turn close (Deskbar task 4283d685) counts nowhere, as it shows nowhere.
             && !t.AwaitsFinishedClose && where.Admits(t) && (who ?? TaskAssigneeFilter.All).Admits(t));
 
@@ -940,9 +967,10 @@ public static class TaskViews
     /// Stats view's click-through (task 521d2b07, TasksBoard.OpenFromStats), which must land on a list that has the task.
     /// </summary>
     public static bool Lists(TaskFilter filter, TaskItem task) =>
-        task.IsOpen && task.IsSnoozed
+        filter == TaskFilter.OpenAndClosed
+        || (task.IsOpen && task.IsSnoozed
             ? filter == TaskFilter.Snoozed
-            : filter != TaskFilter.Snoozed && StatusesOf(filter).Contains(task.Status);
+            : filter != TaskFilter.Snoozed && StatusesOf(filter).Contains(task.Status));
 
     /// <summary>
     /// The open tasks waiting on others (Deskbar-reports #137, TaskStatus.WaitingOnOthers) that are shown as such: not
@@ -964,6 +992,7 @@ public static class TaskViews
         // A snoozed task waiting on others counts under Snoozed (Count), as any snoozed task does.
         TaskFilter.Snoozed => [TaskStatus.WaitingOnYou, TaskStatus.Done, TaskStatus.InProgress, TaskStatus.Backlog, TaskStatus.WaitingOnOthers],
         TaskFilter.WaitingOnOthers => [TaskStatus.WaitingOnOthers],
+        TaskFilter.OpenAndClosed => Enum.GetValues<TaskStatus>(),
         TaskFilter.WaitingOnYou => [TaskStatus.WaitingOnYou],
         TaskFilter.Done => [TaskStatus.Done],
         TaskFilter.InProgress => [TaskStatus.InProgress],

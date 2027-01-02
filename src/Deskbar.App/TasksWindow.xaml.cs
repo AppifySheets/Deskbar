@@ -247,6 +247,7 @@ public partial class TasksWindow : Window
         // and keyboard through every redraw ("the search box" below).
         BuildSearchClear();
         BuildSearchInText();
+        BuildSearchInClosed();
         SearchBox.TextChanged += (_, _) =>
         {
             // The placeholder while empty, the clear button (×) while not: one or the other, never both.
@@ -599,6 +600,7 @@ public partial class TasksWindow : Window
         // a tick with the box empty moves no line and must still show, and one clicked while a redraw is held (a rename,
         // an open menu) must not look dead, or a second click would send the same value again. In place, no draw.
         ShowSearchInText(view.SearchesText);
+        ShowSearchInClosed(view.SearchesClosed);
         // NOTHING ON THE PAGE CHANGES SIZE UNDER A PRESS (Deskbar task 929c1ed3, review of the branch). The mode pill and the
         // working line below change the height of what is docked under the chat, the chat's viewport with it, and a page at
         // its end then scrolls to its new end (KeepEndInView): the link pressed in the newest message slid away before the
@@ -4716,6 +4718,39 @@ public partial class TasksWindow : Window
             : "Searching titles only. Tick to search status lines, questions, descriptions and comments too";
         AutomationProperties.SetItemStatus(SearchInTextBox, on ? "checked" : "unchecked");
         SearchPlaceholder.Text = on ? "Search titles, text or an id" : "Search titles or an id";
+    }
+
+    /// <summary>
+    /// The "Closed" tick right of "Text" (Deskbar task 43592bc5, Petre: "when searching, add a checkbox next to text for
+    /// searching inside closed as well"). Internal so the tests can click it and read it.
+    /// </summary>
+    internal Button SearchInClosedBox { get; private set; } = null!;
+
+    /// <summary>Whether the "Closed" tick shows ticked, as the last view said (TasksBoard.SearchInClosed).</summary>
+    internal bool SearchInClosedOn { get; private set; }
+
+    // Made and redrawn exactly as the "Text" tick is (BuildSearchInText has the why of each part).
+    void BuildSearchInClosed()
+    {
+        SearchInClosedBox = Flat(CheckContent(false, "Closed"), "Search closed tasks", () => Actions?.SearchInClosed?.Invoke(!SearchInClosedOn),
+            new Thickness(4, 0, 6, 0));
+        SearchInClosedBox.Margin = new Thickness(7, -2, -3, -2);
+        Grid.SetColumn(SearchInClosedBox, 3);
+        SearchField.Children.Add(SearchInClosedBox);
+        ShowSearchInClosed(false, force: true);
+    }
+
+    // The tick's look and tooltip for `on`; nothing when it already shows that.
+    void ShowSearchInClosed(bool on, bool force = false)
+    {
+        if (on == SearchInClosedOn && !force) return;
+        SearchInClosedOn = on;
+        SearchInClosedBox.Content = CheckContent(on, "Closed");
+        Picked(SearchInClosedBox, on);
+        SearchInClosedBox.ToolTip = on
+            ? "A search finds closed tasks too, after the open ones. Untick to search open tasks only"
+            : "A search finds open tasks only. Tick to find closed ones too";
+        AutomationProperties.SetItemStatus(SearchInClosedBox, on ? "checked" : "unchecked");
     }
 
     // --- small parts -------------------------------------------------------------------------------------------------

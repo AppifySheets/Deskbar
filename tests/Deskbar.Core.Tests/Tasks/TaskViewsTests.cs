@@ -215,6 +215,40 @@ public class TaskViewsTests
         Assert.Equal(["Closed: a, b"], Shown(TaskFilter.Closed, TaskWorkspaceFilter.All));
     }
 
+    // Deskbar task 43592bc5 ("give me a filter, that will give me closed tasks alongside the open ones"): every task once,
+    // the open ones first and a snoozed one included, under the workspace filter like any other status, and counted so.
+    [Fact]
+    public void Open_and_closed_lists_every_task_the_closed_ones_last()
+    {
+        var closed = Note("closed", ws);
+        Note("open", ws);
+        var asleep = Note("asleep", ws);
+        Note("elsewhere", other);
+        Change(b => b.Close(closed, clock));
+        Change(b => b.Snooze(asleep, clock.AddDays(1), clock));
+
+        Assert.Equal(["IV: open", "Snoozed: asleep", "Closed: closed"], Shown(TaskFilter.OpenAndClosed, TaskWorkspaceFilter.On(ws)));
+        Assert.Equal(3, TaskViews.Count(board, TaskFilter.OpenAndClosed, TaskWorkspaceFilter.On(ws)));
+        Assert.All(board.Tasks, t => Assert.True(TaskViews.Lists(TaskFilter.OpenAndClosed, t)));
+    }
+
+    [Fact]
+    public void Beside_open_tasks_only_the_latest_closed_are_kept_and_all_are_counted()
+    {
+        Note("open", Free);
+        new[] { "first", "second", "third" }.ToList().ForEach(title =>
+        {
+            var id = Note(title, Free);
+            clock = clock.AddMinutes(1);
+            Change(b => b.Close(id, clock));
+        });
+
+        var (groups, closed) = TaskViews.LatestClosed(TaskViews.Grouped(board, TaskFilter.OpenAndClosed, TaskWorkspaceFilter.All), most: 2);
+
+        Assert.Equal(3, closed);
+        Assert.Equal(["open", "third", "second"], groups.SelectMany(g => g.Tasks).Select(t => t.Title));
+    }
+
     [Fact]
     public void A_status_filter_shows_that_status_alone()
     {

@@ -3102,6 +3102,103 @@ public partial class TasksBoardTests
         Assert.DoesNotContain(k.Working, DrawnInboxLines(t));
     });
 
+    // Deskbar task 43592bc5 ("when searching, add a checkbox next to text for searching inside closed as well"): the tick
+    // starts off, adds the closed matches after the open ones, does nothing without a search, and is saved.
+    [Fact]
+    public void The_closed_tick_adds_closed_tasks_to_a_search() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var open = t.Tasks.AddNote("Invoice for May", t.Gepha).Value.Id;
+        var closed = t.Tasks.AddNote("Invoice for April", t.Gepha).Value.Id;
+        t.Tasks.Close(closed);
+        t.Controller.Show();
+        ChooseInbox(t);
+        Assert.False(t.Window.SearchInClosedOn);
+
+        t.Window.SearchBox.Text = "invoice";
+        Assert.Equal([open], DrawnInboxLines(t));
+
+        Click(t.Window.SearchInClosedBox);
+        Assert.True(t.Window.SearchInClosedOn);
+        Assert.True(t.Harness.Manager.State.TasksPanel!.SearchInClosed);
+        Assert.Equal([open, closed], DrawnInboxLines(t));
+
+        t.Window.SearchBox.Text = "";
+        Assert.DoesNotContain(closed, DrawnInboxLines(t));
+
+        t.Window.SearchBox.Text = "invoice";
+        Click(t.Window.SearchInClosedBox);
+        Assert.Equal([open], DrawnInboxLines(t));
+    });
+
+    // Only the latest closed tasks are drawn (TaskViews.ClosedBesideOpen), and the Inbox says so for the tick and for the
+    // chip: neither list has section captions, which is where the note first sat, unseen.
+    [Fact]
+    public void The_inbox_says_how_many_closed_tasks_it_leaves_out() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        t.Tasks.AddNote("Invoice, open", t.Gepha);
+        Enumerable.Range(1, TaskViews.ClosedBesideOpen + 3).ToList()
+            .ForEach(n => t.Tasks.Close(t.Tasks.AddNote($"Invoice {n}", t.Gepha).Value.Id));
+        t.Controller.Show();
+        ChooseInbox(t);
+        string[] Notes() => t.Window.Rows.Children.OfType<TextBlock>()
+            .Where(x => AutomationProperties.GetAutomationId(x) == "task-closed-note").Select(x => x.Text).ToArray();
+        var expected = $"Showing the latest {TaskViews.ClosedBesideOpen} of {TaskViews.ClosedBesideOpen + 3} closed";
+        Assert.Empty(Notes());
+
+        t.Window.SearchBox.Text = "invoice";
+        Assert.Empty(Notes());
+        Click(t.Window.SearchInClosedBox);
+        Assert.Equal([expected], Notes());
+
+        t.Window.SearchBox.Text = "";
+        Assert.Empty(Notes());
+        t.Controller.Filter(TaskFilter.OpenAndClosed);
+        Assert.Equal([expected], Notes());
+
+        // The oldest closed one is past the cap, and going to it (from Stats, a link) still lists it, under Closed.
+        var oldest = t.Tasks.Board.Tasks.Single(x => x.Title == "Invoice 1").Id;
+        Assert.DoesNotContain(oldest, DrawnInboxLines(t));
+        t.Controller.ShowTask(oldest);
+        Assert.Contains(oldest, t.Window.InboxShown!.Lines.Select(l => l.Id));
+    });
+
+    // A sort orders the open and the closed lines apart: a task closed just now stays under the open ones.
+    [Fact]
+    public void A_sort_keeps_closed_tasks_after_the_open_ones() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var open = t.Tasks.AddNote("Invoice for May", t.Gepha).Value.Id;
+        var closed = t.Tasks.AddNote("Invoice for April", t.Gepha).Value.Id;
+        t.Tasks.Close(closed);
+        t.Controller.Show();
+        ChooseInbox(t);
+        t.Controller.SortBy(TaskSort.RecentFirst);
+
+        t.Controller.Filter(TaskFilter.OpenAndClosed);
+
+        Assert.Equal([open, closed], DrawnInboxLines(t));
+    });
+
+    // The Open and closed chip in the Inbox: one flat list with the closed task in it, whichever tab was on show.
+    [Fact]
+    public void Open_and_closed_lists_both_in_the_inbox() => StaThread.Run(() =>
+    {
+        using var t = Build();
+        var k = InboxTasks(t);
+        var closed = t.Tasks.AddNote("Old errand", t.Gepha).Value.Id;
+        t.Tasks.Close(closed);
+        t.Controller.Show();
+        ChooseInbox(t);
+
+        t.Controller.Filter(TaskFilter.OpenAndClosed);
+
+        var lines = DrawnInboxLines(t).ToArray();
+        Assert.Equal(new[] { k.Asking, k.Done, k.Working, k.Idle, k.Note, closed }.Order(), lines.Order());
+        Assert.Equal(closed, lines[^1]);
+    });
+
     // Review of task d5c3b3a9: words he types on a page (Ctrl+F) that do not find its task are his own ask for another
     // list, so the page leaves for the matches, as before the keep; words that do find it leave the page where it is.
     [Fact]
