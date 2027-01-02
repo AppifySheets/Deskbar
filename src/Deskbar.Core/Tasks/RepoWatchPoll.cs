@@ -43,6 +43,7 @@ public sealed class RepoWatchPoll : IDisposable
     readonly Func<PullRequestLink, string, Task<Result<IReadOnlyList<RunFacts>>>> lookRuns;
     readonly Func<PullRequestLink, string, RunFacts, Task<Result<IReadOnlyList<RunFacts>>>> lookLater;
     readonly Func<PullRequestLink, string, Task<Result<IReadOnlyList<Taker>>>> lookTakers;
+    readonly Func<PullRequestLink, Task<Result<IReadOnlyList<RecentCommit>>>> lookHistory;
     readonly IScheduler scheduler;
     readonly IScheduler background;
     readonly Action<string>? trace;
@@ -80,18 +81,24 @@ public sealed class RepoWatchPoll : IDisposable
     /// merged into a branch that is not the default one (RepoWatch.NeedTakers). Without it none is ever found, and such a
     /// merge's own runs are followed.
     /// </param>
+    /// <param name="lookHistory">
+    /// Main's last hundred commits with their checks (GitHubCli.MainHistory, Deskbar-reports #222): asked only when a saved red
+    /// main's commit is older than the commits the look has (RepoWatch.NeedsHistory). Without it the history reads as empty.
+    /// </param>
     public RepoWatchPoll(TaskService tasks,
         Func<string, IReadOnlyList<PullRequestLink>, Task<Result<IReadOnlyList<PullFacts>>>> lookRepository,
         Func<PullRequestLink, string, Task<Result<IReadOnlyList<RunFacts>>>> lookRuns,
         IScheduler scheduler, IScheduler? background = null, Action<string>? trace = null, Func<bool>? enabled = null,
         Func<PullRequestLink, string, RunFacts, Task<Result<IReadOnlyList<RunFacts>>>>? lookLater = null,
-        Func<PullRequestLink, string, Task<Result<IReadOnlyList<Taker>>>>? lookTakers = null)
+        Func<PullRequestLink, string, Task<Result<IReadOnlyList<Taker>>>>? lookTakers = null,
+        Func<PullRequestLink, Task<Result<IReadOnlyList<RecentCommit>>>>? lookHistory = null)
     {
         this.tasks = tasks;
         this.lookRepository = lookRepository;
         this.lookRuns = lookRuns;
         this.lookLater = lookLater ?? ((_, _, _) => Task.FromResult(Result.Success<IReadOnlyList<RunFacts>>([])));
         this.lookTakers = lookTakers ?? ((_, _) => Task.FromResult(Result.Success<IReadOnlyList<Taker>>([])));
+        this.lookHistory = lookHistory ?? (_ => Task.FromResult(Result.Success<IReadOnlyList<RecentCommit>>([])));
         this.scheduler = scheduler;
         this.background = background ?? TaskPoolScheduler.Default;
         this.trace = trace;
@@ -193,6 +200,12 @@ public sealed class RepoWatchPoll : IDisposable
     async Task<Result<IReadOnlyList<PullFacts>>> LookRepository(TaskBoard board, RepoWatchState watch, string repository, IReadOnlyList<PullRequestLink> links)
     {
         var answer = await lookRepository(repository, links);
+        if (answer.IsFailure) return answer;
+        // A saved red main whose commit is out of sight: main may have been green since (RepoWatch.RedMainHistory.cs).
+        // When that cannot be read the whole look fails, as one failed batch does, and the next minute asks again: without
+        // the history this answer would hand the fix of a main that may be green to some task, or start one for it.
+        if (RepoWatch.NeedsHistory(watch, repository, answer.Value))
+            answer = (await lookHistory(links[0])).Map(history => RepoWatch.WithHistory(answer.Value, history));
         if (answer.IsFailure) return answer;
         var stacked = RepoWatch.NeedTakers(watch, board, repository, answer.Value).Select(f => f.Link.Key).ToHashSet();
         return stacked.Count == 0

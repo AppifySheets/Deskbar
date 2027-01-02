@@ -87,8 +87,10 @@ public static partial class RepoWatch
 
     // Main is green again for this red main: nothing failed on the head, one of the checks that went red passed since, and
     // none of them is still running.
+    // Or it was green in between, further down than the last few commits reach (GreenBelow, RepoWatch.RedMainHistory.cs).
     static bool GreenFor(RedMain red, MainFacts main) =>
-        FailedOn(main).Count == 0 && PassedSince(red, main).Count > 0 && !StillRunning(red, main);
+        FailedOn(main).Count == 0
+        && (PassedSince(red, main).Count > 0 && !StillRunning(red, main) || GreenBelow(red, main).Count > 0);
 
     // WHETHER A RED CHECK HAS YET TO FINISH (Deskbar task c866d227, 2026-12-25). Main red on "core" and "windows", and a fix
     // whose run passed "core" with "windows" still going: the running "windows" hides its own failure on the commit below
@@ -672,7 +674,8 @@ public static partial class RepoWatch
     static IReadOnlyList<WatchNudge> GreenNudges(TaskBoard board, RedMain red, MainFacts head)
     {
         // The checks that passed, by the name they ran under now (a matrix job's may differ from the red one's, Covers).
-        var passing = PassedSince(red, head);
+        // The pass further down when that is what ended it: the last few commits may hold no pass of the red check at all.
+        var passing = GreenBelow(red, head) is { Count: > 0 } below ? below : PassedSince(red, head);
         var passed = Joined(passing.Select(c => c.Name).Distinct().ToArray());
         // The commit whose run passed (RanOn, task b2b6e226's review): a docs-only head on top of it ran nothing.
         var at = passing.FirstOrDefault() is { } pass ? RanOn(head, pass) : head.Head;
@@ -1189,6 +1192,7 @@ public static partial class RepoWatch
                 : CheckState.Other)
             {
                 AwaitsApproval = Text(node, "status").Equals("WAITING", StringComparison.OrdinalIgnoreCase),
+                CancelledUnread = Text(node, "conclusion").Equals("cancelled", StringComparison.OrdinalIgnoreCase) && !node.TryGetProperty("steps", out _),
             };
 
     // Whether one of a check run's steps ended in a red conclusion (RedConclusions). An answer without steps has none.
@@ -1207,6 +1211,12 @@ public sealed record MainFacts(string Branch, string Head, ValueList<MainCheck> 
     /// it; a merged pull request is judged by its own merge commit's entry here, never by those borrowed checks.
     /// </summary>
     public ValueList<RecentCommit> Recent { get; init; } = [];
+
+    /// <summary>
+    /// Main's last hundred commits, newest first, each with its own checks. Empty in an ordinary poll: asked for only when a
+    /// red main's commit is no longer among <see cref="Recent"/> (RepoWatch.NeedsHistory). Only RepoWatch.GreenBelow reads it.
+    /// </summary>
+    public ValueList<RecentCommit> History { get; init; } = [];
 }
 
 /// <summary>One commit near main's head and the check runs and statuses on that commit itself (task b2b6e226).</summary>
@@ -1226,6 +1236,12 @@ public sealed record MainCheck(string Name, string Url, CheckState State)
     /// not finished, but nothing says when it will, so a green main does not wait for it (RepoWatch.StillRunning).
     /// </summary>
     public bool AwaitsApproval { get; init; }
+
+    /// <summary>
+    /// Cancelled, in an answer that did not ask for its steps: it may have failed first and then aborted its own run (task
+    /// 3a29edc2), which only the steps tell. Its state is Other. RepoWatch.GreenBelow does not look past one.
+    /// </summary>
+    public bool CancelledUnread { get; init; }
 }
 
 /// <summary>A check on main's head, folded: still running, passed, failed (a red conclusion), or anything else (cancelled, skipped).</summary>
