@@ -156,6 +156,16 @@ public static partial class GitHubCli
             : Task.FromResult(Result.Failure<IReadOnlyList<Taker>>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
 
     /// <summary>
+    /// Main's last hundred commits with their checks, in a pull request's repository (Deskbar-reports #222,
+    /// RepoWatch.RedMainHistory.cs): <c>gh api graphql</c> of RepoWatch.HistoryQuery. A failure as for <see cref="Repository"/>.
+    /// </summary>
+    public static Task<Result<IReadOnlyList<RecentCommit>>> MainHistory(PullRequestLink link) =>
+        Find() is { HasValue: true } gh
+            ? new ClaudeCli(gh.Value).Run(["api", "graphql", "-f", $"query={RepoWatch.HistoryQuery(link)}"], null, Timeout)
+                .Bind(RepoWatch.ParseHistory)
+            : Task.FromResult(Result.Failure<IReadOnlyList<RecentCommit>>("gh.exe is not on the PATH or in %ProgramFiles%\\GitHub CLI"));
+
+    /// <summary>
     /// Whether the signed-in user may push to (and so merge in) a pull request's repository (task 4d890f8c; MergePermissions
     /// holds the rules): <c>gh api repos/o/r --jq .permissions</c>, read by MergePermissions.ParsePush. REST, as Pull is
     /// (task 5edf0e00). A failure when gh cannot be found or run, or prints anything but the expected JSON.

@@ -271,6 +271,46 @@ public sealed class RepoWatchPollTests
         Assert.Contains(traced, line => line.Contains("appifysheets/deskbar") && line.Contains("threw"));
     }
 
+    // Deskbar-reports #222: a saved red main whose commit is out of sight makes the poll read main's history, and the pass it
+    // finds there ends the red main. Green again, the next minute asks for no history. One that cannot be read decides
+    // nothing and does not count as a look, so the red main stays as it was and the next minute asks again.
+    [Fact]
+    public void ASavedRedMainOutOfSightReadsMainsHistoryUntilItIsRead()
+    {
+        var asked = new List<string>();
+        var signedOut = true;
+        var build = new MainCheck("build", "https://x/build", CheckState.Passed);
+        using var poll = new Poll();
+        poll.Answer = links => Open(links, "h1").Map(facts => (IReadOnlyList<PullFacts>)facts
+            .Select(f => f with { Main = new MainFacts("main", "docs0001", []) { Recent = [new RecentCommit("docs0001", [])] } }).ToArray());
+        poll.Watcher.Dispose();
+        poll.Tasks.RestoreRedMains(new Dictionary<string, RedMain>
+        {
+            ["appifysheets/deskbar"] = new RedMain("main", "bad00001", ["build"], "https://x/red", Made) { Head = "bad00001" },
+        });
+        using var watcher = new RepoWatchPoll(poll.Tasks,
+            (repository, links) => System.Threading.Tasks.Task.FromResult(poll.Answer(links)),
+            (link, sha) => System.Threading.Tasks.Task.FromResult(poll.RunAnswer),
+            poll.Clock, Scheduler.Immediate,
+            lookHistory: link =>
+            {
+                asked.Add(link.Key);
+                return System.Threading.Tasks.Task.FromResult(signedOut ? Result.Failure<IReadOnlyList<RecentCommit>>("gh is signed out") : Result.Success<IReadOnlyList<RecentCommit>>(
+                    [new RecentCommit("docs0001", []), new RecentCommit("good0001", [build]), new RecentCommit("bad00001", [build with { State = CheckState.Failed }])]));
+            });
+
+        poll.Clock.AdvanceBy(TimeSpan.FromSeconds(1).Ticks);
+        Assert.Single(poll.Tasks.Watch.RedMains);
+        Assert.False(poll.Tasks.Watch.LastSuccess.ContainsKey("appifysheets/deskbar"));
+        Assert.Empty(poll.Nudges);
+        signedOut = false;
+        poll.Clock.AdvanceBy(RepoWatchPoll.Every.Ticks);
+        Assert.Empty(poll.Tasks.Watch.RedMains);
+        poll.Clock.AdvanceBy(RepoWatchPoll.Every.Ticks);
+
+        Assert.Equal([Pr1.Key, Pr1.Key], asked);
+    }
+
     [Fact]
     public void FollowedMergeRunsAreLooked()
     {

@@ -3532,7 +3532,9 @@ public partial class App : Application
             // A run a newer merge cancelled is followed to the run that took over (Deskbar task 08bafb3c).
             lookLater: Deskbar.Windows.Claude.GitHubCli.LaterRuns,
             // A merge into another feature branch waits for the pull request that takes that branch on (Deskbar-reports #179).
-            lookTakers: Deskbar.Windows.Claude.GitHubCli.Takers);
+            lookTakers: Deskbar.Windows.Claude.GitHubCli.Takers,
+            // A red main nobody looked at for a while may have been green since (Deskbar-reports #222).
+            lookHistory: Deskbar.Windows.Claude.GitHubCli.MainHistory);
 
         // CI NEWS (Deskbar task 4c8b43d7): GitHub's organisation webhook posts every finished run to the relay at
         // report.deskbar.app, which passes a summary to every connected Deskbar whose GitHub user belongs to that
